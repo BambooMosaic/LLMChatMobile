@@ -40,7 +40,7 @@ fun UpdateNoticeDialog(
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
-                    text = "beta0.7 · $versionName",
+                    text = versionName,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 2.dp),
@@ -70,11 +70,13 @@ fun UpdateNoticeDialog(
     }
 }
 
-private const val UPDATE_NOTICE_BODY = """### beta0.7 更新亮点
+private const val UPDATE_NOTICE_BODY = """### 1.0.0-prerelease.1 更新亮点
 
-- **提示词模板库**：选择模式弹窗新增入口，5 类 20 个轻量模板（润色 / 翻译 / 摘要 / 代码 / 学习），点选直接填入补充上下文
-- **会话流程图**：顶栏环形按钮左侧新分支图标，竖版平面图展示对话流程，AI 回复按「第 N 次生成」编号，点分支即可切换
-- **消息分叉**：每一次重新生成 / 编辑对话都是独立分支，各分支上下文完全隔离，互不可见；Token 统计仍按全会话累计
-- **语音朗读**：AI 回复消息下方新增朗读按钮（DeepSeek TTS，海星 / 暗潮两种音色），设置 → 其他设置可开关与选音色
-- **平板界面**：模式选择窗口改为两列式，各弹窗平板上限宽居中不再拉伸；平板开屏显示 LLMChatPro
+- **长按菜单位置修复**：长按输出内容弹出的操作菜单终于精确跟手（此前长消息偏移严重），靠近屏幕边缘自动翻转避让
+- **流式稳定性**：深度思考模型首字前与联网搜索期间的长静默不再被误判为超时中断
+- **冷启动恢复**：重开应用自动回到上次会话（此前必然开空新会话）；会话草稿恢复同样修复
+- **生成中切换**：生成中途切走会话不再让发送键永久卡在「停止」
+- **Token 费用**：历史消息不再重复携带图片重传，多轮带图对话的请求体积大幅下降
+- **备份安全**：备份文件不再包含明文 API Key；会话导出改走系统文件选择器（原直写下载目录在各安卓版本上均会失败）
+- **主题与体验**：「跟随系统」主题开关真正生效（按系统深浅自动切换配对配色）；横竖屏旋转不再丢失正在输入的文字、不再重播开屏动画
 """
