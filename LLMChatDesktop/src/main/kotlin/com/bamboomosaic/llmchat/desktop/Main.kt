@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
+import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.ui.window.rememberWindowState
 import com.bamboomosaic.llmchat.core.domain.AppSettings
 import com.bamboomosaic.llmchat.core.domain.ThemeMode
@@ -43,17 +44,27 @@ fun main() = application {
         onCloseRequest = ::exitApplication,
         title = "LLMChat Desktop",
         state = rememberWindowState(width = 1150.dp, height = 800.dp),
-        // 桌面端第 5 轮：无边框透明窗口（自绘标题栏 + 圆角主题色外框）
+        // 桌面端第 5/6 轮：无边框透明窗口（自绘标题栏 + 圆角裁切）。
+        // 注：CMP 1.12 的 undecorated 依赖 transparent 机制（transparent=false 时系统
+        // 标题栏回归）；拖动抖动的最终解法是 HTCAPTION 原生拖动（见 ChatScreen 标题栏），
+        // 系统模态循环接管拖动后 Compose 渲染完全退出竞争，不再有跟不上的问题。
         undecorated = true,
         transparent = true,
         resizable = true,
     ) {
-        DesktopAppRoot(window = window)
+        // WindowScope 内绑定：WindowDraggableArea 官方拖动（系统模态循环，零抖动）
+        val titleBarDrag: @Composable ((@Composable () -> Unit) -> Unit) = { content ->
+            WindowDraggableArea { content() }
+        }
+        DesktopAppRoot(window = window, titleBarDrag = titleBarDrag)
     }
 }
 
 @Composable
-private fun DesktopAppRoot(window: java.awt.Frame) {
+private fun DesktopAppRoot(
+    window: java.awt.Frame,
+    titleBarDrag: @Composable ((@Composable () -> Unit) -> Unit),
+) {
     val settings by DesktopContainer.settingsRepository.observeSettings()
         .collectAsState(initial = AppSettings(systemPrompt = "", model = "", baseUrl = "", apiKey = ""))
     var showSplash by remember { mutableStateOf(true) }
@@ -86,6 +97,12 @@ private fun DesktopAppRoot(window: java.awt.Frame) {
         )
     }
 
+    // Windows 11 DWM 系统圆角（一次性设置；拖动/缩放由 DWM 持续生效）
+    androidx.compose.runtime.DisposableEffect(window) {
+        com.bamboomosaic.llmchat.feature.chat.applyWindowRoundCorners(window)
+        onDispose { }
+    }
+
     // 桌面端主题：深色/浅色跟随设置，SYSTEM 暂按深色处理（TODO 跟随系统）
     val isDark = when (settings.themeMode) {
         ThemeMode.LIGHT -> false
@@ -116,7 +133,11 @@ private fun DesktopAppRoot(window: java.awt.Frame) {
                         onFinish = { /* 标记已在 ViewModel 内写入，这里等待 Flow 刷新 */ },
                         viewModel = onboardingViewModel,
                     )
-                    else -> ChatScreen(viewModel = chatViewModel, window = window)
+                    else -> ChatScreen(
+                        viewModel = chatViewModel,
+                        window = window,
+                        titleBarDrag = titleBarDrag,
+                    )
                 }
                 DesktopToast.Host()
                 if (majorVersionChanged) {

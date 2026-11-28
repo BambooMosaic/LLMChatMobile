@@ -32,6 +32,8 @@ dependencies {
     // core:data 以 implementation 暴露 API，桌面端直接用到其类型时需自行带上传递依赖
     implementation("androidx.room:room-runtime:2.8.5")
     implementation("androidx.datastore:datastore-preferences-core:1.3.0")
+    // Windows 11 DWM 系统圆角（undecorated 不透明窗口的圆角由 DWM 层裁剪，零性能开销）
+    implementation("net.java.dev.jna:jna-platform:5.14.0")
     // Markdown 渲染（手机端同款库，本身是多平台工件）
     implementation("com.mikepenz:multiplatform-markdown-renderer-m3:0.32.0")
     implementation("com.mikepenz:multiplatform-markdown-renderer-code:0.32.0")

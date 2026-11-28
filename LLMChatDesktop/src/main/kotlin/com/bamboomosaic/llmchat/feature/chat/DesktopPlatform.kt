@@ -204,3 +204,27 @@ object TtsPlayer {
 @Composable
 fun rememberScreenWidthDp(): Int =
     LocalWindowInfo.current.containerDpSize.width.value.roundToInt()
+
+
+/**
+ * Windows 11 DWM 系统圆角（桌面端第 5 轮）：undecorated 不透明窗口默认直角，
+ * 通过 DwmSetWindowAttribute(33, DWMWCP_ROUND) 让 DWM 层裁圆角——零性能开销
+ * （系统合成器处理，与普通窗口拖动完全一致）。Win10 旧版无此属性时静默降级直角。
+ */
+private interface DwmApiLib : com.sun.jna.Library {
+    fun DwmSetWindowAttribute(hwnd: com.sun.jna.Pointer, dwAttribute: Int, pvAttribute: com.sun.jna.Pointer, cbAttribute: Int): Int
+}
+
+private val dwmLib: DwmApiLib by lazy { com.sun.jna.Native.load("dwmapi", DwmApiLib::class.java) }
+
+fun applyWindowRoundCorners(window: java.awt.Frame) {
+    try {
+        // HWND 数值有效位仅 32 位，Native.getWindowID(int) → Pointer 可安全使用
+        val hwnd = com.sun.jna.Pointer(com.sun.jna.Native.getWindowID(window).toLong())
+        val mem = com.sun.jna.Memory(4)
+        mem.setInt(0, 2) // DWMWCP_ROUND
+        dwmLib.DwmSetWindowAttribute(hwnd, 33, mem, 4)
+    } catch (t: Throwable) {
+        // 非 Windows / dwmapi 缺失：保持直角，不影响功能
+    }
+}

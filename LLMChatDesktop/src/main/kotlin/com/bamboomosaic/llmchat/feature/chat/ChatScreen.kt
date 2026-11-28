@@ -22,6 +22,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.clickable
@@ -104,7 +105,12 @@ private val BubbleRadius = 8.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatScreen(viewModel: ChatViewModel, window: java.awt.Frame) {
+fun ChatScreen(
+    viewModel: ChatViewModel,
+    window: java.awt.Frame,
+    /** 官方 WindowDraggableArea 的桥接包装（Main 的 WindowScope 内绑定），标题栏拖动由系统原生处理 */
+    titleBarDrag: @Composable ((@Composable () -> Unit) -> Unit),
+) {
     val s = LocalAppStrings.current
     val messages by viewModel.messages.collectAsState()
     val error by viewModel.error.collectAsState()
@@ -377,44 +383,12 @@ fun ChatScreen(viewModel: ChatViewModel, window: java.awt.Frame) {
                 modifier = Modifier.fillMaxSize(),
             ) {
             // 桌面端第 5 轮：自绘窗口标题栏（undecorated 窗口）——左标题（可拖动窗口）/ 右流程图 + 窗口控制
+            titleBarDrag {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(40.dp)
-                    .background(MaterialTheme.colorScheme.surface)
-                    .pointerInput(Unit) {
-                        // 标题栏拖动移动窗口
-                        var startX = 0f
-                        var startY = 0f
-                        var winX = 0
-                        var winY = 0
-                        detectDragGestures(
-                            onDragStart = { pos ->
-                                startX = pos.x; startY = pos.y
-                                winX = window.x; winY = window.y
-                            },
-                            onDrag = { change, _ ->
-                                change.consume()
-                                window.setLocation(
-                                    winX + (change.position.x - startX).roundToInt(),
-                                    winY + (change.position.y - startY).roundToInt(),
-                                )
-                            },
-                        )
-                    }
-                    .pointerInput(Unit) {
-                        // 双击标题栏：最大化 / 还原
-                        detectTapGestures(
-                            onDoubleTap = {
-                                window.extendedState =
-                                    if (window.extendedState and java.awt.Frame.MAXIMIZED_BOTH != 0) {
-                                        java.awt.Frame.NORMAL
-                                    } else {
-                                        java.awt.Frame.MAXIMIZED_BOTH
-                                    }
-                            },
-                        )
-                    },
+                    .background(MaterialTheme.colorScheme.surface),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (!permanentDrawer) {
@@ -474,42 +448,8 @@ fun ChatScreen(viewModel: ChatViewModel, window: java.awt.Frame) {
                 TitleBarWindowButton(window = window, action = TitleBarAction.MAXIMIZE)
                 TitleBarWindowButton(window = window, action = TitleBarAction.CLOSE)
             }
+            }
 
-    // 桌面端第 5 轮：标题栏拖动走 AWT 屏幕绝对坐标（Compose delta 方案在窗口移动后坐标
-    // 反馈竞争，产生严重抖动）。按点落在标题栏高度内（40dp×缩放）才拖动。
-    DisposableEffect(window) {
-        val pressScreen = intArrayOf(0, 0)
-        val dragging = intArrayOf(0)
-        val clickListener = object : java.awt.event.MouseAdapter() {
-            override fun mousePressed(e: java.awt.event.MouseEvent) {
-                val scale = e.component.graphicsConfiguration?.defaultTransform?.scaleX ?: 1.0
-                if (e.y <= (40 * scale)) {
-                    pressScreen[0] = e.xOnScreen
-                    pressScreen[1] = e.yOnScreen
-                    dragging[0] = 1
-                }
-            }
-            override fun mouseReleased(e: java.awt.event.MouseEvent) {
-                dragging[0] = 0
-            }
-        }
-        val dragListener = object : java.awt.event.MouseMotionAdapter() {
-            override fun mouseDragged(e: java.awt.event.MouseEvent) {
-                if (dragging[0] == 1) {
-                    window.setLocation(
-                        window.x + e.xOnScreen - pressScreen[0],
-                        window.y + e.yOnScreen - pressScreen[1],
-                    )
-                }
-            }
-        }
-        window.addMouseListener(clickListener)
-        window.addMouseMotionListener(dragListener)
-        onDispose {
-            window.removeMouseListener(clickListener)
-            window.removeMouseMotionListener(dragListener)
-        }
-    }
 
             HorizontalDivider(
                 thickness = 1.dp,
