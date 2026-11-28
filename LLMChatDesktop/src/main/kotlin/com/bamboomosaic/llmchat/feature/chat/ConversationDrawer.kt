@@ -91,7 +91,7 @@ fun ConversationDrawer(
     }
 
     ModalDrawerSheet(
-        // 桌面端第 4 轮：侧边栏直角（修复圆角外露白底）
+        // 桌面端第 4 轮：侧边栏直角 + 容器色与框架层显式同值（消除默认色差）
         drawerShape = androidx.compose.foundation.shape.RoundedCornerShape(0.dp),
         modifier = when {
             // 30 轮：毛玻璃档——完全实色（半透明会透出背景差异形成色差）+ 细边框 + 柔和外阴影。
@@ -126,7 +126,8 @@ fun ConversationDrawer(
         drawerContainerColor = if (LocalGlassLevel.current == 1) {
             glassSurfaceColor()
         } else {
-            MaterialTheme.colorScheme.surface
+            // 桌面端第 4 轮：与框架层背景同值（原 surface 偏深一档，与外框间隙形成色差）
+            MaterialTheme.colorScheme.surfaceContainerLow
         },
         // 25 轮：玻璃模式 tonal elevation 归零——去掉色调叠加（半透明色不被混合），视觉上无阴影
         drawerTonalElevation = if (LocalGlassLevel.current >= 1) 0.dp

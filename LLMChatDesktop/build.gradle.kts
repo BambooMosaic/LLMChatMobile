@@ -5,11 +5,10 @@ plugins {
     kotlin("jvm") version "2.2.20"
     id("org.jetbrains.kotlin.plugin.compose") version "2.2.20"
     id("org.jetbrains.compose") version "1.12.2"
-    application
 }
 
 group = "com.bamboomosaic.llmchat"
-version = "0.0.1"
+version = "alpha0.0.2"
 
 kotlin {
     // 与 Android 端同款 JDK，避免再下载 toolchain
@@ -42,9 +41,6 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")
 }
 
-application {
-    mainClass.set("com.bamboomosaic.llmchat.desktop.MainKt")
-}
 
 // 之后轮次的打包入口（jpackage：Windows .exe/.msi、Linux .deb、macOS .dmg）：
 // compose.desktop {
@@ -57,6 +53,20 @@ application {
 
 // 桌面端第 4 轮：内部测试打包——fat jar（测试者均有 JDK，java -jar 单文件直接跑）。
 // 产物：build/libs/LLMChatDesktop-0.0.1.jar（含 skiko Windows 原生库，无需单独携带）
+// 桌面端第 5 轮：alpha0.0.2 打包——createDistributable 产出 AppImage（自带 JRE 的
+// exe 启动文件夹，zip 分发），供无 JDK 的测试者使用；产物 build/compose/binaries/main/app/
+compose.desktop.application {
+    mainClass = "com.bamboomosaic.llmchat.desktop.MainKt"
+    nativeDistributions {
+        packageName = "LLMChatDesktop"
+        packageVersion = "0.0.2"
+        vendor = "BambooMosaic"
+        // Room KMP 的 gencode 路径使用 sun.misc.Unsafe（位于 jdk.unsupported 模块）——
+        // jlink 裁剪默认不含该模块，补上（修复启动弹窗 Lite gencode 报错）
+        modules("jdk.unsupported")
+    }
+}
+
 tasks.jar {
     manifest {
         attributes["Main-Class"] = "com.bamboomosaic.llmchat.desktop.MainKt"

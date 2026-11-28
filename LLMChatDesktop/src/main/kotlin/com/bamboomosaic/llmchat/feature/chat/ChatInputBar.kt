@@ -140,10 +140,10 @@ fun ChatInputBar(
         }
     }
 
-    Column(modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
+    Column(modifier = modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp, top = 6.dp)) {
         // 外层大圆角容器：包裹上层输入框 + 下层功能栏
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(14.dp), // 与外框圆角一致
             // 24 轮：实验性毛玻璃——输入栏半透明模拟（同窗口无真模糊）
             color = if (LocalGlassLevel.current >= 1) {
                 MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.82f)

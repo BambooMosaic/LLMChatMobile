@@ -643,7 +643,7 @@ private fun ConfigEditDialog(
             shape = RoundedCornerShape(24.dp),
             modifier = Modifier
                 .fillMaxWidth(0.94f)
-                .wideDialogMax(440.dp)
+                .wideDialogMax(760.dp)
                 .heightIn(max = 560.dp),
         ) {
             Column(modifier = Modifier.padding(top = 16.dp)) {

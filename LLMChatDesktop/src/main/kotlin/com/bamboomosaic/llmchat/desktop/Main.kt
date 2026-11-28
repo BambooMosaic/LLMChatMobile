@@ -3,6 +3,10 @@ package com.bamboomosaic.llmchat.desktop
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.border
+import androidx.compose.foundation.background
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -39,13 +43,17 @@ fun main() = application {
         onCloseRequest = ::exitApplication,
         title = "LLMChat Desktop",
         state = rememberWindowState(width = 1150.dp, height = 800.dp),
+        // 桌面端第 5 轮：无边框透明窗口（自绘标题栏 + 圆角主题色外框）
+        undecorated = true,
+        transparent = true,
+        resizable = true,
     ) {
-        DesktopAppRoot()
+        DesktopAppRoot(window = window)
     }
 }
 
 @Composable
-private fun DesktopAppRoot() {
+private fun DesktopAppRoot(window: java.awt.Frame) {
     val settings by DesktopContainer.settingsRepository.observeSettings()
         .collectAsState(initial = AppSettings(systemPrompt = "", model = "", baseUrl = "", apiKey = ""))
     var showSplash by remember { mutableStateOf(true) }
@@ -89,7 +97,17 @@ private fun DesktopAppRoot() {
         glassLevel = settings.glassLevel,
     ) {
         LLMChatTheme(darkTheme = isDark, colorPreset = settings.colorPreset) {
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .border(
+                        1.5.dp,
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+                        androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                    ),
+            ) {
                 when {
                     showSplash -> SplashScreen(onFinished = { showSplash = false })
                     isFirstLaunch -> OnboardingScreen(
@@ -98,7 +116,7 @@ private fun DesktopAppRoot() {
                         onFinish = { /* 标记已在 ViewModel 内写入，这里等待 Flow 刷新 */ },
                         viewModel = onboardingViewModel,
                     )
-                    else -> ChatScreen(viewModel = chatViewModel)
+                    else -> ChatScreen(viewModel = chatViewModel, window = window)
                 }
                 DesktopToast.Host()
                 if (majorVersionChanged) {

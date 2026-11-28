@@ -16,6 +16,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -56,6 +61,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -98,7 +104,7 @@ private val BubbleRadius = 8.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ChatScreen(viewModel: ChatViewModel) {
+fun ChatScreen(viewModel: ChatViewModel, window: java.awt.Frame) {
     val s = LocalAppStrings.current
     val messages by viewModel.messages.collectAsState()
     val error by viewModel.error.collectAsState()
@@ -169,16 +175,16 @@ fun ChatScreen(viewModel: ChatViewModel) {
     // 记录用户上滑脱离底部的状态：一旦离开底部，自动滚动彻底停用，
     // 直到用户重新滑回底部附近才恢复（修复长对话回看被拉回的抖动）。
     var userScrolledUp by remember(currentId) { mutableStateOf(false) }
-    // 用户手势滚动监听：滑动方向向上（远离底部）时标记脱离底部
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.isScrollInProgress to listState.firstVisibleItemIndex }
-            .collect { (scrolling, _) ->
-                if (scrolling) {
-                    val visible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                    if (visible < messages.size - 2) userScrolledUp = true
-                    // 用户主动滑回底部附近时解除锁定
-                    if (visible >= messages.size) userScrolledUp = false
-                }
+    // 用户手势滚动监听（桌面端第 5 轮增强）：firstVisibleItemIndex 一旦减小（用户向上滚动
+    // 回看，含触摸拖动与鼠标滚轮）立刻标记脱离底部——不再要求离底 2 项以上，"动一下就停"；
+    // 流式跟随（程序滚动）只会让 index 增大，不会被误判。滑回底部附近解除锁定恢复跟随。
+    LaunchedEffect(listState, messages.size) {
+        var lastFirstIndex = listState.firstVisibleItemIndex
+        snapshotFlow { listState.firstVisibleItemIndex }
+            .collect { idx ->
+                if (idx < lastFirstIndex) userScrolledUp = true
+                if (idx >= messages.size) userScrolledUp = false
+                lastFirstIndex = idx
             }
     }
     LaunchedEffect(messages.size, lastTextLength, reasoningLength) {
@@ -370,71 +376,141 @@ fun ChatScreen(viewModel: ChatViewModel) {
             Column(
                 modifier = Modifier.fillMaxSize(),
             ) {
-            TopAppBar(
-                colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                ),
-                navigationIcon = {
-                    if (!permanentDrawer) {
-                        TextButton(onClick = { scope.launch { drawerState.open() } }) { Text("☰") }
-                    } else {
-                        Spacer(Modifier.width(8.dp))
-                    }
-                },
-                title = {
-                    Text(
-                        text = currentTitle.ifBlank { s.appName },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                actions = {
-                    // 27 轮修正：顶部只留流程图入口（环形统计移到输入栏发送键左侧，Token 文本删除——点环形即可看）
-                    // 图标 = 对齐的 T 形分叉树（参考用户手绘形式重画，居中对称）
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .padding(6.dp)
-                            .clickable {
-                                showFlowPanel = true
+            // 桌面端第 5 轮：自绘窗口标题栏（undecorated 窗口）——左标题（可拖动窗口）/ 右流程图 + 窗口控制
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .pointerInput(Unit) {
+                        // 标题栏拖动移动窗口
+                        var startX = 0f
+                        var startY = 0f
+                        var winX = 0
+                        var winY = 0
+                        detectDragGestures(
+                            onDragStart = { pos ->
+                                startX = pos.x; startY = pos.y
+                                winX = window.x; winY = window.y
                             },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val fork = MaterialTheme.colorScheme.onSurfaceVariant
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val w = size.width
-                            val h = size.height
-                            val stroke = 1.5.dp.toPx()
-                            val boxW = w * 0.26f
-                            val boxH = h * 0.24f
-                            val r = CornerRadius(2.5.dp.toPx())
-                            val lineStyle = Stroke(width = stroke)
-
-                            // 顶部节点：居中
-                            val topX = (w - boxW) / 2f
-                            val topY = h * 0.08f
-                            drawRoundRect(fork, Offset(topX, topY), Size(boxW, boxH), r, style = lineStyle)
-                            val topCX = w / 2f
-                            val topBottom = topY + boxH
-
-                            // 两个子节点：左右对称
-                            val botY = h * 0.66f
-                            val leftCX = w * 0.25f
-                            val rightCX = w * 0.75f
-                            val midY = (topBottom + botY) / 2f
-
-                            // 连线：顶节点底 → 竖到 midY → 横到两端 → 竖到子节点顶（正交 T 形）
-                            drawLine(fork, Offset(topCX, topBottom), Offset(topCX, midY), strokeWidth = stroke)
-                            drawLine(fork, Offset(leftCX, midY), Offset(rightCX, midY), strokeWidth = stroke)
-                            drawLine(fork, Offset(leftCX, midY), Offset(leftCX, botY), strokeWidth = stroke)
-                            drawLine(fork, Offset(rightCX, midY), Offset(rightCX, botY), strokeWidth = stroke)
-
-                            drawRoundRect(fork, Offset(leftCX - boxW / 2, botY), Size(boxW, boxH), r, style = lineStyle)
-                            drawRoundRect(fork, Offset(rightCX - boxW / 2, botY), Size(boxW, boxH), r, style = lineStyle)
-                        }
+                            onDrag = { change, _ ->
+                                change.consume()
+                                window.setLocation(
+                                    winX + (change.position.x - startX).roundToInt(),
+                                    winY + (change.position.y - startY).roundToInt(),
+                                )
+                            },
+                        )
                     }
-                },
-            )
+                    .pointerInput(Unit) {
+                        // 双击标题栏：最大化 / 还原
+                        detectTapGestures(
+                            onDoubleTap = {
+                                window.extendedState =
+                                    if (window.extendedState and java.awt.Frame.MAXIMIZED_BOTH != 0) {
+                                        java.awt.Frame.NORMAL
+                                    } else {
+                                        java.awt.Frame.MAXIMIZED_BOTH
+                                    }
+                            },
+                        )
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (!permanentDrawer) {
+                    TextButton(onClick = { scope.launch { drawerState.open() } }) { Text("☰") }
+                } else {
+                    Spacer(Modifier.width(12.dp))
+                }
+                Text(
+                    text = currentTitle.ifBlank { s.appName },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                // 流程图入口（原 TopAppBar actions 迁入）
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .padding(6.dp)
+                        .clickable {
+                            showFlowPanel = true
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val fork = MaterialTheme.colorScheme.onSurfaceVariant
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val w = size.width
+                        val h = size.height
+                        val stroke = 1.5.dp.toPx()
+                        val boxW = w * 0.26f
+                        val boxH = h * 0.24f
+                        val r = CornerRadius(2.5.dp.toPx())
+                        val lineStyle = Stroke(width = stroke)
+
+                        // 顶部节点：居中
+                        val topX = (w - boxW) / 2f
+                        val topY = h * 0.08f
+                        drawRoundRect(fork, Offset(topX, topY), Size(boxW, boxH), r, style = lineStyle)
+                        val topCX = w / 2f
+                        val topBottom = topY + boxH
+
+                        // 两个子节点：左右对称
+                        val botY = h * 0.66f
+                        val leftCX = w * 0.25f
+                        val rightCX = w * 0.75f
+                        val midY = (topBottom + botY) / 2f
+
+                        drawLine(fork, Offset(topCX, topBottom), Offset(topCX, midY), strokeWidth = stroke)
+                        drawLine(fork, Offset(leftCX, midY), Offset(rightCX, midY), strokeWidth = stroke)
+                        drawLine(fork, Offset(leftCX, midY), Offset(leftCX, botY), strokeWidth = stroke)
+                        drawLine(fork, Offset(rightCX, midY), Offset(rightCX, botY), strokeWidth = stroke)
+
+                        drawRoundRect(fork, Offset(leftCX - boxW / 2, botY), Size(boxW, boxH), r, style = lineStyle)
+                        drawRoundRect(fork, Offset(rightCX - boxW / 2, botY), Size(boxW, boxH), r, style = lineStyle)
+                    }
+                }
+                TitleBarWindowButton(window = window, action = TitleBarAction.MINIMIZE)
+                TitleBarWindowButton(window = window, action = TitleBarAction.MAXIMIZE)
+                TitleBarWindowButton(window = window, action = TitleBarAction.CLOSE)
+            }
+
+    // 桌面端第 5 轮：标题栏拖动走 AWT 屏幕绝对坐标（Compose delta 方案在窗口移动后坐标
+    // 反馈竞争，产生严重抖动）。按点落在标题栏高度内（40dp×缩放）才拖动。
+    DisposableEffect(window) {
+        val pressScreen = intArrayOf(0, 0)
+        val dragging = intArrayOf(0)
+        val clickListener = object : java.awt.event.MouseAdapter() {
+            override fun mousePressed(e: java.awt.event.MouseEvent) {
+                val scale = e.component.graphicsConfiguration?.defaultTransform?.scaleX ?: 1.0
+                if (e.y <= (40 * scale)) {
+                    pressScreen[0] = e.xOnScreen
+                    pressScreen[1] = e.yOnScreen
+                    dragging[0] = 1
+                }
+            }
+            override fun mouseReleased(e: java.awt.event.MouseEvent) {
+                dragging[0] = 0
+            }
+        }
+        val dragListener = object : java.awt.event.MouseMotionAdapter() {
+            override fun mouseDragged(e: java.awt.event.MouseEvent) {
+                if (dragging[0] == 1) {
+                    window.setLocation(
+                        window.x + e.xOnScreen - pressScreen[0],
+                        window.y + e.yOnScreen - pressScreen[1],
+                    )
+                }
+            }
+        }
+        window.addMouseListener(clickListener)
+        window.addMouseMotionListener(dragListener)
+        onDispose {
+            window.removeMouseListener(clickListener)
+            window.removeMouseMotionListener(dragListener)
+        }
+    }
+
             HorizontalDivider(
                 thickness = 1.dp,
                 color = MaterialTheme.colorScheme.outlineVariant,
@@ -653,7 +729,10 @@ fun ChatScreen(viewModel: ChatViewModel) {
 
     if (wideScreen) {
         // 20 轮：宽屏侧边栏常驻，聊天内容在右侧
-        Row(modifier = Modifier.fillMaxSize()) {
+        Row(
+            // 框架层背景 = 侧边栏同色：外框圆角外的间隙不再露出窗口白底
+            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerLow),
+        ) {
             Box(modifier = Modifier.width(300.dp)) { drawerContent(true) }
             Box(modifier = Modifier.weight(1f).padding(8.dp)) {
                 // 桌面端第 4 轮（ZCode 风格）：标题+对话+输入整体包一个细描边圆角卡片
@@ -1091,7 +1170,8 @@ private fun MessageBubble(
     ) {
         Column(
             horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
-            modifier = Modifier.widthIn(max = MaxContentWidth),
+            // 桌面端第 5 轮：AI 输出内容铺满可用宽度（用户消息保持内容宽右对齐）
+            modifier = if (isUser) Modifier.widthIn(max = MaxContentWidth) else Modifier.fillMaxWidth(),
         ) {
             Surface(
                 shape = RoundedCornerShape(BubbleRadius),
@@ -1498,3 +1578,57 @@ private fun buildHighlightedText(text: String, query: String): androidx.compose.
 /** 桌面端字节图解码：ImageIO（JPEG/PNG/WebP）→ toComposeImageBitmap（CMP 公开 AWT 互操作）。 */
 private fun decodeImageBitmap(bytes: ByteArray): androidx.compose.ui.graphics.ImageBitmap? =
     runCatching { bytes.decodeToImageBitmap() }.getOrNull()
+
+
+// ===== 桌面端第 5 轮：自绘标题栏窗口控制按钮 =====
+
+private enum class TitleBarAction { MINIMIZE, MAXIMIZE, CLOSE }
+
+@Composable
+private fun TitleBarWindowButton(
+    window: java.awt.Frame,
+    action: TitleBarAction,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    Box(
+        modifier = modifier
+            .size(width = 44.dp, height = 32.dp)
+            .background(
+                when {
+                    hovered && action == TitleBarAction.CLOSE -> MaterialTheme.colorScheme.error
+                    hovered -> MaterialTheme.colorScheme.surfaceVariant
+                    else -> Color.Transparent
+                },
+            )
+            .clickable {
+                when (action) {
+                    TitleBarAction.MINIMIZE -> window.extendedState = java.awt.Frame.ICONIFIED
+                    TitleBarAction.MAXIMIZE -> window.extendedState =
+                        if (window.extendedState and java.awt.Frame.MAXIMIZED_BOTH != 0) {
+                            java.awt.Frame.NORMAL
+                        } else {
+                            java.awt.Frame.MAXIMIZED_BOTH
+                        }
+                    TitleBarAction.CLOSE -> kotlin.system.exitProcess(0)
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        val c = MaterialTheme.colorScheme.onSurfaceVariant
+        Canvas(modifier = Modifier.size(15.dp)) {
+            val st = 1.4.dp.toPx()
+            when (action) {
+                TitleBarAction.MINIMIZE ->
+                    drawLine(c, Offset(size.width * 0.25f, size.height * 0.72f), Offset(size.width * 0.75f, size.height * 0.72f), strokeWidth = st)
+                TitleBarAction.MAXIMIZE ->
+                    drawRect(c, topLeft = Offset(size.width * 0.2f, size.height * 0.22f), size = Size(size.width * 0.6f, size.height * 0.6f), style = Stroke(width = st))
+                TitleBarAction.CLOSE -> {
+                    drawLine(c, Offset(size.width * 0.22f, size.height * 0.22f), Offset(size.width * 0.78f, size.height * 0.78f), strokeWidth = st)
+                    drawLine(c, Offset(size.width * 0.78f, size.height * 0.22f), Offset(size.width * 0.22f, size.height * 0.78f), strokeWidth = st)
+                }
+            }
+        }
+    }
+}

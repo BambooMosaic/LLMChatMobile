@@ -172,16 +172,16 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     // 记录用户上滑脱离底部的状态：一旦离开底部，自动滚动彻底停用，
     // 直到用户重新滑回底部附近才恢复（修复长对话回看被拉回的抖动）。
     var userScrolledUp by remember(currentId) { mutableStateOf(false) }
-    // 用户手势滚动监听：滑动方向向上（远离底部）时标记脱离底部
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.isScrollInProgress to listState.firstVisibleItemIndex }
-            .collect { (scrolling, _) ->
-                if (scrolling) {
-                    val visible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                    if (visible < messages.size - 2) userScrolledUp = true
-                    // 用户主动滑回底部附近时解除锁定
-                    if (visible >= messages.size) userScrolledUp = false
-                }
+    // 用户手势滚动监听（桌面端第 5 轮增强）：firstVisibleItemIndex 一旦减小（用户向上滚动
+    // 回看，含触摸拖动与鼠标滚轮）立刻标记脱离底部——不再要求离底 2 项以上，"动一下就停"；
+    // 流式跟随（程序滚动）只会让 index 增大，不会被误判。滑回底部附近解除锁定恢复跟随。
+    LaunchedEffect(listState, messages.size) {
+        var lastFirstIndex = listState.firstVisibleItemIndex
+        snapshotFlow { listState.firstVisibleItemIndex }
+            .collect { idx ->
+                if (idx < lastFirstIndex) userScrolledUp = true
+                if (idx >= messages.size) userScrolledUp = false
+                lastFirstIndex = idx
             }
     }
     LaunchedEffect(messages.size, lastTextLength, reasoningLength) {
