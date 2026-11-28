@@ -116,4 +116,7 @@ interface ConversationRepository {
 
     /** 21 轮：手动压缩——删除会话中除最近 keep 条外的全部消息（不可逆，配合摘要使用）。 */
     suspend fun deleteMessagesExceptLast(conversationId: String, keep: Int)
+
+    /** 34 轮：清理悬空 parentId/versionKey 引用（指向已删行的置 NULL，退化为线性链渲染）。 */
+    suspend fun fixDanglingMessageReferences()
 }

@@ -1236,12 +1236,17 @@ private fun AppearancePage(
         androidx.activity.result.contract.ActivityResultContracts.GetContent(),
     ) { uri ->
         if (uri != null) {
-            runCatching {
-                val dest = java.io.File(context.filesDir, "chat_background.jpg")
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    dest.outputStream().use { output -> input.copyTo(output) }
+            // 34 轮：拷贝移 IO 线程——多 MB 背景图在主线程整拷会让选图瞬间卡顿
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                runCatching {
+                    val dest = java.io.File(context.filesDir, "chat_background.jpg")
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        dest.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        onSetBackgroundImage(dest.absolutePath)
+                    }
                 }
-                onSetBackgroundImage(dest.absolutePath)
             }
         }
     }

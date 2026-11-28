@@ -34,7 +34,13 @@ class ConfigRepositoryImpl @Inject constructor(
     }
 
     override suspend fun save(config: ApiConfig): Long {
-        val entity = config.toEntity().copy(apiKey = ApiKeyCrypto.encrypt(config.apiKey))
+        // 34 轮：编辑时空 Key 不覆盖——Keystore 被清后 decrypt 失败返回空串，表单显示为空，
+        // 此时保存会 encrypt("") 把原密文永久覆盖（密钥不可恢复）；空输入视为"没动 Key"，保留原文
+        val entity = if (config.id != 0L && config.apiKey.isBlank()) {
+            config.toEntity().copy(apiKey = dao.getById(config.id)?.apiKey.orEmpty())
+        } else {
+            config.toEntity().copy(apiKey = ApiKeyCrypto.encrypt(config.apiKey))
+        }
         return if (config.id == 0L) {
             // 第一条配置自动成为默认
             val isFirst = dao.count() == 0

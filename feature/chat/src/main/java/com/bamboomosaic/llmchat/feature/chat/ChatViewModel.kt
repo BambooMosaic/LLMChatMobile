@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -203,13 +204,19 @@ class ChatViewModel @Inject constructor(
     init {
         // 首次启动时把升级前的单条 DataStore 配置迁移成第一条默认 API 配置
         viewModelScope.launch { configRepository.ensureSeeded() }
-        // 启动自动恢复上次对话（无任何会话则新建「新对话」）
-        viewModelScope.launch { restoreLastConversation() }
+        // 启动自动恢复上次对话（无任何会话则新建「新对话」）；草稿恢复必须串在后面——
+        // 它依赖恢复完成后的真实会话 id
+        viewModelScope.launch {
+            restoreLastConversation()
+            restoreStartupDraft()
+        }
     }
 
     /** 恢复最近更新的会话；一个会话都没有时新建「新对话」（聊天模式）。 */
     private suspend fun restoreLastConversation() {
-        val last = conversations.value.maxByOrNull { it.updatedAt }
+        // 34 轮修正：不能读 conversations.value——它是 WhileSubscribed 的 StateFlow，
+        // init 阶段尚无订阅者恒为空列表，导致冷启动永远新建会话而非恢复上次会话
+        val last = conversationRepository.observeConversations().first().maxByOrNull { it.updatedAt }
         if (last != null) {
             _currentConversationId.value = last.id
             _messages.value = loadActivePath(last.id)
@@ -228,6 +235,8 @@ class ChatViewModel @Inject constructor(
         _messages.update { list ->
             val last = list.lastOrNull() ?: return@update list
             if (!last.isStreaming) return@update list
+            // 34 轮：一字未生成就停止时直接移除空气泡（转完成态会留下空白消息且不入库，重载后消失）
+            if (last.text.isEmpty() && last.reasoning.isEmpty()) return@update list.dropLast(1)
             list.dropLast(1) + last.copy(isStreaming = false, text = last.text)
         }
         // 已生成的部分也要入库
@@ -255,14 +264,24 @@ class ChatViewModel @Inject constructor(
         _pendingImages.value = emptyList()
     }
 
-    fun sendUserMessage(text: String) {
+    /**
+     * 34 轮：拼请求历史时剥离旧图片——只保留最后一条带图用户消息的图片（重新生成时它正是
+     * 本次回复的直接上下文）。原先全量重传所有历史图片，请求体与 token 费用随图片数线性爆炸。
+     */
+    private fun List<ChatMessage>.stripOldImages(): List<ChatMessage> {
+        val keepIdx = indexOfLast { it.role == MessageRole.USER && it.images.isNotEmpty() }
+        return mapIndexed { i, m -> if (i == keepIdx) m else m.copy(images = emptyList()) }
+    }
+
+    /** 发送用户消息。返回是否受理——门禁拒绝/空输入返回 false，UI 据此保留已输入文本。 */
+    fun sendUserMessage(text: String): Boolean {
         val images = _pendingImages.value
-        if (text.isBlank() && images.isEmpty()) return
+        if (text.isBlank() && images.isEmpty()) return false
         _error.value = null
         // 21 轮：终极档只能向省钱模式对话发送消息
         if (settings.value.tokenSavingLevel == 4 && effectiveModeId.value != ModeConfig.SAVING) {
             _error.value = ApiError(ApiError.Kind.UNKNOWN, ultimateTierHint(settings.value))
-            return
+            return false
         }
         // 21 轮：终极档输入上限 1024 字符
         val outgoingText = if (settings.value.tokenSavingLevel == 4) text.take(1024) else text
@@ -273,6 +292,7 @@ class ChatViewModel @Inject constructor(
         val history = _messages.value
             .filter { !it.isStreaming }
             .map { ChatMessage(it.role, it.text, images = it.images) }
+            .stripOldImages()
         val outgoing = history + ChatMessage(MessageRole.USER, outgoingText, images = images)
 
         _messages.update {
@@ -296,6 +316,7 @@ class ChatViewModel @Inject constructor(
                     .lastOrNull { it.role == MessageRole.USER }?.id ?: 0L
             },
         )
+        return true
     }
 
     /**
@@ -356,6 +377,7 @@ class ChatViewModel @Inject constructor(
         val history = withoutLastAssistant
             .filter { !it.isStreaming }
             .map { ChatMessage(it.role, it.text, images = it.images) }
+            .stripOldImages()
 
         launchStream(
             conversationId = conversationId,
@@ -453,7 +475,8 @@ class ChatViewModel @Inject constructor(
         }
         _isGenerating.value = true
 
-        val outgoing = history.map { ChatMessage(it.role, it.text, images = it.images) } +
+        val outgoing = history.map { ChatMessage(it.role, it.text, images = it.images) }
+            .stripOldImages() +
             ChatMessage(MessageRole.USER, newText)
         launchStream(
             conversationId = conversationId,
@@ -865,6 +888,9 @@ class ChatViewModel @Inject constructor(
                 generateAutoTitle(conversationId, userTextForTitle, accumulated)
             }
         }
+        // 34 轮：任何退出路径都复位生成态——切会话/新建会话会中途 cancel 流协程，
+        // 取消异常直接传出 launch，原先只有正常结束才复位，发送键从此永久卡「停止」
+        streamJob?.invokeOnCompletion { _isGenerating.value = false }
     }
 
     /** 24 轮：正在生成标题的会话集合（防重复触发）。 */
@@ -1060,14 +1086,13 @@ class ChatViewModel @Inject constructor(
         _draftRestore.value = null
     }
 
-    init {
-        // 28 轮：冷启动恢复上次会话的草稿
-        viewModelScope.launch {
-            val id = _currentConversationId.value
-            if (!drafts.containsKey(id)) {
-                drafts[id] = settingsRepository.getDraft(id)
-                if (drafts[id]?.isNotEmpty() == true) _draftRestore.value = drafts[id]
-            }
+    /** 28 轮：冷启动恢复上次会话的草稿。34 轮修正：改为挂起函数并在 restoreLastConversation
+     *  之后调用——原先独立 init 与会话恢复并发，读到的是新建临时会话 id，草稿永远恢复不了。 */
+    private suspend fun restoreStartupDraft() {
+        val id = _currentConversationId.value
+        if (!drafts.containsKey(id)) {
+            drafts[id] = settingsRepository.getDraft(id)
+            if (drafts[id]?.isNotEmpty() == true) _draftRestore.value = drafts[id]
         }
     }
 
@@ -1266,15 +1291,16 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    /** 导出会话（format: "md" / "txt" / "json"）。成功后在 exportMessage 回传路径。 */
+    /** 导出会话（format: "md" / "txt" / "json"）。成功后在 exportMessage 回传提示。 */
     private val _exportMessage = MutableStateFlow<String?>(null)
     val exportMessage: StateFlow<String?> = _exportMessage.asStateFlow()
 
-    fun exportConversation(format: String) {
-        exportConversationBy(_currentConversationId.value, format)
-    }
-
-    fun exportConversationBy(conversationId: String, format: String) {
+    /**
+     * 34 轮：会话导出改走 SAF（用户经系统文件选择器指定位置）——原先直写公共 Downloads
+     * （File API），targetSdk 35 + scoped storage 下 Android 10+ 无权写入必失败，
+     * Android 7-9 也因未声明存储权限失败，等于全机型不可用。
+     */
+    fun exportConversationTo(uri: android.net.Uri, conversationId: String, format: String) {
         viewModelScope.launch(Dispatchers.IO) {
             val conversation = conversations.value.firstOrNull { it.id == conversationId }
             val title = conversation?.title?.ifBlank { "conversation" } ?: "conversation"
@@ -1289,15 +1315,12 @@ class ChatViewModel @Inject constructor(
                 "json" -> buildConversationJson(conversation, messages)
                 else -> buildExportContent(title, messages, markdown = format == "md")
             }
-            val fileName = "${sanitizeFileName(title)}_${System.currentTimeMillis()}.$format"
-            val dir = android.os.Environment.getExternalStoragePublicDirectory(
-                android.os.Environment.DIRECTORY_DOWNLOADS,
-            )
-            val file = java.io.File(dir, fileName)
             runCatching {
-                file.writeText(content)
+                appContext.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(content.toByteArray(Charsets.UTF_8))
+                } ?: throw java.io.IOException("无法写入所选文件")
             }.onSuccess {
-                _exportMessage.value = "$exportSuccessLabel: ${file.absolutePath}"
+                _exportMessage.value = exportSuccessLabel
             }.onFailure { e ->
                 _exportMessage.value = e.message ?: "export failed"
             }
@@ -1576,11 +1599,13 @@ class ChatViewModel @Inject constructor(
             if (seq != ttsSeq) return@launch
             result.fold(
                 onSuccess = { audio ->
+                    // 34 轮：整段 PCM 写入 / WAV 落盘 + prepare 都移到 IO——原先在主线程执行，
+                    // 长文本朗读（数千字 ≈ 数 MB PCM）会冻结 UI 乃至 ANR
                     when (audio) {
                         is com.bamboomosaic.llmchat.core.network.TtsAudio.Pcm ->
-                            playPcm(messageId, audio.bytes, seq)
+                            withContext(Dispatchers.IO) { playPcm(messageId, audio.bytes, seq) }
                         is com.bamboomosaic.llmchat.core.network.TtsAudio.Wav ->
-                            playWav(messageId, audio.bytes, seq)
+                            withContext(Dispatchers.IO) { playWav(messageId, audio.bytes, seq) }
                     }
                 },
                 onFailure = {
@@ -1657,8 +1682,9 @@ class ChatViewModel @Inject constructor(
         _ttsErrorTick.value++
     }
 
-    /** 29 轮：当前 TTS 引擎是否就绪（对应供应商配置存在且 key 非空）——自动朗读前置条件。 */
-    private fun ttsEngineReady(): Boolean = when (settings.value.ttsProvider) {
+    /** 29 轮：当前 TTS 引擎是否就绪（对应供应商配置存在且 key 非空）——自动朗读与朗读按钮显隐共用。
+     *  34 轮：改为 public——UI 朗读按钮原先只判 DeepSeek，选了千问/智谱引擎时按钮消失。 */
+    fun ttsEngineReady(): Boolean = when (settings.value.ttsProvider) {
         "qwen" -> apiConfigs.value.any { isQwenConfig(it) && it.apiKey.isNotBlank() }
         "glm" -> apiConfigs.value.any { isGlmConfig(it) && it.apiKey.isNotBlank() }
         else -> isDeepSeekConfig(currentConfig.value)
@@ -2232,6 +2258,8 @@ class ChatViewModel @Inject constructor(
                 (if (prev.isBlank()) "" else "$prev\n") + summaryText.take(4000),
             )
             conversationRepository.deleteMessagesExceptLast(id, keep)
+            // 34 轮：被保留消息的父/版本组行可能刚被删，悬空引用会让分叉树渲染整链跳过
+            conversationRepository.fixDanglingMessageReferences()
             _messages.value = loadActivePath(id)
             refreshContextUsage()
             showAppToast(

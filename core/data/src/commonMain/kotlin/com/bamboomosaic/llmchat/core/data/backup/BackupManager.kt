@@ -52,18 +52,23 @@ class BackupManager(
 
     /** 导出为 JSON 文本（耗时操作，调用方放 IO 线程）。 */
     suspend fun export(): String = withContext(Dispatchers.IO) {
-        json.encodeToString(
-            BackupPayload(
-                appVersion = appVersionName(),
-                exportedAt = kotlin.time.Clock.System.now().toEpochMilliseconds(),
-                settings = settingsStore.backupSettings(),
-                conversations = db.conversationDao().getAllConversations(),
-                messages = db.conversationDao().getAllMessages(),
-                // 29 轮约定：API Key 不导出，一律置空
-                apiConfigs = db.apiConfigDao().getAllConfigs().map { it.copy(apiKey = "") },
-                tokenUsage = db.tokenUsageDao().getAllRecords(),
-            ),
-        )
+        // 34 轮：四次 DAO 读取包进同一事务——原先各自独立读，导出期间正在流式落库的
+        // 新消息可能与会话行错位（或反之），导入后成为永久不可见的孤儿行
+        val payload = db.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                BackupPayload(
+                    appVersion = appVersionName(),
+                    exportedAt = kotlin.time.Clock.System.now().toEpochMilliseconds(),
+                    settings = settingsStore.backupSettings(),
+                    conversations = db.conversationDao().getAllConversations(),
+                    messages = db.conversationDao().getAllMessages(),
+                    // 29 轮约定：API Key 不导出，一律置空
+                    apiConfigs = db.apiConfigDao().getAllConfigs().map { it.copy(apiKey = "") },
+                    tokenUsage = db.tokenUsageDao().getAllRecords(),
+                )
+            }
+        }
+        json.encodeToString(payload)
     }
 
     /** 从 JSON 文本导入（全量替换）。失败时返回异常（版本不匹配 / 数据损坏），原数据不受影响。 */

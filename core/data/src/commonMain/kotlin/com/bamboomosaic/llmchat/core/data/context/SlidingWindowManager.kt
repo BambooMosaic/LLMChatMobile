@@ -21,7 +21,11 @@ class SlidingWindowManager @Inject constructor(
         settingsRepository.observeSettings().map { ContextWindow(maxTokens = it.maxContextTokens) }
 
     override fun estimateTokens(messages: List<ChatMessage>): Int {
-        val chars = messages.sumOf { it.content.length }
+        // 34 轮：图片 base64 体积也要计入（base64 长度约等于等效字符数），原先只算文本，
+        // 带图会话的窗口估算严重偏低，压缩永远不触发，最终由服务端报超限
+        val chars = messages.sumOf { msg ->
+            msg.content.length + msg.images.sumOf { it.length }
+        }
         return kotlin.math.ceil(chars / CHARS_PER_TOKEN).toInt()
     }
 
@@ -31,7 +35,9 @@ class SlidingWindowManager @Inject constructor(
         val system = messages.firstOrNull { it.role == MessageRole.SYSTEM }
         val rest = messages.filter { it.role != MessageRole.SYSTEM }.toMutableList()
 
-        while (rest.isNotEmpty() && estimateTokens(buildList { system?.let(::add); addAll(rest) }) > window.safeLine) {
+        // 34 轮：至少保留最后一条（= 正在发送的）消息——全裁掉只剩 system 时请求必 400；
+        // 单条消息自身超限时交由服务端报明确错误，不静默截断用户提问
+        while (rest.size > 1 && estimateTokens(buildList { system?.let(::add); addAll(rest) }) > window.safeLine) {
             rest.removeAt(0)
         }
 

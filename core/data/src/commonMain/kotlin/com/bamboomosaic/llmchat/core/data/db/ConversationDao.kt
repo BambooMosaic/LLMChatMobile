@@ -83,6 +83,21 @@ interface ConversationDao {
     )
     suspend fun deleteMessagesExceptLast(conversationId: String, keep: Int)
 
+    /** 34 轮：清理悬空 parentId——指向已删行的置 NULL，避免分叉树渲染把整条链跳过
+     *  （表现为压缩后会话"变空白"）。 */
+    @Query(
+        "UPDATE messages SET parentId = NULL WHERE parentId IS NOT NULL AND " +
+            "parentId NOT IN (SELECT id FROM messages)",
+    )
+    suspend fun fixDanglingParentIds()
+
+    /** 34 轮：清理悬空 versionKey（版本组用户消息被删后置 NULL，退化为无版本组的普通消息）。 */
+    @Query(
+        "UPDATE messages SET versionKey = NULL WHERE versionKey IS NOT NULL AND " +
+            "versionKey NOT IN (SELECT id FROM messages)",
+    )
+    suspend fun fixDanglingVersionKeys()
+
     @Query("DELETE FROM conversations WHERE id = :conversationId")
     suspend fun deleteConversation(conversationId: String)
 

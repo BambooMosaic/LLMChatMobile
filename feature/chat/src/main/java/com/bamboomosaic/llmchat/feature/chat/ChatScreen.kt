@@ -57,6 +57,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberCoroutineScope
@@ -74,6 +75,8 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.DpOffset
@@ -117,13 +120,13 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     val isGenerating by viewModel.isGenerating.collectAsState()
     val pendingImages by viewModel.pendingImages.collectAsState()
 
-    var input by remember { mutableStateOf("") }
+    // 34 轮：rememberSaveable——旋转/折叠屏展开重建 Activity 时正在输入的文字不再丢失
+    var input by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     val currentConversation = conversations.firstOrNull { it.id == currentId }
     val effectiveModeId by viewModel.effectiveModeId.collectAsState()
     val effectiveUserPrompt by viewModel.effectiveUserPrompt.collectAsState()
     val screenContext = LocalContext.current
-    val screenStrings = LocalAppStrings.current
-    // 新建对话模式弹窗：默认模式为「禁用」时先弹窗选择
+    val screenStrings = LocalAppStrings.current    // 新建对话模式弹窗：默认模式为「禁用」时先弹窗选择
     var showNewChatModeDialog by remember { mutableStateOf(false) }
     // 会话模式编辑弹窗（工具栏模式按钮）
     var showModeEditor by remember { mutableStateOf(false) }
@@ -242,6 +245,22 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     val exportBackupLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),
     ) { uri -> uri?.let(viewModel::exportAllData) }
+    // 34 轮：会话导出走 SAF——pendingExport 记 (conversationId to format)，回调时按它写入
+    var pendingExport by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val exportConvTextLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/plain"),
+    ) { uri ->
+        val p = pendingExport
+        if (uri != null && p != null) viewModel.exportConversationTo(uri, p.first, p.second)
+        pendingExport = null
+    }
+    val exportConvJsonLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        val p = pendingExport
+        if (uri != null && p != null) viewModel.exportConversationTo(uri, p.first, p.second)
+        pendingExport = null
+    }
     // 32 轮：导出崩溃日志（闪退堆栈，配合发布归档的 mapping.txt 可还原混淆堆栈）
     val exportCrashLogsLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/plain"),
@@ -344,10 +363,23 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                         .background(MaterialTheme.colorScheme.background.copy(alpha = 0.72f)),
                 )
             } else if (settings.backgroundImageUri.isNotBlank()) {
-                val bgBitmap = remember(settings.backgroundImageUri) {
-                    runCatching { android.graphics.BitmapFactory.decodeFile(settings.backgroundImageUri) }
-                        .getOrNull()
-                }
+                // 34 轮：按屏幕尺寸降采样 + IO 线程解码——原先组合期主线程 decodeFile 全尺寸
+                // 解码（一张 48MP 照片 ≈ 200MB Bitmap）→ OOM 闪退 + 数秒冻结
+                val metrics = screenContext.resources.displayMetrics
+                val bgBitmap = produceState<android.graphics.Bitmap?>(
+                    null,
+                    settings.backgroundImageUri,
+                ) {
+                    value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching {
+                            decodeDownsampledBitmap(
+                                settings.backgroundImageUri,
+                                metrics.widthPixels,
+                                metrics.heightPixels,
+                            )
+                        }.getOrNull()
+                    }
+                }.value
                 if (bgBitmap != null) {
                     androidx.compose.foundation.Image(
                         bitmap = bgBitmap.asImageBitmap(),
@@ -371,7 +403,13 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                 ),
                 navigationIcon = {
                     if (!permanentDrawer) {
-                        TextButton(onClick = { scope.launch { drawerState.open() } }) { Text("☰") }
+                        TextButton(onClick = { scope.launch { drawerState.open() } }) {
+                            Text(
+                                "☰",
+                                // 34 轮：TalkBack 读"会话列表"而非符号名
+                                modifier = Modifier.semantics { contentDescription = "会话列表" },
+                            )
+                        }
                     } else {
                         Spacer(Modifier.width(8.dp))
                     }
@@ -455,7 +493,14 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                     TextButton(onClick = {
                         chatSearchActive = false
                         chatSearchQuery = ""
-                    }) { Text("×", style = MaterialTheme.typography.titleLarge) }
+                    }) {
+                        Text(
+                            "×",
+                            style = MaterialTheme.typography.titleLarge,
+                            // 34 轮：TalkBack 读"关闭搜索"而非符号名
+                            modifier = Modifier.semantics { contentDescription = "关闭搜索" },
+                        )
+                    }
                 }
             }
             // 搜索模式：过滤当前会话消息（不跨会话）；正常模式：全部消息
@@ -525,12 +570,13 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                             null
                         },
                         onSwitchVersion = { delta -> viewModel.switchVersion(index, delta) },
-                        // 27 轮：朗读按钮（设置开启 + DeepSeek 配置 + 完成文本的助手消息）
+                        // 27 轮：朗读按钮（设置开启 + TTS 引擎就绪 + 完成文本的助手消息）
+                        // 34 轮：按当前 TTS 供应商判断（DeepSeek/千问/智谱），不再写死 DeepSeek
                         showTts = settings.ttsEnabled &&
                             msg.role == MessageRole.ASSISTANT &&
                             !msg.isStreaming &&
                             msg.text.isNotBlank() &&
-                            isDeepSeekConfig(currentConfig),
+                            viewModel.ttsEngineReady(),
                         ttsBusy = when (val ts = ttsState) {
                             is ChatViewModel.TtsState.Loading -> if (ts.messageId == msg.dbId) 1 else 0
                             is ChatViewModel.TtsState.Playing -> if (ts.messageId == msg.dbId) 2 else 0
@@ -631,8 +677,8 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                 onImagesChange = viewModel::setPendingImages,
                 onStop = viewModel::stopGeneration,
                 onSend = {
-                    viewModel.sendUserMessage(input)
-                    input = ""
+                    // 34 轮：仅在消息被受理时清空——门禁拒绝（终极档限制）不再吞掉已输入文本
+                    if (viewModel.sendUserMessage(input)) input = ""
                 },
             )
             }
@@ -876,17 +922,26 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
         if (conversationId == currentId) {
             ExportFormatDialog(
                 onSelect = { format ->
-                    viewModel.exportConversation(format)
                     exportTarget = null
+                    // 34 轮：SAF 导出——先记住 (会话, 格式)，用户在系统选择器里定位置后写入
+                    pendingExport = conversationId to format
+                    val title = currentConversation?.title?.ifBlank { "conversation" } ?: "conversation"
+                    val safeTitle = title.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                    if (format == "json") {
+                        exportConvJsonLauncher.launch("$safeTitle.$format")
+                    } else {
+                        exportConvTextLauncher.launch("$safeTitle.$format")
+                    }
                 },
                 onDismiss = { exportTarget = null },
             )
         } else {
-            // 导出非当前会话：先切换到该会话再导出
-            viewModel.selectConversation(conversationId)
+            // 导出非当前会话：不再切换会话，直接按该 id 走 SAF 导出 md
             exportTarget = null
-            // 等切换完成后导出（简化：直接导出，因为 getMessages 按 id 读库，不依赖 UI 状态）
-            viewModel.exportConversationBy(conversationId, format = "md")
+            pendingExport = conversationId to "md"
+            val title = conversations.firstOrNull { it.id == conversationId }?.title
+                ?.ifBlank { "conversation" } ?: "conversation"
+            exportConvTextLauncher.launch("${title.replace(Regex("[\\\\/:*?\"<>|]"), "_")}.md")
         }
     }
 
@@ -1097,6 +1152,67 @@ private fun MessageBubble(
                 },
             ) {
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    // 34 轮修正：菜单锚点改挂 Column 首位——首个子节点自然位置就是 Column 原点，
+                    // 原先挂在正文末尾，会被排版堆到全部正文之下（长按坐标只是增量，消息越长
+                    // 菜单偏得越多）；减去内边距把锚点换算回 Surface 局部坐标即长按点
+                    if (showMenu) {
+                        Box(
+                            modifier = Modifier.offset {
+                                IntOffset(
+                                    (menuPos.x - 12.dp.toPx()).roundToInt(),
+                                    (menuPos.y - 8.dp.toPx()).roundToInt(),
+                                )
+                            },
+                        ) {
+                            DropdownMenu(
+                                expanded = true,
+                                onDismissRequest = { showMenu = false },
+                                containerColor = glassSurfaceColor(),
+                                shadowElevation = if (LocalGlassLevel.current >= 1) 0.dp else 8.dp,
+                            ) {
+                                GlassPopupEffect()
+                                // 31 轮：引用——放复制上方，完整内容以引用块插入输入框
+                                // 32 轮：请求失败的空气泡不显示引用
+                                if (onQuote != null && message.text.isNotBlank()) {
+                                    DropdownMenuItem(
+                                        text = { Text(s.quote) },
+                                        onClick = {
+                                            showMenu = false
+                                            onQuote?.invoke()
+                                        },
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text(s.copy) },
+                                    onClick = {
+                                        clipboard.setText(AnnotatedString(message.text))
+                                        android.widget.Toast.makeText(context, s.copied, android.widget.Toast.LENGTH_SHORT).show()
+                                        showMenu = false
+                                    },
+                                )
+                                // 27 轮修正：朗读入口在长按菜单
+                                if (showTts) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (ttsBusy == 2) s.ttsMenuStop else s.ttsMenuSpeak) },
+                                        onClick = {
+                                            onToggleTts()
+                                            showMenu = false
+                                        },
+                                    )
+                                }
+                                if (onEdit != null) {
+                                    DropdownMenuItem(
+                                        text = { Text(s.edit) },
+                                        onClick = {
+                                            showMenu = false
+                                            onEdit()
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     // 联网搜索状态（思考区域上方）：搜索中 → 已搜索 N 个网页
                     val pages = message.searchPages
                     if (message.isStreaming && pages != null) {
@@ -1160,59 +1276,6 @@ private fun MessageBubble(
                         )
                     }
 
-                    // 33 轮：长按菜单锚点——放在长按点处，菜单弹出自动跟随 + 屏幕边缘避让
-                    if (showMenu) {
-                        Box(
-                            modifier = Modifier.offset { IntOffset(menuPos.x.roundToInt(), menuPos.y.roundToInt()) },
-                        ) {
-                            DropdownMenu(
-                                expanded = true,
-                                onDismissRequest = { showMenu = false },
-                                containerColor = glassSurfaceColor(),
-                                shadowElevation = if (LocalGlassLevel.current >= 1) 0.dp else 8.dp,
-                            ) {
-                                GlassPopupEffect()
-                                // 31 轮：引用——放复制上方，完整内容以引用块插入输入框
-                                // 32 轮：请求失败的空气泡不显示引用
-                                if (onQuote != null && message.text.isNotBlank()) {
-                                    DropdownMenuItem(
-                                        text = { Text(s.quote) },
-                                        onClick = {
-                                            showMenu = false
-                                            onQuote?.invoke()
-                                        },
-                                    )
-                                }
-                                DropdownMenuItem(
-                                    text = { Text(s.copy) },
-                                    onClick = {
-                                        clipboard.setText(AnnotatedString(message.text))
-                                        android.widget.Toast.makeText(context, s.copied, android.widget.Toast.LENGTH_SHORT).show()
-                                        showMenu = false
-                                    },
-                                )
-                                // 27 轮修正：朗读入口在长按菜单
-                                if (showTts) {
-                                    DropdownMenuItem(
-                                        text = { Text(if (ttsBusy == 2) s.ttsMenuStop else s.ttsMenuSpeak) },
-                                        onClick = {
-                                            onToggleTts()
-                                            showMenu = false
-                                        },
-                                    )
-                                }
-                                if (onEdit != null) {
-                                    DropdownMenuItem(
-                                        text = { Text(s.edit) },
-                                        onClick = {
-                                            showMenu = false
-                                            onEdit()
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
             }
             // 多版本切换标识（右上角：‹ 2/3 ›），仅多版本助手消息显示
@@ -1352,7 +1415,21 @@ private fun ImageMessageContent(base64: String, modifier: Modifier = Modifier) {
     val bitmap = remember(base64) {
         runCatching {
             val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
-            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            // 34 轮：降采样到 ~720px 解码（上传侧上限 1600px，实际按 2 的幂取档，约省 4 倍内存
+            // 与解码耗时）——长会话多图滚动时的重组卡顿与内存尖峰主因；保持同步解码不变，
+            // 避免占位尺寸逻辑回归
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= 720 && bounds.outHeight / (sample * 2) >= 720) {
+                sample *= 2
+            }
+            android.graphics.BitmapFactory.decodeByteArray(
+                bytes,
+                0,
+                bytes.size,
+                android.graphics.BitmapFactory.Options().apply { inSampleSize = sample },
+            )
         }.getOrNull()
     }
     // 解码期间显示同尺寸占位，避免 item 高度从 0 跳变造成列表二次测量抖动
@@ -1391,6 +1468,21 @@ private fun ImageMessageContent(base64: String, modifier: Modifier = Modifier) {
 }
 
 /** 联网搜索仅 DeepSeek 支持服务端工具 deepseek_web_search，据此启用搜索开关。 */
+/** 34 轮：按目标尺寸降采样解码（inSampleSize 取 2 的幂），避免全尺寸解码大照片 OOM。 */
+internal fun decodeDownsampledBitmap(path: String, targetW: Int, targetH: Int): android.graphics.Bitmap? {
+    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    android.graphics.BitmapFactory.decodeFile(path, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (bounds.outWidth / (sample * 2) >= targetW && bounds.outHeight / (sample * 2) >= targetH) {
+        sample *= 2
+    }
+    return android.graphics.BitmapFactory.decodeFile(
+        path,
+        android.graphics.BitmapFactory.Options().apply { inSampleSize = sample },
+    )
+}
+
 internal fun isDeepSeekConfig(config: com.bamboomosaic.llmchat.core.domain.ApiConfig?): Boolean =
     config != null && (
         config.provider.equals("deepseek", ignoreCase = true) ||

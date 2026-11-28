@@ -390,19 +390,24 @@ class SettingsStore(
 
     // ===== 29 轮：全量备份（导出/导入所有设置键）=====
 
-    /** 备份导出：全部设置键编码为字符串映射（"b:/i:/f:/l:/d:/s:" 类型前缀 + 值）。 */
+    /** 备份导出：全部设置键编码为字符串映射（"b:/i:/f:/l:/d:/s:" 类型前缀 + 值）。
+     *  34 轮：排除 legacy `api_key`（29 轮已迁入配置表但旧键一直残留 DataStore，
+     *  原样导出会把明文密钥写进备份 JSON，违背"API Key 不导出"约定）与 `draft_`
+     *  前缀键（会话草稿属本机运行态，跨设备无意义）。 */
     suspend fun backupSettings(): Map<String, String> {
         val prefs = dataStore.data.first()
-        return prefs.asMap().entries.associate { (key, value) ->
-            key.name to when (value) {
-                is Boolean -> "b:$value"
-                is Int -> "i:$value"
-                is Float -> "f:$value"
-                is Long -> "l:$value"
-                is Double -> "d:$value"
-                else -> "s:$value"
+        return prefs.asMap().entries
+            .filter { it.key.name != apiKeyKey.name && !it.key.name.startsWith("draft_") }
+            .associate { (key, value) ->
+                key.name to when (value) {
+                    is Boolean -> "b:$value"
+                    is Int -> "i:$value"
+                    is Float -> "f:$value"
+                    is Long -> "l:$value"
+                    is Double -> "d:$value"
+                    else -> "s:$value"
+                }
             }
-        }
     }
 
     /**

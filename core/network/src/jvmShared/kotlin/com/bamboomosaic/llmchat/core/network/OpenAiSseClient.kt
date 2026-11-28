@@ -133,7 +133,12 @@ private data class NonStreamMessageDto(val content: String? = null)
  * 无状态：所有配置通过参数传入；以 SseEvent 流发射文本片段与最终 usage。
  */
 class OpenAiSseClient(
-    private val okHttpClient: OkHttpClient = OkHttpClient(),
+    // 34 轮：读超时放宽到 180s——默认 OkHttpClient 读超时 10s，深度思考模型首 token 前、
+    // 联网搜索服务端检索期间常有超长静默，10s 会把正常请求误杀为超时（重试也必然再超时）；
+    // callTimeout 默认 0（不限总时长），流式回复可持续任意分钟不受影响
+    private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
+        .readTimeout(180, java.util.concurrent.TimeUnit.SECONDS)
+        .build(),
     // encodeDefaults 必须为 true：否则 stream / stream_options 这类"带默认值的字段"会被
     // 序列化时省略，服务端收到普通请求并返回整段 JSON（无 data: 行），流式解析拿不到任何内容。
     // explicitNulls = false：避免把 thinking/max_tokens 的 null 也发给服务端（部分厂商会报 400）。
@@ -200,7 +205,10 @@ class OpenAiSseClient(
                     if (!resp.isSuccessful) {
                         val errBody = runCatching { resp.body?.string() }.getOrNull()
                         println("[SSE] error body=${errBody?.take(500)}")
-                        close(IOException("HTTP ${resp.code}: ${resp.message}"))
+                        // 34 轮：服务端错误体（欠费/模型不存在/上下文超限的具体原因）拼进异常消息，
+                        // 原先只给 "HTTP 4xx: 短语"，用户与 ApiError 都拿不到可操作的提示
+                        val detail = errBody?.take(300)?.trim()?.takeIf { it.isNotEmpty() }
+                        close(IOException("HTTP ${resp.code}: ${resp.message}" + (detail?.let { " - $it" } ?: "")))
                         return
                     }
                     val source = resp.body?.source()
@@ -218,7 +226,9 @@ class OpenAiSseClient(
                         loop@ while (true) {
                             val line = source.readUtf8Line() ?: break@loop
                             if (!line.startsWith(DATA_PREFIX)) {
-                                if (!sawDataLine && rawFallback.length < 64_000) {
+                                // 34 轮：非流式兜底缓存上限 64KB→2MB——CJK 全转义后长回复轻松超 64KB，
+                                // 截断的 JSON 解析必败，表现为凭空出现"空回复"
+                                if (!sawDataLine && rawFallback.length < 2_000_000) {
                                     rawFallback.append(line).append('\n')
                                 }
                                 continue@loop

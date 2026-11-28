@@ -181,6 +181,12 @@ class ConversationRepositoryImpl @Inject constructor(
         dao.deleteMessagesExceptLast(conversationId, keep)
     }
 
+    /** 34 轮：压缩/删除后清理悬空 parentId/versionKey 引用。 */
+    override suspend fun fixDanglingMessageReferences() {
+        dao.fixDanglingParentIds()
+        dao.fixDanglingVersionKeys()
+    }
+
     private fun ConversationEntity.toDomain() = Conversation(
         id = id,
         title = title,

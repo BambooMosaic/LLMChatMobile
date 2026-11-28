@@ -52,7 +52,29 @@ class MainActivity : ComponentActivity() {
             )
 
             // 22 轮：明暗由配色预设的 light_/dark_ 前缀决定（浅色/深色模式开关已取消）
-            val isDark = settings.colorPreset.startsWith("dark")
+            // 34 轮：followSystemTheme 真正生效——开启时按系统深浅把当前预设映射到配对组
+            // （light 选项 i ↔ dark 选项 i，23 轮定义的配对关系）。原先开关只写 DataStore
+            // 无人读取，功能整体无效。仅影响展示，不改写用户选中的预设
+            val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+            val systemDark = (configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+            val effectivePreset = if (settings.followSystemTheme) {
+                val lightIds = com.bamboomosaic.llmchat.feature.chat.theme.lightColorPresetOptions.map { it.id }
+                val darkIds = com.bamboomosaic.llmchat.feature.chat.theme.darkColorPresetOptions.map { it.id }
+                val pos = if (settings.colorPreset.startsWith("light_")) {
+                    lightIds.indexOf(settings.colorPreset)
+                } else {
+                    darkIds.indexOf(settings.colorPreset)
+                }
+                if (pos >= 0) {
+                    (if (systemDark) darkIds else lightIds).getOrElse(pos) { settings.colorPreset }
+                } else {
+                    settings.colorPreset
+                }
+            } else {
+                settings.colorPreset
+            }
+            val isDark = effectivePreset.startsWith("dark")
 
             // 状态栏图标颜色跟随明暗模式
             // 30 轮：targetSdk 35 强制 edge-to-edge 后旧 systemUiVisibility 不再生效，
@@ -66,13 +88,12 @@ class MainActivity : ComponentActivity() {
             }
 
             // 27 轮：平板模式启动窗口标题为 LLMChatPro（仅窗口标题；应用内所有文案仍为 LLMChatMobile，手机模式不变）
-            val configuration = androidx.compose.ui.platform.LocalConfiguration.current
             LaunchedEffect(configuration.screenWidthDp) {
                 title = if (configuration.screenWidthDp >= 600) "LLMChatPro" else "LLMChatMobile"
             }
 
-            // 开屏动画（内存状态，每次冷启动都播放约 1 秒）
-            var showSplash by remember { mutableStateOf(true) }
+            // 开屏动画（34 轮：rememberSaveable——旋转不再重播约 1 秒的开屏）
+            var showSplash by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
 
             // 首次启动标记（DataStore），引导完成后置 false
             val isFirstLaunch by settingsRepository.observeFirstLaunch().collectAsState(initial = true)
@@ -88,7 +109,7 @@ class MainActivity : ComponentActivity() {
                 LocalAppStrings provides stringsFor(settings.language),
                 com.bamboomosaic.llmchat.feature.chat.LocalGlassLevel provides settings.glassLevel,
             ) {
-                LLMChatTheme(darkTheme = isDark, colorPreset = settings.colorPreset) {
+                LLMChatTheme(darkTheme = isDark, colorPreset = effectivePreset) {
                     when {
                         showSplash -> SplashScreen(onFinished = { showSplash = false })
                         isFirstLaunch -> OnboardingScreen(

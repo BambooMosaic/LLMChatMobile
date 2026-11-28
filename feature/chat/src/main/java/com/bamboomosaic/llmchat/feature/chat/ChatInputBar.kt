@@ -50,6 +50,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -108,7 +110,22 @@ fun ChatInputBar(
         scope.launch {
             val text = withContext(Dispatchers.IO) {
                 runCatching {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    // 34 轮：附件全文最多读入 100KB——数 MB 文本原样拼进输入框会让重组卡死乃至 ANR；
+                    // 只读上限+1 字节，超大文件也不会整份进内存
+                    context.contentResolver.openInputStream(uri)?.let { stream ->
+                        val cap = MAX_ATTACHMENT_BYTES
+                        val buf = ByteArray(cap + 1)
+                        var n = 0
+                        stream.use { s ->
+                            while (n < buf.size) {
+                                val r = s.read(buf, n, buf.size - n)
+                                if (r < 0) break
+                                n += r
+                            }
+                        }
+                        if (n > cap) String(buf, 0, cap, Charsets.UTF_8) + "\n\n[…]"
+                        else String(buf, 0, n, Charsets.UTF_8)
+                    }
                 }.getOrNull()
             }
             if (text.isNullOrBlank()) {
@@ -297,6 +314,10 @@ fun ChatInputBar(
                             Text(
                                 text = if (isGenerating) "■" else "↑",
                                 style = MaterialTheme.typography.headlineSmall,
+                                // 34 轮：TalkBack 语义标注（读作"发送/停止"而非符号名）
+                                modifier = Modifier.semantics {
+                                    contentDescription = if (isGenerating) "停止生成" else "发送"
+                                },
                             )
                         }
                     }
@@ -531,6 +552,9 @@ fun ChatInputBar(
 
 /** 29 轮：单条消息最多附带图片数。 */
 private const val MAX_PENDING_IMAGES = 4
+
+/** 34 轮：文件附件全文读入上限（100KB，超出截断并加省略标记）。 */
+private const val MAX_ATTACHMENT_BYTES = 100_000
 
 /**
  * 29 轮：选图压缩——最长边压到 1600px（inSampleSize 粗压 + 精确缩放），JPEG 80 转 base64。
