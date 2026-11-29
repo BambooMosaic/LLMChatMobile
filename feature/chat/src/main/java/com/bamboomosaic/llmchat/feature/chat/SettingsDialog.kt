@@ -288,14 +288,30 @@ fun SettingsDialog(
                                 .fillMaxHeight()
                                 .background(MaterialTheme.colorScheme.outlineVariant),
                         )
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .verticalScroll(rememberScrollState())
-                                .padding(16.dp),
-                        ) {
-                            pageContent(page)
+                        // 35 轮：双栏右侧内容补切页动画——原先仅手机单栏有（AnimatedContent
+                        // 滑入+淡入淡出），平板/横屏双栏与桌面端切换无过渡直接跳变
+                        AnimatedContent(
+                            modifier = Modifier.weight(1f),
+                            targetState = page,
+                            transitionSpec = {
+                                val forward = targetState != SettingsPage.HOME && initialState == SettingsPage.HOME
+                                val fade = androidx.compose.animation.core.tween<Float>(durationMillis = 120)
+                                if (forward) {
+                                    (slideInHorizontally { it / 4 } + fadeIn(fade)) togetherWith fadeOut(fade)
+                                } else {
+                                    (slideInHorizontally { -it / 4 } + fadeIn(fade)) togetherWith fadeOut(fade)
+                                }
+                            },
+                            label = "settingsPageWide",
+                        ) { target ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(16.dp),
+                            ) {
+                                pageContent(target)
+                            }
                         }
                     }
                 }

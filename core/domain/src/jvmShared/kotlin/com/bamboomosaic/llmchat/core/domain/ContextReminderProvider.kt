@@ -43,6 +43,6 @@ class ContextReminderProviderImpl() : ContextReminderProvider {
             AppLanguage.TRADITIONAL_CHINESE -> "繁體中文"
             AppLanguage.ENGLISH -> "English"
         }
-        return "$dateTime,$weekday,$region,由BambooMosaic制作的${clientDisplayName}客户端,$langText"
+        return "$dateTime,$weekday,$region,${clientDisplayName}客户端,$langText"
     }
 }
