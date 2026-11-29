@@ -21,12 +21,12 @@ class SlidingWindowManager @Inject constructor(
         settingsRepository.observeSettings().map { ContextWindow(maxTokens = it.maxContextTokens) }
 
     override fun estimateTokens(messages: List<ChatMessage>): Int {
-        // 34 轮：图片 base64 体积也要计入（base64 长度约等于等效字符数），原先只算文本，
-        // 带图会话的窗口估算严重偏低，压缩永远不触发，最终由服务端报超限
-        val chars = messages.sumOf { msg ->
-            msg.content.length + msg.images.sumOf { it.length }
-        }
-        return kotlin.math.ceil(chars / CHARS_PER_TOKEN).toInt()
+        val textTokens = kotlin.math.ceil(messages.sumOf { it.content.length } / CHARS_PER_TOKEN).toInt()
+        // 35 轮修正：图片按固定常数估算——视觉模型按解码后图块计费（每张约 1-2K token），
+        // 与 base64 体积无关；原先按 base64 长度÷4 折算高估 50-100 倍，配置了真实上下文
+        // 上限的用户只要带图就会被裁到只剩最后一条
+        val imageTokens = messages.sumOf { it.images.size } * IMAGE_TOKEN_ESTIMATE
+        return textTokens + imageTokens
     }
 
     override fun compress(messages: List<ChatMessage>, window: ContextWindow): List<ChatMessage> {
@@ -49,5 +49,8 @@ class SlidingWindowManager @Inject constructor(
 
     private companion object {
         const val CHARS_PER_TOKEN = 4.0
+
+        /** 单张图片的 token 估算常数（视觉模型按图块计费，偏保守取 1500）。 */
+        const val IMAGE_TOKEN_ESTIMATE = 1500
     }
 }

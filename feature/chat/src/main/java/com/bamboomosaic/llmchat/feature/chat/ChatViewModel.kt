@@ -265,11 +265,16 @@ class ChatViewModel @Inject constructor(
     }
 
     /**
-     * 34 轮：拼请求历史时剥离旧图片——只保留最后一条带图用户消息的图片（重新生成时它正是
-     * 本次回复的直接上下文）。原先全量重传所有历史图片，请求体与 token 费用随图片数线性爆炸。
+     * 34 轮：拼请求历史时剥离旧图片。原先全量重传所有历史图片，请求体与 token 费用随图片数
+     * 线性爆炸。35 轮修正：新消息自带图片时历史图片全部剥掉（避免双图叠加）；纯文本追问时
+     * 保留最后一条带图消息（「再详细说说这张图」类追问需要看图）。
      */
-    private fun List<ChatMessage>.stripOldImages(): List<ChatMessage> {
-        val keepIdx = indexOfLast { it.role == MessageRole.USER && it.images.isNotEmpty() }
+    private fun List<ChatMessage>.stripOldImages(keepLastForContext: Boolean): List<ChatMessage> {
+        val keepIdx = if (keepLastForContext) {
+            indexOfLast { it.role == MessageRole.USER && it.images.isNotEmpty() }
+        } else {
+            -1
+        }
         return mapIndexed { i, m -> if (i == keepIdx) m else m.copy(images = emptyList()) }
     }
 
@@ -292,7 +297,7 @@ class ChatViewModel @Inject constructor(
         val history = _messages.value
             .filter { !it.isStreaming }
             .map { ChatMessage(it.role, it.text, images = it.images) }
-            .stripOldImages()
+            .stripOldImages(keepLastForContext = images.isEmpty())
         val outgoing = history + ChatMessage(MessageRole.USER, outgoingText, images = images)
 
         _messages.update {
@@ -377,7 +382,7 @@ class ChatViewModel @Inject constructor(
         val history = withoutLastAssistant
             .filter { !it.isStreaming }
             .map { ChatMessage(it.role, it.text, images = it.images) }
-            .stripOldImages()
+            .stripOldImages(keepLastForContext = true)
 
         launchStream(
             conversationId = conversationId,
@@ -476,7 +481,7 @@ class ChatViewModel @Inject constructor(
         _isGenerating.value = true
 
         val outgoing = history.map { ChatMessage(it.role, it.text, images = it.images) }
-            .stripOldImages() +
+            .stripOldImages(keepLastForContext = true) +
             ChatMessage(MessageRole.USER, newText)
         launchStream(
             conversationId = conversationId,
@@ -888,9 +893,10 @@ class ChatViewModel @Inject constructor(
                 generateAutoTitle(conversationId, userTextForTitle, accumulated)
             }
         }
-        // 34 轮：任何退出路径都复位生成态——切会话/新建会话会中途 cancel 流协程，
-        // 取消异常直接传出 launch，原先只有正常结束才复位，发送键从此永久卡「停止」
-        streamJob?.invokeOnCompletion { _isGenerating.value = false }
+        // 34 轮：任何退出路径都复位生成态；35 轮加固：老 job 的完成回调异步触发，
+        // 若取消完成前新流已把生成态置 true（快速连发），老回调不得把它错误复位
+        val job = streamJob
+        job?.invokeOnCompletion { if (streamJob === job) _isGenerating.value = false }
     }
 
     /** 24 轮：正在生成标题的会话集合（防重复触发）。 */
@@ -2280,6 +2286,20 @@ class ChatViewModel @Inject constructor(
     fun observeModeUserPrompt(modeId: String) = settingsRepository.observeModeUserPrompt(modeId)
 
     fun observeModeCustomParams(modeId: String) = settingsRepository.observeModeCustomParams(modeId)
+
+    /** 模式缓存回填数据（prompt 为 null = 该模式无缓存）。 */
+    data class ModeMemory(val prompt: String?, val temperature: Float?, val topP: Float?)
+
+    /** 35 轮：打开新建对话弹窗前读取模式缓存（上次保存的补充提示词 / 自定义采样参数）——
+     *  此前只有写入无任何读取方，注释承诺的「下次自动回填」实际失效。 */
+    suspend fun modeMemoryOnce(modeId: String): ModeMemory {
+        val params = settingsRepository.observeModeCustomParams(modeId).first()
+        return ModeMemory(
+            prompt = settingsRepository.observeModeUserPrompt(modeId).first(),
+            temperature = params?.first,
+            topP = params?.second,
+        )
+    }
 
     fun saveModeCustomParams(modeId: String, temperature: Float, topP: Float) {
         viewModelScope.launch { settingsRepository.setModeCustomParams(modeId, temperature, topP) }

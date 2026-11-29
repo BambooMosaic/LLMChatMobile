@@ -25,8 +25,8 @@ android {
         applicationId = "com.bamboomosaic.llmchat"
         minSdk = 24
         targetSdk = 35
-        versionCode = 32
-        versionName = "1.0.0-prerelease.1"
+        versionCode = 33
+        versionName = "1.0.0-prerelease.2"
     }
 
     compileOptions {

@@ -245,21 +245,27 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     val exportBackupLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),
     ) { uri -> uri?.let(viewModel::exportAllData) }
-    // 34 轮：会话导出走 SAF——pendingExport 记 (conversationId to format)，回调时按它写入
-    var pendingExport by remember { mutableStateOf<Pair<String, String>?>(null) }
+    // 34 轮：会话导出走 SAF。35 轮修正：文件选择器是独立 Activity，选择期间 MainActivity
+    // 可能被销毁重建（旋转 /「不保留活动」/低内存），remember 版状态丢失导致回调拿到 uri
+    // 却静默不写不报错——改 rememberSaveable（Pair 非 Bundle 类型，存 "id\nformat" 单字符串）
+    var pendingExportRaw by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    fun consumePendingExport(): Pair<String, String>? {
+        val raw = pendingExportRaw
+        pendingExportRaw = ""
+        val idx = raw.indexOf('\n')
+        return if (idx > 0) raw.substring(0, idx) to raw.substring(idx + 1) else null
+    }
     val exportConvTextLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/plain"),
     ) { uri ->
-        val p = pendingExport
+        val p = consumePendingExport()
         if (uri != null && p != null) viewModel.exportConversationTo(uri, p.first, p.second)
-        pendingExport = null
     }
     val exportConvJsonLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),
     ) { uri ->
-        val p = pendingExport
+        val p = consumePendingExport()
         if (uri != null && p != null) viewModel.exportConversationTo(uri, p.first, p.second)
-        pendingExport = null
     }
     // 32 轮：导出崩溃日志（闪退堆栈，配合发布归档的 mapping.txt 可还原混淆堆栈）
     val exportCrashLogsLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -774,9 +780,16 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
 
     // 新建对话：模式选择弹窗
     if (showNewChatModeDialog) {
+        // 35 轮：读取模式缓存回填（上次保存的补充提示词 / 自定义采样参数，加载完才渲染弹窗）
+        val newChatMemory = produceState<ChatViewModel.ModeMemory?>(null, showNewChatModeDialog) {
+            value = viewModel.modeMemoryOnce(com.bamboomosaic.llmchat.core.domain.ModeConfig.CHAT)
+        }.value
+        if (newChatMemory != null) {
         ModeEditorDialog(
             initialModeId = com.bamboomosaic.llmchat.core.domain.ModeConfig.CHAT,
-            initialUserPrompt = null,
+            initialUserPrompt = newChatMemory.prompt,
+            initialTemperature = newChatMemory.temperature,
+            initialTopP = newChatMemory.topP,
             createMode = true,
             uiLanguage = settings.language,
             roleplayParenRule = settings.roleplayParenRule,
@@ -800,6 +813,7 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             },
             onDismiss = { showNewChatModeDialog = false },
         )
+        }
     }
 
     // 会话模式编辑弹窗（工具栏模式按钮）
@@ -808,6 +822,9 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
         ModeEditorDialog(
             initialModeId = effectiveModeId,
             initialUserPrompt = effectiveUserPrompt,
+            // 35 轮修正：传会话已保存的采样参数作初值，原先点确定会静默覆盖回默认
+            initialTemperature = currentConversation?.effectiveTemperature,
+            initialTopP = currentConversation?.effectiveTopP,
             createMode = false,
             uiLanguage = settings.language,
             roleplayParenRule = settings.roleplayParenRule,
@@ -924,7 +941,7 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                 onSelect = { format ->
                     exportTarget = null
                     // 34 轮：SAF 导出——先记住 (会话, 格式)，用户在系统选择器里定位置后写入
-                    pendingExport = conversationId to format
+                    pendingExportRaw = "$conversationId\n$format"
                     val title = currentConversation?.title?.ifBlank { "conversation" } ?: "conversation"
                     val safeTitle = title.replace(Regex("[\\\\/:*?\"<>|]"), "_")
                     if (format == "json") {
@@ -938,7 +955,7 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
         } else {
             // 导出非当前会话：不再切换会话，直接按该 id 走 SAF 导出 md
             exportTarget = null
-            pendingExport = conversationId to "md"
+            pendingExportRaw = "$conversationId\nmd"
             val title = conversations.firstOrNull { it.id == conversationId }?.title
                 ?.ifBlank { "conversation" } ?: "conversation"
             exportConvTextLauncher.launch("${title.replace(Regex("[\\\\/:*?\"<>|]"), "_")}.md")
@@ -1112,7 +1129,6 @@ private fun MessageBubble(
     // 33 轮：长按位置（气泡内局部坐标）——锚点 Box 放在长按点处，DropdownMenu 作为其
     // 子级弹出：跟随长按点，菜单 provider 自动做屏幕边缘避让（含上下翻转与左右钳制）
     var menuPos by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-    var menuDismissed by remember { mutableStateOf(false) }
     val isUser = message.role == MessageRole.USER
     val containerColor = if (isUser) {
         MaterialTheme.colorScheme.primaryContainer
@@ -1468,13 +1484,16 @@ private fun ImageMessageContent(base64: String, modifier: Modifier = Modifier) {
 }
 
 /** 联网搜索仅 DeepSeek 支持服务端工具 deepseek_web_search，据此启用搜索开关。 */
-/** 34 轮：按目标尺寸降采样解码（inSampleSize 取 2 的幂），避免全尺寸解码大照片 OOM。 */
+/** 按最长边封顶降采样解码（inSampleSize 取 2 的幂），避免全尺寸解码大照片 OOM。
+ *  35 轮修正：原先要求宽高同时 ≥ 目标，相机照片宽高比与屏幕不一致时循环一次都不执行
+ *  （横拍照片在竖屏上 12MP 全尺寸解码 ≈ 48MB）。 */
 internal fun decodeDownsampledBitmap(path: String, targetW: Int, targetH: Int): android.graphics.Bitmap? {
     val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
     android.graphics.BitmapFactory.decodeFile(path, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    val targetMax = maxOf(targetW, targetH, 1280)
     var sample = 1
-    while (bounds.outWidth / (sample * 2) >= targetW && bounds.outHeight / (sample * 2) >= targetH) {
+    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= targetMax) {
         sample *= 2
     }
     return android.graphics.BitmapFactory.decodeFile(

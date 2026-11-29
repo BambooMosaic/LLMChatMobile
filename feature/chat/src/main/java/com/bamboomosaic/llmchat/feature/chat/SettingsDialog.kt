@@ -532,7 +532,32 @@ private fun ApiConfigListPage(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            TextButton(onClick = { menuTarget = config }) { Text("⋯") }
+            // 35 轮修正：菜单锚进每一行自己的 Box——原先挂在整列末尾，配置多时菜单弹在列表
+            // 底部/屏幕边缘，远离被点的 ⋯ 按钮
+            Box {
+                TextButton(onClick = { menuTarget = config }) { Text("⋯") }
+                if (menuTarget == config) {
+                    DropdownMenu(
+                        expanded = true,
+                        onDismissRequest = { menuTarget = null },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(s.edit) },
+                            onClick = { editing = config; menuTarget = null },
+                        )
+                        if (!config.isDefault) {
+                            DropdownMenuItem(
+                                text = { Text(s.setDefault) },
+                                onClick = { onSetDefault(config.id); menuTarget = null },
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text(s.delete, color = MaterialTheme.colorScheme.error) },
+                            onClick = { deleteTarget = config; menuTarget = null },
+                        )
+                    }
+                }
+            }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
@@ -544,29 +569,6 @@ private fun ApiConfigListPage(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 12.dp),
         )
-    }
-
-    // 每项的操作菜单（30 轮：小菜单不参与毛玻璃，保持系统默认样式）
-    menuTarget?.let { config ->
-        DropdownMenu(
-            expanded = true,
-            onDismissRequest = { menuTarget = null },
-        ) {
-            DropdownMenuItem(
-                text = { Text(s.edit) },
-                onClick = { editing = config; menuTarget = null },
-            )
-            if (!config.isDefault) {
-                DropdownMenuItem(
-                    text = { Text(s.setDefault) },
-                    onClick = { onSetDefault(config.id); menuTarget = null },
-                )
-            }
-            DropdownMenuItem(
-                text = { Text(s.delete, color = MaterialTheme.colorScheme.error) },
-                onClick = { deleteTarget = config; menuTarget = null },
-            )
-        }
     }
 
     // 新增 / 编辑弹窗
@@ -645,15 +647,18 @@ private fun ConfigEditDialog(
 
     fun buildConfig() = ApiConfig(
         id = initial?.id ?: 0L,
-        name = name.ifBlank { model.ifBlank { "未命名" } },
+        // 35 轮修正：回退名接入三语（原硬编码简中）
+        name = name.ifBlank { model.ifBlank { s.unnamedConfig } },
         provider = provider,
         baseUrl = baseUrl,
         apiKey = apiKey,
         model = model,
         supportReasoning = supportReasoning,
         isDefault = initial?.isDefault ?: false,
-        maxContextTokens = maxContext.toIntOrNull(),
-        maxOutputTokens = maxOutput.toIntOrNull(),
+        // 35 轮修正：限额钳制到合理区间——超长数字 toIntOrNull() 返回 null 会被静默存成
+        // 「不限」，重开弹窗显示为空，用户设的限额丢失
+        maxContextTokens = maxContext.toIntOrNull()?.coerceIn(1024, 10_000_000),
+        maxOutputTokens = maxOutput.toIntOrNull()?.coerceIn(16, 100_000),
     )
 
     Dialog(onDismissRequest = onDismiss) {
@@ -881,10 +886,12 @@ private fun OtherPage(
             value = limitText,
             onValueChange = { raw ->
                 val digits = raw.filter { it.isDigit() }.take(4)
-                limitText = digits
                 digits.toIntOrNull()?.let { v ->
-                    if (v in 100..1024) onSetCompressSummaryLimit(v)
-                }
+                    // 35 轮修正：越界值立即钳制并生效（原先静默不保存，输入框显示值与实际生效值不一致）
+                    val clamped = v.coerceIn(100, 1024)
+                    limitText = clamped.toString()
+                    onSetCompressSummaryLimit(clamped)
+                } ?: run { limitText = digits }
             },
             singleLine = true,
             textStyle = MaterialTheme.typography.bodyMedium,
@@ -1100,7 +1107,7 @@ private fun PreferencesPage(
                     Column {
                         Text(s.defaultModeOff, style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            text = "新建时手动选择模式",
+                            text = s.defaultModeOffHint,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1253,6 +1260,7 @@ private fun AppearancePage(
     ) { uri ->
         if (uri != null) {
             // 34 轮：拷贝移 IO 线程——多 MB 背景图在主线程整拷会让选图瞬间卡顿
+            // 35 轮修正：失败不再静默（原先用户表现为"选了图没反应"）
             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
                 runCatching {
                     val dest = java.io.File(context.filesDir, "chat_background.jpg")
@@ -1261,6 +1269,10 @@ private fun AppearancePage(
                     }
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                         onSetBackgroundImage(dest.absolutePath)
+                    }
+                }.onFailure {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        android.widget.Toast.makeText(context, s.requestFailed, android.widget.Toast.LENGTH_SHORT).show()
                     }
                 }
             }

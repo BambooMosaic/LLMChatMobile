@@ -451,7 +451,8 @@ private fun ApiConfigPage(
                     onExpandedChange = { onProviderExpandedChange(it) },
                 ) {
                     OutlinedTextField(
-                        value = customProvider,
+                        // 35 轮修正：显示本地化名称而非原始 id（custom/openai/glm），与设置页一致
+                        value = Providers.find(customProvider).displayName,
                         onValueChange = {},
                         readOnly = true,
                         label = { Text(s.provider) },

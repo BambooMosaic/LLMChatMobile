@@ -52,6 +52,9 @@ import com.bamboomosaic.llmchat.feature.chat.i18n.LocalAppStrings
 fun ModeEditorDialog(
     initialModeId: String,
     initialUserPrompt: String?,
+    /** 35 轮：编辑已有会话时已保存的自定义采样参数初值（null=用默认），避免保存时静默覆盖。 */
+    initialTemperature: Float? = null,
+    initialTopP: Float? = null,
     /** 底部按钮文字：true=创建对话（新建场景），false=确定（编辑场景）。 */
     createMode: Boolean,
     /** 当前应用语言（模式文案三语）。 */
@@ -83,10 +86,19 @@ fun ModeEditorDialog(
     var freePrompt by remember { mutableStateOf(if (hasSavedCard) "" else initialPrompt) }
     var useRoleCard by remember { mutableStateOf(initialPrompt.isEmpty() || hasSavedCard) }
 
-    var customTemp by remember { mutableStateOf(ChatModes.CUSTOM_DEFAULT_TEMPERATURE.toString()) }
-    var customTopP by remember { mutableStateOf(ChatModes.CUSTOM_DEFAULT_TOP_P.toString()) }
+    // 35 轮修正：编辑已有会话时以会话已保存的采样参数作初值——原先固定默认 0.6/0.75，
+    // 点确定就把自定义参数静默覆盖回默认
+    var customTemp by remember {
+        mutableStateOf((initialTemperature ?: ChatModes.CUSTOM_DEFAULT_TEMPERATURE).toString())
+    }
+    var customTopP by remember {
+        mutableStateOf((initialTopP ?: ChatModes.CUSTOM_DEFAULT_TOP_P).toString())
+    }
     // 19 轮：导入的模式 JSON 中携带的对话记录，确定时一并还原
     var importedMessages by remember { mutableStateOf<List<ImportedMessage>?>(null) }
+    // 35 轮修正：导入 JSON 里的括号开关暂存本地、点确定才提交——原先导入即写 DataStore，
+    // 用户随后取消弹窗设置也不还原
+    var importedParenRule by remember { mutableStateOf<Boolean?>(null) }
     // 21 轮：提问模式 / 省钱模式面板状态（从已保存提示词解析回显）
     val parsedAsk = remember(initialPrompt) { parseAskPrompt(initialPrompt) }
     val parsedSaving = remember(initialPrompt) { parseSavingPrompt(initialPrompt) }
@@ -139,7 +151,7 @@ fun ModeEditorDialog(
             freePrompt = up
         }
         if (obj.has("roleplayParenRule")) {
-            onRoleplayParenRuleChange(obj.optBoolean("roleplayParenRule", roleplayParenRule))
+            importedParenRule = obj.optBoolean("roleplayParenRule", roleplayParenRule)
         }
         obj.optString("temperature").toFloatOrNull()?.let { customTemp = it.toString() }
         obj.optString("top_p").toFloatOrNull()?.let { customTopP = it.toString() }
@@ -429,6 +441,8 @@ fun ModeEditorDialog(
                     onClick = {
                         val temp = customTemp.toFloatOrNull()
                         val topp = customTopP.toFloatOrNull()
+                        // 35 轮修正：导入携带的括号开关在确认时才提交（取消弹窗不落盘）
+                        importedParenRule?.let(onRoleplayParenRuleChange)
                         onConfirm(
                             selectedId,
                             effectiveUserPrompt.takeIf { it.isNotBlank() },

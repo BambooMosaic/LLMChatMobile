@@ -124,6 +124,7 @@ class MainActivity : ComponentActivity() {
                             if (majorVersionChanged) {
                                 com.bamboomosaic.llmchat.feature.chat.UpdateNoticeDialog(
                                     versionName = splashVersionName,
+                                    language = settings.language,
                                     onDismiss = {
                                         // 27 轮：关闭公告记录当前大版本段（DataStore 编辑需协程）
                                         scope.launch {

@@ -26,6 +26,8 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun UpdateNoticeDialog(
     versionName: String,
+    /** 35 轮修正：公告三语化——原先标题/按钮/正文硬编码简中，繁体与英文界面也显示简中。 */
+    language: com.bamboomosaic.llmchat.core.domain.AppLanguage,
     onDismiss: () -> Unit,
 ) {
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
@@ -36,7 +38,11 @@ fun UpdateNoticeDialog(
         ) {
             Column(modifier = Modifier.padding(20.dp)) {
                 Text(
-                    text = "更新公告",
+                    text = when (language) {
+                        com.bamboomosaic.llmchat.core.domain.AppLanguage.TRADITIONAL_CHINESE -> "更新公告"
+                        com.bamboomosaic.llmchat.core.domain.AppLanguage.ENGLISH -> "What's New"
+                        else -> "更新公告"
+                    },
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
@@ -54,7 +60,7 @@ fun UpdateNoticeDialog(
                         .verticalScroll(rememberScrollState())
                         .padding(top = 8.dp),
                 ) {
-                    MarkdownText(content = UPDATE_NOTICE_BODY, enableHorizontalScroll = false)
+                    MarkdownText(content = updateNoticeBody(language), enableHorizontalScroll = false)
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(modifier = Modifier.fillMaxWidth()) {
@@ -62,7 +68,13 @@ fun UpdateNoticeDialog(
                         onClick = onDismiss,
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("开始使用")
+                        Text(
+                        when (language) {
+                            com.bamboomosaic.llmchat.core.domain.AppLanguage.TRADITIONAL_CHINESE -> "開始使用"
+                            com.bamboomosaic.llmchat.core.domain.AppLanguage.ENGLISH -> "Get Started"
+                            else -> "开始使用"
+                        },
+                    )
                     }
                 }
             }
@@ -70,13 +82,33 @@ fun UpdateNoticeDialog(
     }
 }
 
-private const val UPDATE_NOTICE_BODY = """### 1.0.0-prerelease.1 更新亮点
+/** 35 轮：正文三语化，并合并 prerelease.1/.2 两轮亮点（从 beta0.7.9 直接升级的用户一次看全）。 */
+private fun updateNoticeBody(language: com.bamboomosaic.llmchat.core.domain.AppLanguage): String = when (language) {
+    com.bamboomosaic.llmchat.core.domain.AppLanguage.TRADITIONAL_CHINESE -> """### 1.0.0-prerelease.2 更新亮點
 
-- **长按菜单位置修复**：长按输出内容弹出的操作菜单终于精确跟手（此前长消息偏移严重），靠近屏幕边缘自动翻转避让
-- **流式稳定性**：深度思考模型首字前与联网搜索期间的长静默不再被误判为超时中断
-- **冷启动恢复**：重开应用自动回到上次会话（此前必然开空新会话）；会话草稿恢复同样修复
-- **生成中切换**：生成中途切走会话不再让发送键永久卡在「停止」
-- **Token 费用**：历史消息不再重复携带图片重传，多轮带图对话的请求体积大幅下降
-- **备份安全**：备份文件不再包含明文 API Key；会话导出改走系统文件选择器（原直写下载目录在各安卓版本上均会失败）
-- **主题与体验**：「跟随系统」主题开关真正生效（按系统深浅自动切换配对配色）；横竖屏旋转不再丢失正在输入的文字、不再重播开屏动画
+- **長按選單位置修復**：長按輸入／輸出內容的操作選單精確跟手（多輪遺留問題），靠近螢幕邊緣自動翻轉避讓
+- **串流穩定性**：深度思考／聯網搜尋的長靜默不再被誤判為逾時；生成中切換會話不再卡「停止」
+- **冷啟動恢復**：重開應用自動回到上次會話，輸入草稿同步恢復
+- **費用與安全**：歷史圖片不再每輪重複重傳；備份檔不再含明文 API Key；匯出改走系統檔案選擇器
+- **設定與模式**：平板／橫向雙欄設定補切頁動畫；編輯模式不再誤覆蓋取樣參數；新建對話自動回填上次的補充提示詞
+- **體驗**：「跟隨系統」主題真正生效；旋轉不再丟失輸入與開屏動畫；更多繁體介面細節持續改進
 """
+    com.bamboomosaic.llmchat.core.domain.AppLanguage.ENGLISH -> """### 1.0.0-prerelease.2 Highlights
+
+- **Long-press menu fixed**: the message menu now appears exactly where you long-press (a long-standing issue), flipping away from screen edges
+- **Streaming stability**: long silences in thinking / web-search no longer misfire as timeouts; switching chats mid-generation no longer sticks the stop button
+- **Cold-start restore**: reopening the app returns to your last conversation along with your input draft
+- **Cost & safety**: history images are no longer re-sent every turn; backups no longer contain plaintext API keys; export now uses the system file picker
+- **Settings & modes**: page-switch animation for the two-pane settings on tablets / landscape; editing a mode no longer overwrites sampling params; the new-chat dialog restores your last prompt
+- **Polish**: follow-system theme now actually works; rotation no longer loses input; smoother scrolling in long chats
+"""
+    else -> """### 1.0.0-prerelease.2 更新亮点
+
+- **长按菜单位置修复**：长按输入 / 输出内容的操作菜单精确跟手（多轮遗留问题），靠近屏幕边缘自动翻转避让
+- **流式稳定性**：深度思考 / 联网搜索的长静默不再被误判为超时；生成中切换会话不再卡「停止」
+- **冷启动恢复**：重开应用自动回到上次会话，输入草稿同步恢复
+- **费用与安全**：历史图片不再每轮重复重传；备份文件不再含明文 API Key；导出改走系统文件选择器
+- **设置与模式**：平板 / 横屏双栏设置补切页动画；编辑模式不再误覆盖采样参数；新建对话自动回填上次的补充提示词
+- **体验**：「跟随系统」主题真正生效；旋转不再丢失输入与开屏动画；长会话滚动更顺滑
+"""
+}
