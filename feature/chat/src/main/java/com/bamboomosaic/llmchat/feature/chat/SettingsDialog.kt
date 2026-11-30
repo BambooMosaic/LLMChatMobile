@@ -107,6 +107,8 @@ fun SettingsDialog(
     onSetColorPreset: (String) -> Unit,
     onSetFollowSystemTheme: (Boolean) -> Unit,
     onSetBackgroundImage: (String) -> Unit,
+    /** 36 轮：选图后经 VM 拷贝入私有目录（生命周期安全 + 三语失败提示）。 */
+    onImportBackgroundImage: (android.net.Uri) -> Unit,
     /** 32 轮：导出本地崩溃日志。 */
     onExportCrashLogs: () -> Unit,
     /** 31 轮：当前预设流光背景 ID（空 = 无）。 */
@@ -189,6 +191,7 @@ fun SettingsDialog(
                             onSetColorPreset = onSetColorPreset,
                             backgroundImageUri = settings.backgroundImageUri,
                             onSetBackgroundImage = onSetBackgroundImage,
+                            onImportBackgroundImage = onImportBackgroundImage,
                             backgroundPreset = settings.backgroundPreset,
                             onSetBackgroundPreset = onSetBackgroundPreset,
                         )
@@ -234,21 +237,12 @@ fun SettingsDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        // 35 轮：解除平台默认弹窗宽度——横屏手机上该默认值把弹窗压成 ~300dp 窄条，
-        // LocalConfiguration（取弹窗窗口配置）screenWidthDp 永远到不了 600，双栏布局
-        // 形同虚设；铺满后由 GlassDialogShell 的 0.85/0.94 宽度与 wideDialogMax 自行控制
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+    Dialog(onDismissRequest = onDismiss) {
         // 24 轮：玻璃外壳（快照背景 + 表面染色 + 细边框；关闭时为普通 Surface）
         GlassDialogShell(
             modifier = Modifier
-                .align(Alignment.Center)
                 .fillMaxWidth(if (wide) 0.85f else 0.94f)
-                // 36 轮：横屏双栏用 75% 高；手机单栏按内容自适应（上限 640dp，紧凑观感不变）
-                .then(if (wide) Modifier.fillMaxHeight(0.75f) else Modifier.heightIn(max = 640.dp)),
+                .fillMaxHeight(0.75f),
         ) {
             if (wide) {
                 // 宽屏双栏：左侧一级菜单常驻，右侧二级内容
@@ -376,7 +370,6 @@ fun SettingsDialog(
                     }
                 }
             }
-        }
         }
     }
 }
@@ -1166,6 +1159,8 @@ private fun AppearancePage(
     onSetColorPreset: (String) -> Unit,
     backgroundImageUri: String,
     onSetBackgroundImage: (String) -> Unit,
+    /** 36 轮：选图后经 VM 拷贝入私有目录（生命周期安全 + 三语失败提示）。 */
+    onImportBackgroundImage: (android.net.Uri) -> Unit,
     backgroundPreset: String,
     onSetBackgroundPreset: (String) -> Unit,
 ) {
@@ -1268,25 +1263,8 @@ private fun AppearancePage(
     val pickImage = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.GetContent(),
     ) { uri ->
-        if (uri != null) {
-            // 34 轮：拷贝移 IO 线程——多 MB 背景图在主线程整拷会让选图瞬间卡顿
-            // 35 轮修正：失败不再静默（原先用户表现为"选了图没反应"）
-            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-                runCatching {
-                    val dest = java.io.File(context.filesDir, "chat_background.jpg")
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        dest.outputStream().use { output -> input.copyTo(output) }
-                    }
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        onSetBackgroundImage(dest.absolutePath)
-                    }
-                }.onFailure {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        android.widget.Toast.makeText(context, s.backgroundSaveFailed, android.widget.Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-        }
+        // 36 轮：拷贝移入 VM（生命周期安全）；失败提示由 VM 三语 Toast
+        if (uri != null) onImportBackgroundImage(uri)
     }
     // 31 轮：预设流光背景色卡（纯视觉无文字，不新增多语言文案）；点选即换，再次点击选中项取消
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

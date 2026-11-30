@@ -732,6 +732,7 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             onSetFollowSystemTheme = viewModel::setFollowSystemTheme,
             onSetCompressSummaryLimit = viewModel::setCompressSummaryLimit,
             onSetBackgroundImage = viewModel::setBackgroundImage,
+            onImportBackgroundImage = viewModel::importBackgroundImage,
             onExportCrashLogs = { exportCrashLogsLauncher.launch("llmchat_crash_logs.txt") },
             backgroundPreset = settings.backgroundPreset,
             onSetBackgroundPreset = viewModel::setBackgroundPreset,

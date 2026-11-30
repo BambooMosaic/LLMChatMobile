@@ -2013,6 +2013,33 @@ class ChatViewModel @Inject constructor(
         viewModelScope.launch { settingsRepository.setBackgroundImageUri(path) }
     }
 
+    /** 36 轮：选择背景图后经 VM 拷贝入私有目录（原先在弹窗里用脱管协程拷贝，
+     *  回调落在已取消的旧作用域时静默丢弃；失败提示走三语）。 */
+    fun importBackgroundImage(uri: android.net.Uri) {
+        viewModelScope.launch {
+            val dest = java.io.File(appContext.filesDir, "chat_background.jpg")
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    appContext.contentResolver.openInputStream(uri)?.use { input ->
+                        dest.outputStream().use { output -> input.copyTo(output) }
+                    } ?: throw java.io.IOException("empty stream")
+                    true
+                }.getOrDefault(false)
+            }
+            if (ok) {
+                setBackgroundImage(dest.absolutePath)
+            } else {
+                showAppToast(
+                    when (settings.value.language) {
+                        AppLanguage.TRADITIONAL_CHINESE -> "背景圖片儲存失敗"
+                        AppLanguage.ENGLISH -> "Failed to save background image"
+                        else -> "背景图保存失败"
+                    },
+                )
+            }
+        }
+    }
+
     /** 31 轮：选择预设流光背景（空串 = 无预设，回退自定义图片或默认背景）。 */
     fun setBackgroundPreset(id: String) {
         viewModelScope.launch { settingsRepository.setBackgroundPreset(id) }
