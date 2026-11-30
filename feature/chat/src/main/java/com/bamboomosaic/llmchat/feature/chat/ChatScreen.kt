@@ -413,7 +413,7 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                             Text(
                                 "☰",
                                 // 34 轮：TalkBack 读"会话列表"而非符号名
-                                modifier = Modifier.semantics { contentDescription = "会话列表" },
+                                modifier = Modifier.semantics { contentDescription = s.cdConversationList },
                             )
                         }
                     } else {
@@ -504,7 +504,7 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                             "×",
                             style = MaterialTheme.typography.titleLarge,
                             // 34 轮：TalkBack 读"关闭搜索"而非符号名
-                            modifier = Modifier.semantics { contentDescription = "关闭搜索" },
+                            modifier = Modifier.semantics { contentDescription = s.cdCloseSearch },
                         )
                     }
                 }

@@ -25,8 +25,8 @@ android {
         applicationId = "com.bamboomosaic.llmchat"
         minSdk = 24
         targetSdk = 35
-        versionCode = 34
-        versionName = "1.0.0-prerelease.3"
+        versionCode = 35
+        versionName = "1.0.0-rc.1"
     }
 
     compileOptions {
@@ -58,12 +58,9 @@ android {
 
     buildTypes {
         release {
-            // 优先用正式签名；若 keystore.properties 不存在则回退 debug 签名（便于 CI/新人构建）
-            signingConfig = if (keystorePropertiesFile.exists()) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            // 36 轮：必须正式签名——原先缺失 keystore.properties 时静默回退 debug 签名，
+            // 会产出无法覆盖升级的 debug 包且无报错；缺失直接让构建失败
+            signingConfig = signingConfigs.getByName("release")
             // 31 轮：启用 R8（混淆 + 裁剪）——keep 规则见 proguard-rules.pro，覆盖
             // Hilt / Room / kotlinx-serialization 序列化实体 / SSE 数据模型，防运行时反射失效。
             // 仅 release 变体开启，debug 保持不混淆（调试堆栈可读）。

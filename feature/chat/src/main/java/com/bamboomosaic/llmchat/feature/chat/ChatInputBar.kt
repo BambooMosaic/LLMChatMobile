@@ -316,7 +316,7 @@ fun ChatInputBar(
                                 style = MaterialTheme.typography.headlineSmall,
                                 // 34 轮：TalkBack 语义标注（读作"发送/停止"而非符号名）
                                 modifier = Modifier.semantics {
-                                    contentDescription = if (isGenerating) "停止生成" else "发送"
+                                    contentDescription = if (isGenerating) s.cdStopGenerate else s.cdSend
                                 },
                             )
                         }

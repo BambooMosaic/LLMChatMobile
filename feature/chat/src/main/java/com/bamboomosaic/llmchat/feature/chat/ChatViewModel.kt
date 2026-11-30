@@ -744,7 +744,11 @@ class ChatViewModel @Inject constructor(
                     }
                 }
                 render(force = true)
-            } else if (currentSettings.searchEnabled) {
+            } else if (searchActiveThisTurn || (currentSettings.searchEnabled && isDsModel &&
+                !tierDisablesFeatures(currentSettings, modeId))
+            ) {
+                // 35 轮：DeepSeek 原生搜索置 0（流内 Search 事件累加）；36 轮复审补档位门禁——
+                // 档位禁用搜索时保持 null，否则气泡整轮假显「正在搜索」而实际从未搜索
                 searchPagesState.value = 0
             }
 
@@ -1354,7 +1358,7 @@ class ChatViewModel @Inject constructor(
             runCatching {
                 appContext.contentResolver.openOutputStream(uri)?.use { out ->
                     out.write(content.toByteArray(Charsets.UTF_8))
-                } ?: throw java.io.IOException("无法写入所选文件")
+                } ?: throw java.io.IOException(com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.value.language).writeFileFailed)
             }.onSuccess {
                 _exportMessage.value = exportSuccessLabel
             }.onFailure { e ->
@@ -1844,37 +1848,39 @@ class ChatViewModel @Inject constructor(
 
     /** 导出全部数据（设置 + API 配置 + 会话 + 消息 + token 统计）到所选 SAF 文件。 */
     fun exportAllData(uri: android.net.Uri) {
+        val s = com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.value.language)
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val json = backupManager.export()
                     appContext.contentResolver.openOutputStream(uri)?.use { out ->
                         out.write(json.toByteArray(Charsets.UTF_8))
-                    } ?: throw java.io.IOException("无法写入所选文件")
+                    } ?: throw java.io.IOException(s.writeFileFailed)
                 }
             }
             _backupEvent.value = result.fold(
-                onSuccess = { "备份已导出" },
-                onFailure = { "导出失败：${it.message}" },
+                onSuccess = { s.backupExported },
+                onFailure = { s.backupExportFailed + (it.message ?: "") },
             )
         }
     }
 
     /** 导入全量数据（全量替换）；完成经 importDone 通知，UI 据此提示重启生效。 */
     fun importAllData(uri: android.net.Uri) {
+        val s = com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.value.language)
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val text = appContext.contentResolver.openInputStream(uri)?.use { input ->
                         input.bufferedReader().readText()
-                    } ?: throw java.io.IOException("无法读取所选文件")
+                    } ?: throw java.io.IOException(s.backupImportReadFailed)
                     backupManager.import(text).getOrThrow()
                 }
             }
             result.fold(
                 onSuccess = { _importDone.value = true },
                 onFailure = {
-                    _backupEvent.value = "导入失败：${it.message}"
+                    _backupEvent.value = s.backupImportFailed + (it.message ?: "")
                     _importDone.value = false
                 },
             )
@@ -1981,6 +1987,7 @@ class ChatViewModel @Inject constructor(
 
     /** 32 轮：导出本地崩溃日志（最近 5 条拼合）到所选 SAF 文件。 */
     fun exportCrashLogs(uri: android.net.Uri) {
+        val s = com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.value.language)
         viewModelScope.launch {
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
@@ -1993,11 +2000,11 @@ class ChatViewModel @Inject constructor(
                     }
                     appContext.contentResolver.openOutputStream(uri)?.use { out ->
                         out.write(text.toByteArray(Charsets.UTF_8))
-                    } ?: throw java.io.IOException("无法写入所选文件")
+                    } ?: throw java.io.IOException(s.writeFileFailed)
                 }.isSuccess
             }
             // 35 轮修正：成功失败都给回执（原先静默，用户不知是否导出成功）
-            _backupEvent.value = if (ok) "崩溃日志已导出" else "崩溃日志导出失败"
+            _backupEvent.value = if (ok) s.crashExported else s.crashExportFailed
         }
     }
 

@@ -234,12 +234,21 @@ fun SettingsDialog(
         }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        // 35 轮：解除平台默认弹窗宽度——横屏手机上该默认值把弹窗压成 ~300dp 窄条，
+        // LocalConfiguration（取弹窗窗口配置）screenWidthDp 永远到不了 600，双栏布局
+        // 形同虚设；铺满后由 GlassDialogShell 的 0.85/0.94 宽度与 wideDialogMax 自行控制
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
         // 24 轮：玻璃外壳（快照背景 + 表面染色 + 细边框；关闭时为普通 Surface）
         GlassDialogShell(
             modifier = Modifier
+                .align(Alignment.Center)
                 .fillMaxWidth(if (wide) 0.85f else 0.94f)
-                .fillMaxHeight(0.75f),
+                // 36 轮：横屏双栏用 75% 高；手机单栏按内容自适应（上限 640dp，紧凑观感不变）
+                .then(if (wide) Modifier.fillMaxHeight(0.75f) else Modifier.heightIn(max = 640.dp)),
         ) {
             if (wide) {
                 // 宽屏双栏：左侧一级菜单常驻，右侧二级内容
@@ -367,6 +376,7 @@ fun SettingsDialog(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -1272,7 +1282,7 @@ private fun AppearancePage(
                     }
                 }.onFailure {
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        android.widget.Toast.makeText(context, s.requestFailed, android.widget.Toast.LENGTH_SHORT).show()
+                        android.widget.Toast.makeText(context, s.backgroundSaveFailed, android.widget.Toast.LENGTH_SHORT).show()
                     }
                 }
             }
