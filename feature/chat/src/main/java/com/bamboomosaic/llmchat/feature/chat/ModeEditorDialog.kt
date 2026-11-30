@@ -78,13 +78,19 @@ fun ModeEditorDialog(
 
     // 两个面板的数据互相隔离：角色卡表单 vs 自由输入
     // 18 轮修复：重开弹窗时从已保存的用户层提示词回显角色卡（保存格式：角色名：X\n角色设定：\nY）
+    // 35 轮修正：角色卡解析仅限角色扮演模式——自定义/工作模式下以「角色名：」开头的普通
+    // 提示词（占位符明确鼓励保存自由文本）会被误判成卡片，freePrompt 清空后点确定即把
+    // 已保存的用户层提示词静默抹掉
+    val isRoleplayMode = initialModeId == ModeConfig.ROLEPLAY
     val initialPrompt = initialUserPrompt?.trim().orEmpty()
-    val parsedCard = remember(initialPrompt) { parseRoleCard(initialPrompt) }
+    val parsedCard = remember(initialPrompt) {
+        if (isRoleplayMode) parseRoleCard(initialPrompt) else "" to ""
+    }
     val hasSavedCard = parsedCard.first.isNotEmpty() || parsedCard.second.isNotEmpty()
     var cardName by remember { mutableStateOf(parsedCard.first) }
     var cardInfo by remember { mutableStateOf(parsedCard.second) }
-    var freePrompt by remember { mutableStateOf(if (hasSavedCard) "" else initialPrompt) }
-    var useRoleCard by remember { mutableStateOf(initialPrompt.isEmpty() || hasSavedCard) }
+    var freePrompt by remember { mutableStateOf(if (isRoleplayMode && hasSavedCard) "" else initialPrompt) }
+    var useRoleCard by remember { mutableStateOf(initialPrompt.isEmpty() || (isRoleplayMode && hasSavedCard)) }
 
     // 35 轮修正：编辑已有会话时以会话已保存的采样参数作初值——原先固定默认 0.6/0.75，
     // 点确定就把自定义参数静默覆盖回默认
@@ -153,8 +159,8 @@ fun ModeEditorDialog(
         if (obj.has("roleplayParenRule")) {
             importedParenRule = obj.optBoolean("roleplayParenRule", roleplayParenRule)
         }
-        obj.optString("temperature").toFloatOrNull()?.let { customTemp = it.toString() }
-        obj.optString("top_p").toFloatOrNull()?.let { customTopP = it.toString() }
+        obj.optString("temperature").toFloatOrNull()?.coerceIn(0f, 2f)?.let { customTemp = it.toString() }
+        obj.optString("top_p").toFloatOrNull()?.coerceIn(0f, 1f)?.let { customTopP = it.toString() }
         importedMessages = obj.optJSONArray("conversation")?.let { arr ->
             buildList {
                 for (i in 0 until arr.length()) {
@@ -439,8 +445,9 @@ fun ModeEditorDialog(
                 Spacer(Modifier.height(16.dp))
                 Button(
                     onClick = {
-                        val temp = customTemp.toFloatOrNull()
-                        val topp = customTopP.toFloatOrNull()
+                        // 35 轮修正：采样参数钳制到合法区间——"9"/"99" 原样发给服务端会吃 400
+                        val temp = customTemp.toFloatOrNull()?.coerceIn(0f, 2f)
+                        val topp = customTopP.toFloatOrNull()?.coerceIn(0f, 1f)
                         // 35 轮修正：导入携带的括号开关在确认时才提交（取消弹窗不落盘）
                         importedParenRule?.let(onRoleplayParenRuleChange)
                         onConfirm(

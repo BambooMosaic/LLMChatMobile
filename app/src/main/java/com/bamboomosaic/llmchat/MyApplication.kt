@@ -27,7 +27,8 @@ class MyApplication : Application() {
                 val dir = File(filesDir, "crash").apply { if (!exists()) mkdirs() }
                 // 只保留最近 5 个
                 dir.listFiles()?.sortedByDescending { it.name }?.drop(4)?.forEach { it.delete() }
-                val stamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date())
+                // 35 轮修正：文件名精确到毫秒——同秒级连环崩溃（ANR 后崩溃等）会同名互相覆盖
+                val stamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss.SSS", Locale.US).format(Date())
                 File(dir, "crash_" + stamp + ".txt").writeText(
                     buildString {
                         append("time: ").append(

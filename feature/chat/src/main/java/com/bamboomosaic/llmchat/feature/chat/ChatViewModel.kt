@@ -160,15 +160,17 @@ class ChatViewModel @Inject constructor(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    /** 今天的 3 小时分段 token 消耗（供近 1 天柱状图）。 */
-    val hourlyTokenStats: StateFlow<List<HourlyTokenStats>> = tokenUsageRepository
-        .let { repo ->
+    /** 今天的 3 小时分段 token 消耗（供近 1 天柱状图）。35 轮修正：since 计算移进
+     *  flatMapLatest（随订阅重算）——原先属性初始化时冻结，跨午夜驻留后仍从昨天
+     *  00:00 过滤，昨日时段混入今日图表。 */
+    val hourlyTokenStats: StateFlow<List<HourlyTokenStats>> = _tokenStatsDays
+        .flatMapLatest {
             val cal = java.util.Calendar.getInstance()
             cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
             cal.set(java.util.Calendar.MINUTE, 0)
             cal.set(java.util.Calendar.SECOND, 0)
             cal.set(java.util.Calendar.MILLISECOND, 0)
-            repo.observeHourlyTotals(cal.timeInMillis)
+            tokenUsageRepository.observeHourlyTotals(cal.timeInMillis)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -703,11 +705,15 @@ class ChatViewModel @Inject constructor(
             // 失败降级：不阻断对话，本轮不带搜索结果，经 _error 提示。
             var searchDigest: String? = null
             val cfg = currentConfig.value
-            val isDsModel = cfg != null && (
-                cfg.provider.equals("deepseek", ignoreCase = true) ||
-                    cfg.baseUrl.contains("deepseek", ignoreCase = true)
-                )
-            if (currentSettings.searchEnabled && !isDsModel) {
+            // 35 轮修正：与 OpenAiSseClient 的原生搜索判定统一为 baseUrl 口径——原先 VM 按
+            // provider 或 baseUrl 判 DeepSeek 走原生搜索，SSE 端只认 baseUrl：provider=deepseek
+            // + 镜像 baseUrl 时 VM 跳过代理搜索、SSE 却不带搜索工具，联网搜索整体静默失效
+            val isDsModel = cfg != null && cfg.baseUrl.contains("deepseek", ignoreCase = true)
+            // 35 轮修正：省 Token 3/4 档承诺关闭联网搜索——代理搜索也要禁（原先仍会发起
+            // DeepSeek 代理请求烧 token，并把搜索摘要注入终极档 64-token 的省钱提示词）
+            val searchActiveThisTurn = currentSettings.searchEnabled &&
+                !isDsModel && !tierDisablesFeatures(currentSettings, modeId)
+            if (searchActiveThisTurn) {
                 // 先置 0，让消息气泡在搜索期间显示「正在搜索」
                 searchPagesState.value = 0
                 render(force = true)
@@ -729,6 +735,10 @@ class ChatViewModel @Inject constructor(
                         )
                         if (digest.isNotBlank()) searchDigest = digest
                         searchPagesState.value = pages
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        // 35 轮修正：切会话取消流时原样抛出——原先被当普通异常吞掉，
+                        // 弹出假的「联网搜索失败」横幅
+                        throw e
                     } catch (e: Exception) {
                         _error.value = ApiError(ApiError.Kind.UNKNOWN, searchFailedHint(currentSettings))
                     }
@@ -740,9 +750,13 @@ class ChatViewModel @Inject constructor(
 
             val bundle = buildRequestBundle(currentSettings, history, searchDigest)
             if (bundle.truncated) {
-                _error.value = null
+                // 35 轮修正：不清空 _error——保留搜索降级 / 无 DeepSeek 配置等已有提示，
+                // 原先用户只见截断 toast，不知搜索已降级
                 _truncatedToast.tryEmit(Unit)
             }
+            // 35 轮：记录流前搜索页数基数——重试重发时据此重置（原先 DeepSeek 原生搜索
+            // 的页数在重试后翻倍累加）
+            val searchPagesBase = searchPagesState.value
 
             // 28 轮：流式错误捕获（供重试循环判断）
             var streamError: Throwable? = null
@@ -754,7 +768,9 @@ class ChatViewModel @Inject constructor(
                 maxTokens = effectiveMaxOutputTokens(
                     currentSettings,
                     modeId,
-                    conversations.value.firstOrNull { it.id == conversationId }?.userPrompt,
+                    // 35 轮修正：直查库——conversations（WhileSubscribed）首条消息刚转正时可能
+                    // 尚未回发，省钱模式首轮硬上限会丢失
+                    conversationRepository.getConversationById(conversationId)?.userPrompt,
                 ),
                 onReasoning = { chunk ->
                     // 回调在 OkHttp 线程，StateFlow 的 update 是线程安全的
@@ -800,6 +816,7 @@ class ChatViewModel @Inject constructor(
                     // 重置已渲染内容，从头重发
                     accumulated = ""
                     reasoningState.value = ""
+                    searchPagesState.value = searchPagesBase
                     render(force = true)
                     streamError = null
                     // 28 轮：流式错误捕获（供重试循环判断）
@@ -1074,6 +1091,19 @@ class ChatViewModel @Inject constructor(
                     temperature = temperature,
                     topP = topP,
                 )
+            } else {
+                // 35 轮修正：已转正会话切模式（用户层留空）也要落库——原先整段跳过，
+                // effectiveModeId 读库仍返回旧模式，旧模式 + 旧提示词继续注入请求
+                val id = _currentConversationId.value
+                if (conversations.value.any { it.id == id }) {
+                    conversationRepository.updateConversationMode(
+                        conversationId = id,
+                        modeId = modeId,
+                        userPrompt = null,
+                        temperature = null,
+                        topP = null,
+                    )
+                }
             }
         }
         saveModeUserPrompt(modeId, userPromptTrimmed)
@@ -1952,7 +1982,7 @@ class ChatViewModel @Inject constructor(
     /** 32 轮：导出本地崩溃日志（最近 5 条拼合）到所选 SAF 文件。 */
     fun exportCrashLogs(uri: android.net.Uri) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
+            val ok = withContext(Dispatchers.IO) {
                 runCatching {
                     val dir = java.io.File(appContext.filesDir, "crash")
                     val files = dir.listFiles()?.sortedByDescending { it.name }.orEmpty()
@@ -1963,9 +1993,11 @@ class ChatViewModel @Inject constructor(
                     }
                     appContext.contentResolver.openOutputStream(uri)?.use { out ->
                         out.write(text.toByteArray(Charsets.UTF_8))
-                    }
-                }
+                    } ?: throw java.io.IOException("无法写入所选文件")
+                }.isSuccess
             }
+            // 35 轮修正：成功失败都给回执（原先静默，用户不知是否导出成功）
+            _backupEvent.value = if (ok) "崩溃日志已导出" else "崩溃日志导出失败"
         }
     }
 
