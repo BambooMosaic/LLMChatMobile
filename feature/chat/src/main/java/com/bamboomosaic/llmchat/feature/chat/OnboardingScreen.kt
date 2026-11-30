@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -214,10 +215,14 @@ fun OnboardingScreen(
         ) {
             Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
                 when (page) {
-                    0, 1, 3 -> Row(modifier = Modifier.fillMaxWidth()) {
+                    0, 1, 3 -> Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
                         Button(
                             onClick = { go(page + 1) },
-                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            // 36 轮：宽屏（平板）不再通栏——上限 400dp 居中，手机竖屏观感不变
+                            modifier = Modifier.widthIn(max = 400.dp).fillMaxWidth().height(48.dp),
                         ) { Text(s.next) }
                     }
                     2 -> {

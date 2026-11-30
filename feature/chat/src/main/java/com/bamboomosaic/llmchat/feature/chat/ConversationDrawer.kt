@@ -26,6 +26,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -127,6 +128,10 @@ fun ConversationDrawer(
         // 25 轮：玻璃模式 tonal elevation 归零——去掉色调叠加（半透明色不被混合），视觉上无阴影
         drawerTonalElevation = if (LocalGlassLevel.current >= 1) 0.dp
         else androidx.compose.material3.DrawerDefaults.ModalDrawerElevation,
+        // 36 轮：固定侧边栏（平板/横屏常驻）用直角——默认端侧圆角会在右上/右下透出
+        // 聊天区背景形成两个无色缺口；抽屉模式保持默认圆角不变
+        drawerShape = if (permanent) RectangleShape
+        else androidx.compose.material3.DrawerDefaults.shape,
     ) {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
                 Text(
