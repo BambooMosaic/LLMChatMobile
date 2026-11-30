@@ -18,6 +18,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.foundation.window.WindowDraggableArea
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.rememberWindowState
 import com.bamboomosaic.llmchat.core.domain.AppSettings
 import com.bamboomosaic.llmchat.core.domain.ThemeMode
@@ -40,17 +45,32 @@ import kotlinx.coroutines.launch
  * feature:chat 的复制改造版（本工程 feature.chat 包），手机端源码零改动。
  */
 fun main() = application {
+    // 35 轮：F11 全屏切换要引用同一 WindowState，先取出
+    val windowState = rememberWindowState(width = 1150.dp, height = 800.dp)
     Window(
         onCloseRequest = ::exitApplication,
         title = "LLMChat Desktop",
-        state = rememberWindowState(width = 1150.dp, height = 800.dp),
+        state = windowState,
         // 桌面端第 5/6 轮：无边框透明窗口（自绘标题栏 + 圆角裁切）。
         // 注：CMP 1.12 的 undecorated 依赖 transparent 机制（transparent=false 时系统
-        // 标题栏回归）；拖动抖动的最终解法是 HTCAPTION 原生拖动（见 ChatScreen 标题栏），
-        // 系统模态循环接管拖动后 Compose 渲染完全退出竞争，不再有跟不上的问题。
+        // 标题栏回归）；标题栏拖动用官方 WindowDraggableArea（系统模态循环，零抖动）。
         undecorated = true,
         transparent = true,
         resizable = true,
+        // 35 轮：F11 全屏 / 还原（窗口级按键；Esc / Ctrl+R / Ctrl+F 在 ChatScreen 内处理）
+        onKeyEvent = { e ->
+            if (e.type == KeyEventType.KeyDown && e.key == Key.F11) {
+                windowState.placement =
+                    if (windowState.placement == WindowPlacement.Fullscreen) {
+                        WindowPlacement.Floating
+                    } else {
+                        WindowPlacement.Fullscreen
+                    }
+                true
+            } else {
+                false
+            }
+        },
     ) {
         // WindowScope 内绑定：WindowDraggableArea 官方拖动（系统模态循环，零抖动）
         val titleBarDrag: @Composable ((@Composable () -> Unit) -> Unit) = { content ->

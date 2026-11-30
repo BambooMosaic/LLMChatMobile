@@ -1,6 +1,7 @@
 package com.bamboomosaic.llmchat.feature.chat
 
 import androidx.compose.ui.graphics.decodeToImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -22,6 +23,12 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -344,7 +351,28 @@ fun ChatScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
-                .imePadding(),
+                .imePadding()
+                // 35 轮：全局快捷键——Esc 停止生成、Ctrl+R 重新生成、Ctrl+F 会话内查找。
+                // onPreviewKeyEvent（隧道路由）在子节点（输入框）处理前先看到按键，
+                // 焦点在输入框里同样生效
+                .onPreviewKeyEvent { e ->
+                    if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when {
+                        e.key == Key.Escape && isGenerating -> {
+                            viewModel.stopGeneration()
+                            true
+                        }
+                        e.isCtrlPressed && e.key == Key.R -> {
+                            if (!isGenerating) viewModel.regenerateLast()
+                            true
+                        }
+                        e.isCtrlPressed && e.key == Key.F -> {
+                            chatSearchActive = true
+                            true
+                        }
+                        else -> false
+                    }
+                },
         ) {
             // 31 轮：预设流光背景（渐变代码绘制）优先于自定义图片；两者之上统一叠主题色遮罩保证文字可读
             val presetBrush = PresetBackgrounds.brushOf(settings.backgroundPreset)
@@ -362,7 +390,7 @@ fun ChatScreen(
             } else if (settings.backgroundImageUri.isNotBlank()) {
                 val bgBitmap = remember(settings.backgroundImageUri) {
                     runCatching {
-                        decodeImageBitmap(java.io.File(settings.backgroundImageUri).readBytes())
+                        decodeImageBitmapDownsampled(java.io.File(settings.backgroundImageUri).readBytes())
                     }.getOrNull()
                 }
                 if (bgBitmap != null) {
@@ -1145,6 +1173,67 @@ private fun MessageBubble(
                     ),
             ) {
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    // 35 轮修正（与移动端同款）：菜单锚点改挂 Column 首位——首个子节点自然位置
+                    // 就是 Column 原点，原先挂在正文末尾，会被排版堆到全部正文之下（长按坐标
+                    // 只是增量，消息越长菜单偏得越多）；减去内边距换算回 Surface 局部坐标即长按点
+                    if (showMenu) {
+                        Box(
+                            modifier = Modifier.offset {
+                                IntOffset(
+                                    (menuPos.x - 12.dp.toPx()).roundToInt(),
+                                    (menuPos.y - 8.dp.toPx()).roundToInt(),
+                                )
+                            },
+                        ) {
+                            DropdownMenu(
+                                expanded = true,
+                                onDismissRequest = { showMenu = false },
+                                containerColor = glassSurfaceColor(),
+                                shadowElevation = if (LocalGlassLevel.current >= 1) 0.dp else 8.dp,
+                            ) {
+                                GlassPopupEffect()
+                                // 31 轮：引用——放复制上方，完整内容以引用块插入输入框
+                                // 32 轮：请求失败的空气泡不显示引用
+                                if (onQuote != null && message.text.isNotBlank()) {
+                                    DropdownMenuItem(
+                                        text = { Text(s.quote) },
+                                        onClick = {
+                                            showMenu = false
+                                            onQuote?.invoke()
+                                        },
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text(s.copy) },
+                                    onClick = {
+                                        clipboard.setText(AnnotatedString(message.text))
+                                        DesktopToast.show(s.copied)
+                                        showMenu = false
+                                    },
+                                )
+                                // 27 轮修正：朗读入口在长按菜单
+                                if (showTts) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (ttsBusy == 2) s.ttsMenuStop else s.ttsMenuSpeak) },
+                                        onClick = {
+                                            onToggleTts()
+                                            showMenu = false
+                                        },
+                                    )
+                                }
+                                if (onEdit != null) {
+                                    DropdownMenuItem(
+                                        text = { Text(s.edit) },
+                                        onClick = {
+                                            showMenu = false
+                                            onEdit()
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     // 联网搜索状态（思考区域上方）：搜索中 → 已搜索 N 个网页
                     val pages = message.searchPages
                     if (message.isStreaming && pages != null) {
@@ -1206,60 +1295,6 @@ private fun MessageBubble(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                         )
-                    }
-
-                    // 33 轮：长按菜单锚点——放在长按点处，菜单弹出自动跟随 + 屏幕边缘避让
-                    if (showMenu) {
-                        Box(
-                            modifier = Modifier.offset { IntOffset(menuPos.x.roundToInt(), menuPos.y.roundToInt()) },
-                        ) {
-                            DropdownMenu(
-                                expanded = true,
-                                onDismissRequest = { showMenu = false },
-                                containerColor = glassSurfaceColor(),
-                                shadowElevation = if (LocalGlassLevel.current >= 1) 0.dp else 8.dp,
-                            ) {
-                                GlassPopupEffect()
-                                // 31 轮：引用——放复制上方，完整内容以引用块插入输入框
-                                // 32 轮：请求失败的空气泡不显示引用
-                                if (onQuote != null && message.text.isNotBlank()) {
-                                    DropdownMenuItem(
-                                        text = { Text(s.quote) },
-                                        onClick = {
-                                            showMenu = false
-                                            onQuote?.invoke()
-                                        },
-                                    )
-                                }
-                                DropdownMenuItem(
-                                    text = { Text(s.copy) },
-                                    onClick = {
-                                        clipboard.setText(AnnotatedString(message.text))
-                                        DesktopToast.show(s.copied)
-                                        showMenu = false
-                                    },
-                                )
-                                // 27 轮修正：朗读入口在长按菜单
-                                if (showTts) {
-                                    DropdownMenuItem(
-                                        text = { Text(if (ttsBusy == 2) s.ttsMenuStop else s.ttsMenuSpeak) },
-                                        onClick = {
-                                            onToggleTts()
-                                            showMenu = false
-                                        },
-                                    )
-                                }
-                                if (onEdit != null) {
-                                    DropdownMenuItem(
-                                        text = { Text(s.edit) },
-                                        onClick = {
-                                            showMenu = false
-                                            onEdit()
-                                        },
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -1518,6 +1553,31 @@ private fun buildHighlightedText(text: String, query: String): androidx.compose.
 /** 桌面端字节图解码：ImageIO（JPEG/PNG/WebP）→ toComposeImageBitmap（CMP 公开 AWT 互操作）。 */
 private fun decodeImageBitmap(bytes: ByteArray): androidx.compose.ui.graphics.ImageBitmap? =
     runCatching { bytes.decodeToImageBitmap() }.getOrNull()
+
+/** 35 轮：按最长边降采样解码（ImageIO setSourceSubsampling，2 的幂取档）——用户任选的
+ *  聊天背景照片此前全尺寸解码（一张 48MP 照片 ≈ 200MB Bitmap），且在 UI 线程同步执行。 */
+private fun decodeImageBitmapDownsampled(
+    bytes: ByteArray,
+    targetMax: Int = 2048,
+): androidx.compose.ui.graphics.ImageBitmap? = runCatching {
+    val iis = javax.imageio.ImageIO.createImageInputStream(java.io.ByteArrayInputStream(bytes))
+    val readers = javax.imageio.ImageIO.getImageReaders(iis)
+    if (!readers.hasNext()) return@runCatching bytes.decodeToImageBitmap()
+    val reader = readers.next()
+    reader.input = iis
+    try {
+        val w = reader.getWidth(0)
+        val h = reader.getHeight(0)
+        var sample = 1
+        while (maxOf(w, h) / (sample * 2) >= targetMax) sample *= 2
+        val param = reader.defaultReadParam
+        if (sample > 1) param.setSourceSubsampling(sample, sample, 0, 0)
+        reader.read(0, param).toComposeImageBitmap()
+    } finally {
+        reader.dispose()
+        iis.close()
+    }
+}.getOrNull()
 
 
 // ===== 桌面端第 5 轮：自绘标题栏窗口控制按钮 =====

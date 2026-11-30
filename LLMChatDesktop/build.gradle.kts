@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "com.bamboomosaic.llmchat"
-version = "alpha0.0.2"
+version = "alpha0.0.3"
 
 kotlin {
     // 与 Android 端同款 JDK，避免再下载 toolchain
@@ -61,7 +61,7 @@ compose.desktop.application {
     mainClass = "com.bamboomosaic.llmchat.desktop.MainKt"
     nativeDistributions {
         packageName = "LLMChatDesktop"
-        packageVersion = "0.0.2"
+        packageVersion = "0.0.3"
         vendor = "BambooMosaic"
         // Room KMP 的 gencode 路径使用 sun.misc.Unsafe（位于 jdk.unsupported 模块）——
         // jlink 裁剪默认不含该模块，补上（修复启动弹窗 Lite gencode 报错）
@@ -69,16 +69,7 @@ compose.desktop.application {
     }
 }
 
-tasks.jar {
-    manifest {
-        attributes["Main-Class"] = "com.bamboomosaic.llmchat.desktop.MainKt"
-    }
-    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    // 复合构建（includeBuild Mobile）依赖必须执行期解析，不能在配置期急切遍历
-    from({
-        configurations.runtimeClasspath.get().map { if (it.isDirectory) it else zipTree(it) }
-    }) {
-        exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA")
-        exclude("META-INF/versions/**/module-info.class", "META-INF/module-info.class")
-    }
-}
+// 35 轮：移除 jar 任务的 fat-jar 配置（runtimeClasspath 全量解包塞进主 jar）——
+// createDistributable 本就会把依赖散 jar 逐个复制进 app/，胖 jar 让全部依赖打了两份
+// （主 jar 被撑到 50MB，AppImage 白多 ~45MB）。0.0.1 的「单文件内部测试 jar」随之停发，
+// 现阶段统一 exe 分发。
