@@ -84,7 +84,7 @@ fun UpdateNoticeDialog(
 
 /** 35/36 轮：正文三语化，合并三个预发布轮的亮点（从 beta0.7.9 直接升级的用户一次看全）。 */
 private fun updateNoticeBody(language: com.bamboomosaic.llmchat.core.domain.AppLanguage): String = when (language) {
-    com.bamboomosaic.llmchat.core.domain.AppLanguage.TRADITIONAL_CHINESE -> """### 1.0.0-rc.2 更新亮點
+    com.bamboomosaic.llmchat.core.domain.AppLanguage.TRADITIONAL_CHINESE -> """### 1.0.0 更新亮點
 
 - **長按選單位置修復**：長按輸入／輸出內容的操作選單精確跟手（多輪遺留問題），靠近螢幕邊緣自動翻轉避讓
 - **串流穩定性**：深度思考／聯網搜尋的長靜默不再被誤判為逾時；生成中切換會話不再卡「停止」；重試後搜尋頁數不再翻倍
@@ -93,7 +93,7 @@ private fun updateNoticeBody(language: com.bamboomosaic.llmchat.core.domain.AppL
 - **模式與提示詞**：非角色扮演模式下的普通提示詞不再被誤判成角色卡而靜默清空；切換模式立即生效不再殘留舊模式；DeepSeek 鏡像位址的聯網搜尋修復
 - **設定與體驗**：平板／橫向雙欄設定補切頁動畫；編輯模式保留已存取樣參數；跟隨系統主題生效；旋轉不丟輸入；公告三語化
 """
-    com.bamboomosaic.llmchat.core.domain.AppLanguage.ENGLISH -> """### 1.0.0-rc.2 Highlights
+    com.bamboomosaic.llmchat.core.domain.AppLanguage.ENGLISH -> """### 1.0.0 Highlights
 
 - **Long-press menu fixed**: the message menu now appears exactly where you long-press (a long-standing issue), flipping away from screen edges
 - **Streaming stability**: long silences in thinking / web-search no longer misfire as timeouts; switching chats mid-generation no longer sticks the stop button; retry no longer doubles the search page count
@@ -102,7 +102,7 @@ private fun updateNoticeBody(language: com.bamboomosaic.llmchat.core.domain.AppL
 - **Modes & prompts**: normal prompts in non-roleplay modes are no longer misparsed as role cards and wiped; switching modes takes effect immediately; web search fixed for DeepSeek mirror endpoints
 - **Settings & polish**: two-pane settings page-switch animation; mode editing preserves saved sampling params; follow-system theme works; rotation keeps your input; trilingual update notice
 """
-    else -> """### 1.0.0-rc.2 更新亮点
+    else -> """### 1.0.0 更新亮点
 
 - **长按菜单位置修复**：长按输入 / 输出内容的操作菜单精确跟手（多轮遗留问题），靠近屏幕边缘自动翻转避让
 - **流式稳定性**：深度思考 / 联网搜索的长静默不再被误判为超时；生成中切换会话不再卡「停止」；重试后搜索页数不再翻倍
