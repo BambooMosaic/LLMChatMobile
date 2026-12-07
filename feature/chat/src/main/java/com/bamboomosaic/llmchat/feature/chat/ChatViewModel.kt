@@ -227,28 +227,119 @@ class ChatViewModel @Inject constructor(
         RuntimeException(event.message)
 
     // ===== 37 轮：智能体工作区 =====
+    // ===== 40 轮：工作区存储位置可设置（private = 应用私有 / public = 设备存储根 /workspace）=====
 
-    /** 文件工具的活动边界根目录：filesDir/workspaces/<名称>。 */
-    private fun workspacesRoot() = java.io.File(appContext.filesDir, "workspaces")
+    /** 应用私有工作区根（默认档）：filesDir/workspaces。 */
+    private fun privateWorkspacesRoot() = java.io.File(appContext.filesDir, "workspaces")
+
+    /** 公共工作区根：设备内部存储根目录 /storage/emulated/0/workspace（不用 Download）。 */
+    private fun publicWorkspacesRoot(): java.io.File {
+        @Suppress("DEPRECATION")
+        val ext = android.os.Environment.getExternalStorageDirectory()
+        return java.io.File(ext, "workspace")
+    }
+
+    /**
+     * 解析当前生效的工作区根目录（读 workspace_location 设置）：
+     * private 返回 filesDir/workspaces；public 返回 /storage/emulated/0/workspace 并确保存在。
+     * 文件工具（WorkspaceFileTools）只认 AgentRunParams.workspaceRoot 注入的路径，
+     * 与根目录物理位置无关——切换位置零改工具。
+     */
+    private suspend fun resolveWorkspacesRoot(): java.io.File {
+        val location = runCatching {
+            settingsRepository.observeWorkspaceLocation().first()
+        }.getOrDefault("private")
+        return if (location == "public") {
+            val dir = publicWorkspacesRoot()
+            runCatching { dir.mkdirs() } // 无权限时静默失败，后续写入按原路径由工具报错
+            dir
+        } else {
+            privateWorkspacesRoot()
+        }
+    }
+
+    /** 工作区存储位置设置流（"private" / "public"；缺省 "private"），设置 UI 用。 */
+    val workspaceLocation: StateFlow<String> = settingsRepository
+        .observeWorkspaceLocation()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "private")
+
+    /** public 档权限状态：API 30+ 看「所有文件访问」；API 24-29 看 READ_EXTERNAL_STORAGE。 */
+    fun publicStorageGranted(): Boolean =
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            android.os.Environment.isExternalStorageManager()
+        } else {
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                appContext,
+                android.Manifest.permission.READ_EXTERNAL_STORAGE,
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        }
+
+    /**
+     * 切换工作区存储位置并迁移：把旧根下所有工作区子目录整体搬到新根
+     * （同名目录递归覆盖合并，搬完删源；任何失败保留源并继续其他目录）。
+     * public 档未授权时拒绝切换（UI 已拦截，VM 再兜底）。
+     */
+    fun setWorkspaceLocationAndMigrate(location: String) {
+        if (location != "private" && location != "public") return
+        if (location == "public" && !publicStorageGranted()) return
+        viewModelScope.launch {
+            val oldRoot = resolveWorkspacesRoot()
+            settingsRepository.setWorkspaceLocation(location)
+            val newRoot = if (location == "public") publicWorkspacesRoot() else privateWorkspacesRoot()
+            if (oldRoot.exists() && oldRoot.absolutePath != newRoot.absolutePath) {
+                withContext(Dispatchers.IO) { migrateWorkspacesRoot(oldRoot, newRoot) }
+            }
+            refreshWorkspaceSelection()
+        }
+    }
+
+    /** 迁移旧根下每个工作区子目录到新根（单目录失败保留源，继续其余）。 */
+    private fun migrateWorkspacesRoot(oldRoot: java.io.File, newRoot: java.io.File) {
+        val dirs = oldRoot.listFiles { f -> f.isDirectory } ?: return
+        runCatching { newRoot.mkdirs() }
+        for (dir in dirs) {
+            try {
+                mergeMoveDir(dir, java.io.File(newRoot, dir.name))
+                dir.deleteRecursively()
+            } catch (_: Exception) {
+                // 保留源目录，继续搬其他工作区
+            }
+        }
+    }
+
+    /** 递归合并搬移：目标目录不存在则建；同名文件用源覆盖；子目录递归（空目录也建出）。 */
+    private fun mergeMoveDir(src: java.io.File, dest: java.io.File) {
+        if (!dest.exists()) dest.mkdirs()
+        val children = src.listFiles() ?: return
+        for (child in children) {
+            val target = java.io.File(dest, child.name)
+            if (child.isDirectory) {
+                mergeMoveDir(child, target)
+            } else {
+                child.copyTo(target, overwrite = true)
+            }
+        }
+    }
 
     /** 现有工作区名列表（目录扫描，按名称排序；选择弹窗用）。 */
-    fun listWorkspaces(): List<String> =
-        workspacesRoot().listFiles { f -> f.isDirectory }
+    suspend fun listWorkspaces(): List<String> =
+        resolveWorkspacesRoot().listFiles { f -> f.isDirectory }
             ?.map { it.name }?.sorted().orEmpty()
 
     /** 创建工作区（名称去路径符、重名自动加序号），返回实际名称。 */
-    fun createWorkspace(rawName: String): String {
+    suspend fun createWorkspace(rawName: String): String {
+        val root = resolveWorkspacesRoot()
         val base = rawName.trim()
             .replace(Regex("[\\\\/:*?\"<>|]"), "_")
             .take(24)
             .ifBlank { "工作区" }
         var name = base
         var i = 2
-        while (java.io.File(workspacesRoot(), name).exists()) {
+        while (java.io.File(root, name).exists()) {
             name = "$base$i"
             i++
         }
-        java.io.File(workspacesRoot(), name).mkdirs()
+        java.io.File(root, name).mkdirs()
         return name
     }
 
@@ -278,7 +369,7 @@ class ChatViewModel @Inject constructor(
             ?: global.takeIf { it.isNotBlank() }
             ?: createWorkspace("工作区1").also { settingsRepository.setAgentWorkspace(it) }
         if (bound != name) settingsRepository.setAgentWorkspaceFor(conversationId, name)
-        java.io.File(workspacesRoot(), name).mkdirs()
+        java.io.File(resolveWorkspacesRoot(), name).mkdirs()
         return name
     }
 
@@ -910,7 +1001,7 @@ class ChatViewModel @Inject constructor(
                 val cfg = currentConfig.value
                 // 37 轮：智能体模式强制深度思考（用户不可关闭）；联网交给模型自主调用 web_search
                 val workspaceName = resolveAgentWorkspace(conversationId)
-                val workspaceRoot = java.io.File(workspacesRoot(), workspaceName).absolutePath
+                val workspaceRoot = java.io.File(resolveWorkspacesRoot(), workspaceName).absolutePath
                 // 39 轮：解析当前会话生效技能（绑定 > 全局默认 > default），注入提示词与工具白名单
                 val skill = resolveAgentSkill()
                 agentEngine.run(
@@ -2543,6 +2634,49 @@ class ChatViewModel @Inject constructor(
             }
             // 35 轮修正：成功失败都给回执（原先静默，用户不知是否导出成功）
             _backupEvent.value = if (ok) s.crashExported else s.crashExportFailed
+        }
+    }
+
+    // ===== 40 轮：导出当前工作区（整目录 zip → SAF）=====
+
+    /**
+     * 导出当前会话绑定的工作区（回退全局默认 / 私有根下第一个工作区）为 zip 写入所选 SAF 文件。
+     * 条目为相对路径；空目录跳过；完成经 backupEvent 回执成功/失败（复用 exportAllData 模式）。
+     */
+    fun exportWorkspace(uri: android.net.Uri) {
+        val s = com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.value.language)
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val conversationId = _currentConversationId.value
+                    val bound = settingsRepository.observeAgentWorkspaceFor(conversationId).first()
+                    val global = settingsRepository.observeAgentWorkspace().first()
+                    val root = resolveWorkspacesRoot()
+                    val name = bound?.takeIf { it.isNotBlank() }
+                        ?: global.takeIf { it.isNotBlank() }
+                        ?: root.listFiles { f -> f.isDirectory }
+                            ?.map { it.name }?.sorted()?.firstOrNull()
+                        ?: throw java.io.IOException(s.agentWorkspaceNone)
+                    val dir = java.io.File(root, name)
+                    if (!dir.isDirectory) throw java.io.IOException(s.agentWorkspaceNone)
+                    appContext.contentResolver.openOutputStream(uri)?.use { out ->
+                        java.util.zip.ZipOutputStream(out.buffered()).use { zip ->
+                            val base = dir.canonicalFile
+                            base.walkTopDown().filter { it.isFile }.forEach { file ->
+                                val rel = file.relativeToOrNull(base)?.invariantSeparatorsPath
+                                    ?: return@forEach
+                                zip.putNextEntry(java.util.zip.ZipEntry(rel))
+                                file.inputStream().use { it.copyTo(zip) }
+                                zip.closeEntry()
+                            }
+                        }
+                    } ?: throw java.io.IOException(s.writeFileFailed)
+                }
+            }
+            _backupEvent.value = result.fold(
+                onSuccess = { s.workspaceExportDone },
+                onFailure = { s.workspaceExportFailed + (it.message ?: "") },
+            )
         }
     }
 

@@ -372,6 +372,25 @@ interface AppStrings {
     val agentWorkspaceNew: String
     val agentWorkspaceNone: String
 
+    // ===== 40 轮：工作区存储位置设置（偏好设置 Agent 区块）=====
+    /** 「工作区存储位置」行标签。 */
+    val workspaceLocationLabel: String
+    /** 两档胶囊选项。 */
+    val workspaceLocPrivate: String
+    val workspaceLocPublic: String
+    /** 各档下方小字提示。 */
+    val workspaceLocPrivateHint: String
+    val workspaceLocPublicHint: String
+    /** public 档授权状态。 */
+    val workspacePublicPermGranted: String
+    val workspacePublicPermMissing: String
+    /** 未授权点击 public 档时的 toast 提示。 */
+    val workspacePublicPermNeeded: String
+    /** 导出当前工作区（SAF zip）按钮与回执。 */
+    val workspaceExportCurrent: String
+    val workspaceExportDone: String
+    val workspaceExportFailed: String
+
     fun thisRound(prompt: Long, completion: Long, total: Long): String =
         String.format(thisRoundFormat, total, prompt, completion)
 
@@ -681,6 +700,19 @@ private val ZhCN = object : AppStrings {
     override val agentWorkspacePickerTitle = "选择工作区"
     override val agentWorkspaceNew = "新建工作区"
     override val agentWorkspaceNone = "（尚未创建工作区）"
+
+    // ===== 40 轮：工作区存储位置设置 =====
+    override val workspaceLocationLabel = "工作区存储位置"
+    override val workspaceLocPrivate = "应用私有"
+    override val workspaceLocPublic = "根目录 workspace/"
+    override val workspaceLocPrivateHint = "应用私有目录，文件管理不可见，卸载会删除；支持导出"
+    override val workspaceLocPublicHint = "设备存储根目录 /workspace/，文件管理可见、卸载不删；需要「所有文件访问」权限"
+    override val workspacePublicPermGranted = "已授权"
+    override val workspacePublicPermMissing = "未授权，点击授权"
+    override val workspacePublicPermNeeded = "需要「所有文件访问」权限，授权后再点击一次即可切换"
+    override val workspaceExportCurrent = "导出当前工作区"
+    override val workspaceExportDone = "工作区已导出"
+    override val workspaceExportFailed = "工作区导出失败："
 }
 
 private val ZhTW = object : AppStrings {
@@ -973,6 +1005,19 @@ private val ZhTW = object : AppStrings {
     override val agentWorkspacePickerTitle = "選擇工作區"
     override val agentWorkspaceNew = "新建工作區"
     override val agentWorkspaceNone = "（尚未建立工作區）"
+
+    // ===== 40 輪：工作區儲存位置設定 =====
+    override val workspaceLocationLabel = "工作區儲存位置"
+    override val workspaceLocPrivate = "應用私有"
+    override val workspaceLocPublic = "根目錄 workspace/"
+    override val workspaceLocPrivateHint = "應用私有目錄，檔案管理不可見，解除安裝會刪除；支援匯出"
+    override val workspaceLocPublicHint = "裝置儲存根目錄 /workspace/，檔案管理可見、解除安裝不刪；需要「所有檔案存取」權限"
+    override val workspacePublicPermGranted = "已授權"
+    override val workspacePublicPermMissing = "未授權，點擊授權"
+    override val workspacePublicPermNeeded = "需要「所有檔案存取」權限，授權後再點擊一次即可切換"
+    override val workspaceExportCurrent = "匯出目前工作區"
+    override val workspaceExportDone = "工作區已匯出"
+    override val workspaceExportFailed = "工作區匯出失敗："
 }
 
 private val EnUS = object : AppStrings {
@@ -1265,6 +1310,19 @@ private val EnUS = object : AppStrings {
     override val agentWorkspacePickerTitle = "Choose workspace"
     override val agentWorkspaceNew = "New workspace"
     override val agentWorkspaceNone = "(no workspace yet)"
+
+    // ===== Round 40: workspace storage location =====
+    override val workspaceLocationLabel = "Workspace storage location"
+    override val workspaceLocPrivate = "App private"
+    override val workspaceLocPublic = "Root workspace/"
+    override val workspaceLocPrivateHint = "App-private directory: invisible to file managers and removed on uninstall. Export supported"
+    override val workspaceLocPublicHint = "Device storage root /workspace/: visible to file managers and kept after uninstall. Requires the \"All files access\" permission"
+    override val workspacePublicPermGranted = "Granted"
+    override val workspacePublicPermMissing = "Not granted, tap to grant"
+    override val workspacePublicPermNeeded = "Requires the \"All files access\" permission — grant it, then tap again to switch"
+    override val workspaceExportCurrent = "Export current workspace"
+    override val workspaceExportDone = "Workspace exported"
+    override val workspaceExportFailed = "Workspace export failed: "
 }
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

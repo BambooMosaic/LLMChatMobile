@@ -258,6 +258,13 @@ interface SettingsRepository {
     /** 绑定/改绑会话的工作区；name = null 清除绑定。 */
     suspend fun setAgentWorkspaceFor(conversationId: String, name: String?)
 
+    // ===== 40 轮：智能体工作区存储位置 =====
+    /** 工作区根目录位置流（"private" = 应用私有 filesDir/workspaces；"public" = 设备存储根 /workspace）。 */
+    fun observeWorkspaceLocation(): kotlinx.coroutines.flow.Flow<String>
+
+    /** 写入工作区存储位置；只接受 "private" / "public"，其他值忽略（写入口径化）。 */
+    suspend fun setWorkspaceLocation(value: String)
+
     // ===== 39 轮：智能体内置技能（模式同工作区：全局默认 + 会话级绑定）=====
     /** 全局默认技能 id（空 = 未设置，回退 "default"）。 */
     fun observeAgentSkill(): kotlinx.coroutines.flow.Flow<String>

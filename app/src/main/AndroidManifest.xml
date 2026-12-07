@@ -1,5 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- 40 轮：工作区存储位置 public 档——设备存储根 /workspace 需「所有文件访问」 -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+    <!-- API 24-29 兜底读权限（32 之后由 MANAGE_EXTERNAL_STORAGE 覆盖） -->
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
 
     <application
         android:name=".MyApplication"
@@ -8,6 +18,7 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:label="LLMChat"
         android:theme="@style/Theme.LLMChatMobile"
+        android:requestLegacyExternalStorage="true"
         android:supportsRtl="true">
 
         <activity

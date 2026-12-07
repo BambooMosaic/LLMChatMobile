@@ -97,6 +97,17 @@ fun SettingsDialog(
     /** 37 轮：Agent 试点设置。 */
     onSetAgentEnabled: (Boolean) -> Unit,
     onSetAgentMaxIterations: (Int) -> Unit,
+    // ===== 40 轮：工作区存储位置 =====
+    /** 当前工作区存储位置（"private" / "public"）。 */
+    workspaceLocation: String,
+    /** public 档是否已授权（所有文件访问 / 旧版读权限）。 */
+    publicStorageGranted: Boolean,
+    /** 切换工作区存储位置并迁移旧根下的工作区。 */
+    onSetWorkspaceLocationAndMigrate: (String) -> Unit,
+    /** 导出当前工作区（SAF zip，ChatScreen 持有 launcher）。 */
+    onExportWorkspace: () -> Unit,
+    /** 拉起系统「所有文件访问」授权页（ChatScreen 实现）。 */
+    onRequestPublicStorage: () -> Unit,
     onSetCompressSummaryLimit: (Int) -> Unit,
     onSetGlassLevel: (Int) -> Unit,
     onSetTtsEnabled: (Boolean) -> Unit,
@@ -186,6 +197,11 @@ fun SettingsDialog(
                 onSetUserNickname = onSetUserNickname,
                 onSetAgentEnabled = onSetAgentEnabled,
                 onSetAgentMaxIterations = onSetAgentMaxIterations,
+                workspaceLocation = workspaceLocation,
+                publicStorageGranted = publicStorageGranted,
+                onSetWorkspaceLocationAndMigrate = onSetWorkspaceLocationAndMigrate,
+                onExportWorkspace = onExportWorkspace,
+                onRequestPublicStorage = onRequestPublicStorage,
             )
 
                         SettingsPage.APPEARANCE -> AppearancePage(
@@ -1030,6 +1046,12 @@ private fun PreferencesPage(
     onSetUserNickname: (String) -> Unit,
     onSetAgentEnabled: (Boolean) -> Unit,
     onSetAgentMaxIterations: (Int) -> Unit,
+    // ===== 40 轮：工作区存储位置 =====
+    workspaceLocation: String,
+    publicStorageGranted: Boolean,
+    onSetWorkspaceLocationAndMigrate: (String) -> Unit,
+    onExportWorkspace: () -> Unit,
+    onRequestPublicStorage: () -> Unit,
 ) {
     val s = LocalAppStrings.current
 
@@ -1203,6 +1225,80 @@ private fun PreferencesPage(
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+
+    // ===== 40 轮：工作区存储位置（private = 应用私有 / public = 根目录 workspace/）=====
+    Spacer(Modifier.height(12.dp))
+    Text(s.workspaceLocationLabel, style = MaterialTheme.typography.bodyMedium)
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // 胶囊样式仿模式弹窗 tabRow 的 Surface 双选（选中 primaryContainer 高亮）
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = if (workspaceLocation == "private") MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier.clickable {
+                if (workspaceLocation != "private") onSetWorkspaceLocationAndMigrate("private")
+            },
+        ) {
+            Text(
+                text = s.workspaceLocPrivate,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (workspaceLocation == "private") MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
+            )
+        }
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = if (workspaceLocation == "public") MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier.clickable {
+                if (workspaceLocation == "public") return@clickable
+                // 未授权时不允许切换：拉起系统授权页并提示，授权回来再点一次生效
+                if (publicStorageGranted) onSetWorkspaceLocationAndMigrate("public")
+                else onRequestPublicStorage()
+            },
+        ) {
+            Text(
+                text = s.workspaceLocPublic,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (workspaceLocation == "public") MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
+            )
+        }
+    }
+    Text(
+        text = if (workspaceLocation == "public") s.workspaceLocPublicHint else s.workspaceLocPrivateHint,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    // public 档授权状态行：未授权红色按钮拉起授权页；已授权普通文字
+    if (workspaceLocation == "public") {
+        Spacer(Modifier.height(4.dp))
+        if (publicStorageGranted) {
+            Text(
+                text = s.workspacePublicPermGranted,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Text(
+                text = s.workspacePublicPermMissing,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onRequestPublicStorage() }
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+            )
+        }
+    }
+    // 导出当前工作区（SAF zip）
+    Spacer(Modifier.height(8.dp))
+    TextButton(onClick = onExportWorkspace) {
+        Text(s.workspaceExportCurrent, style = MaterialTheme.typography.bodyMedium)
+    }
 }
 
 @Composable

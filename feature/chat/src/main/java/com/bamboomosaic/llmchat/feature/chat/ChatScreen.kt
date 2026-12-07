@@ -375,9 +375,40 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     val exportCrashLogsLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/plain"),
     ) { uri -> uri?.let(viewModel::exportCrashLogs) }
+    // 40 轮：导出当前工作区（整目录 zip，SAF CreateDocument）
+    val exportWorkspaceLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri -> uri?.let(viewModel::exportWorkspace) }
     val importBackupLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
     ) { uri -> uri?.let(viewModel::importAllData) }
+
+    // ===== 40 轮：工作区存储位置设置 =====
+    val workspaceLocation by viewModel.workspaceLocation.collectAsState()
+    // public 档授权状态：从系统授权页返回（ON_RESUME）时刷新，设置弹窗据此显隐「未授权」入口
+    var publicStorageGranted by remember { mutableStateOf(viewModel.publicStorageGranted()) }
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                publicStorageGranted = viewModel.publicStorageGranted()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    /** 拉起系统「所有文件访问」授权页（public 档未授权点按时）；部分 ROM 可能无此页面，失败静默。 */
+    fun requestPublicStorageAccess() {
+        android.widget.Toast.makeText(screenContext, s.workspacePublicPermNeeded, android.widget.Toast.LENGTH_LONG).show()
+        runCatching {
+            screenContext.startActivity(
+                android.content.Intent(
+                    android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    android.net.Uri.parse("package:" + screenContext.packageName),
+                ),
+            )
+        }
+    }
 
     // 27 轮：会话流程图面板
     var showFlowPanel by remember { mutableStateOf(false) }
@@ -840,6 +871,12 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             // 37 轮：Agent 试点设置
             onSetAgentEnabled = viewModel::setAgentEnabled,
             onSetAgentMaxIterations = viewModel::setAgentMaxIterations,
+            // 40 轮：工作区存储位置
+            workspaceLocation = workspaceLocation,
+            publicStorageGranted = publicStorageGranted,
+            onSetWorkspaceLocationAndMigrate = viewModel::setWorkspaceLocationAndMigrate,
+            onExportWorkspace = { exportWorkspaceLauncher.launch("workspace.zip") },
+            onRequestPublicStorage = { requestPublicStorageAccess() },
             onDownloadLatest = viewModel::downloadLatestApk,
             onSetColorPreset = viewModel::setColorPreset,
             onSetFollowSystemTheme = viewModel::setFollowSystemTheme,

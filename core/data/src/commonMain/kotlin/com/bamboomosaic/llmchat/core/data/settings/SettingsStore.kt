@@ -77,6 +77,8 @@ class SettingsStore(
     private val agentMaxIterationsKey = intPreferencesKey("agent_max_iterations")
     // 37 轮：智能体工作区——全局默认 + 会话级绑定（agent_ws_conv_<id>，不新增数据库迁移）
     private val agentWorkspaceKey = stringPreferencesKey("agent_workspace")
+    // 40 轮：智能体工作区存储位置（"private" = 应用私有 / "public" = 设备存储根 /workspace）
+    private val workspaceLocationKey = stringPreferencesKey("workspace_location")
     // 39 轮：智能体内置技能——全局默认 + 会话级绑定（agent_skill_conv_<id>，命名模式同工作区）
     private val agentSkillKey = stringPreferencesKey("agent_skill")
 
@@ -338,6 +340,17 @@ class SettingsStore(
             val key = stringPreferencesKey("agent_ws_conv_" + conversationId)
             if (name.isNullOrBlank()) prefs.remove(key) else prefs[key] = name
         }
+    }
+
+    // ===== 40 轮：智能体工作区存储位置（键 workspace_location，只允许 private/public 两值）=====
+
+    override fun observeWorkspaceLocation(): Flow<String> = dataStore.data.map { prefs ->
+        prefs[workspaceLocationKey]?.takeIf { it == "private" || it == "public" } ?: "private"
+    }
+
+    override suspend fun setWorkspaceLocation(value: String) {
+        if (value != "private" && value != "public") return
+        dataStore.edit { it[workspaceLocationKey] = value }
     }
 
     // ===== 39 轮：智能体内置技能（照抄工作区键模式：agent_skill + agent_skill_conv_<id>）=====
