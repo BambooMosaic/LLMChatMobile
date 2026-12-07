@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -200,13 +201,19 @@ class ChatViewModel constructor(
     init {
         // 首次启动时把升级前的单条 DataStore 配置迁移成第一条默认 API 配置
         viewModelScope.launch { configRepository.ensureSeeded() }
-        // 启动自动恢复上次对话（无任何会话则新建「新对话」）
-        viewModelScope.launch { restoreLastConversation() }
+        // 启动自动恢复上次对话（无任何会话则新建「新对话」）；草稿恢复必须串在后面——
+        // 它依赖恢复完成后的真实会话 id
+        viewModelScope.launch {
+            restoreLastConversation()
+            restoreStartupDraft()
+        }
     }
 
     /** 恢复最近更新的会话；一个会话都没有时新建「新对话」（聊天模式）。 */
     private suspend fun restoreLastConversation() {
-        val last = conversations.value.maxByOrNull { it.updatedAt }
+        // 34 轮修正：不能读 conversations.value——它是 WhileSubscribed 的 StateFlow，
+        // init 阶段尚无订阅者恒为空列表，导致冷启动永远新建会话而非恢复上次会话
+        val last = conversationRepository.observeConversations().first().maxByOrNull { it.updatedAt }
         if (last != null) {
             _currentConversationId.value = last.id
             _messages.value = loadActivePath(last.id)
@@ -225,6 +232,8 @@ class ChatViewModel constructor(
         _messages.update { list ->
             val last = list.lastOrNull() ?: return@update list
             if (!last.isStreaming) return@update list
+            // 34 轮：一字未生成就停止时直接移除空气泡（转完成态会留下空白消息且不入库，重载后消失）
+            if (last.text.isEmpty() && last.reasoning.isEmpty()) return@update list.dropLast(1)
             list.dropLast(1) + last.copy(isStreaming = false, text = last.text)
         }
         // 已生成的部分也要入库
@@ -252,6 +261,20 @@ class ChatViewModel constructor(
         _pendingImages.value = emptyList()
     }
 
+    /**
+     * 34 轮：拼请求历史时剥离旧图片。原先全量重传所有历史图片，请求体与 token 费用随图片数
+     * 线性爆炸。35 轮修正：新消息自带图片时历史图片全部剥掉（避免双图叠加）；纯文本追问时
+     * 保留最后一条带图消息（「再详细说说这张图」类追问需要看图）。
+     */
+    private fun List<ChatMessage>.stripOldImages(keepLastForContext: Boolean): List<ChatMessage> {
+        val keepIdx = if (keepLastForContext) {
+            indexOfLast { it.role == MessageRole.USER && it.images.isNotEmpty() }
+        } else {
+            -1
+        }
+        return mapIndexed { i, m -> if (i == keepIdx) m else m.copy(images = emptyList()) }
+    }
+
     fun sendUserMessage(text: String) {
         val images = _pendingImages.value
         if (text.isBlank() && images.isEmpty()) return
@@ -270,6 +293,7 @@ class ChatViewModel constructor(
         val history = _messages.value
             .filter { !it.isStreaming }
             .map { ChatMessage(it.role, it.text, images = it.images) }
+            .stripOldImages(keepLastForContext = images.isEmpty())
         val outgoing = history + ChatMessage(MessageRole.USER, outgoingText, images = images)
 
         _messages.update {
@@ -353,6 +377,7 @@ class ChatViewModel constructor(
         val history = withoutLastAssistant
             .filter { !it.isStreaming }
             .map { ChatMessage(it.role, it.text, images = it.images) }
+            .stripOldImages(keepLastForContext = true)
 
         launchStream(
             conversationId = conversationId,
@@ -450,7 +475,8 @@ class ChatViewModel constructor(
         }
         _isGenerating.value = true
 
-        val outgoing = history.map { ChatMessage(it.role, it.text, images = it.images) } +
+        val outgoing = history.map { ChatMessage(it.role, it.text, images = it.images) }
+            .stripOldImages(keepLastForContext = true) +
             ChatMessage(MessageRole.USER, newText)
         launchStream(
             conversationId = conversationId,
@@ -672,11 +698,15 @@ class ChatViewModel constructor(
             // 失败降级：不阻断对话，本轮不带搜索结果，经 _error 提示。
             var searchDigest: String? = null
             val cfg = currentConfig.value
-            val isDsModel = cfg != null && (
-                cfg.provider.equals("deepseek", ignoreCase = true) ||
-                    cfg.baseUrl.contains("deepseek", ignoreCase = true)
-                )
-            if (currentSettings.searchEnabled && !isDsModel) {
+            // 35 轮修正：与 OpenAiSseClient 的原生搜索判定统一为 baseUrl 口径——原先 VM 按
+            // provider 或 baseUrl 判 DeepSeek 走原生搜索，SSE 端只认 baseUrl：provider=deepseek
+            // + 镜像 baseUrl 时 VM 跳过代理搜索、SSE 却不带搜索工具，联网搜索整体静默失效
+            val isDsModel = cfg != null && cfg.baseUrl.contains("deepseek", ignoreCase = true)
+            // 35 轮修正：省 Token 3/4 档承诺关闭联网搜索——代理搜索也要禁（原先仍会发起
+            // DeepSeek 代理请求烧 token，并把搜索摘要注入终极档 64-token 的省钱提示词）
+            val searchActiveThisTurn = currentSettings.searchEnabled &&
+                !isDsModel && !tierDisablesFeatures(currentSettings, modeId)
+            if (searchActiveThisTurn) {
                 // 先置 0，让消息气泡在搜索期间显示「正在搜索」
                 searchPagesState.value = 0
                 render(force = true)
@@ -698,20 +728,32 @@ class ChatViewModel constructor(
                         )
                         if (digest.isNotBlank()) searchDigest = digest
                         searchPagesState.value = pages
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        // 35 轮修正：切会话取消流时原样抛出——原先被当普通异常吞掉，
+                        // 弹出假的「联网搜索失败」横幅
+                        throw e
                     } catch (e: Exception) {
                         _error.value = ApiError(ApiError.Kind.UNKNOWN, searchFailedHint(currentSettings))
                     }
                 }
                 render(force = true)
-            } else if (currentSettings.searchEnabled) {
+            } else if (searchActiveThisTurn || (currentSettings.searchEnabled && isDsModel &&
+                !tierDisablesFeatures(currentSettings, modeId))
+            ) {
+                // 35 轮：DeepSeek 原生搜索置 0（流内 Search 事件累加）；36 轮复审补档位门禁——
+                // 档位禁用搜索时保持 null，否则气泡整轮假显「正在搜索」而实际从未搜索
                 searchPagesState.value = 0
             }
 
             val bundle = buildRequestBundle(currentSettings, history, searchDigest)
             if (bundle.truncated) {
-                _error.value = null
+                // 35 轮修正：不清空 _error——保留搜索降级 / 无 DeepSeek 配置等已有提示，
+                // 原先用户只见截断 toast，不知搜索已降级
                 _truncatedToast.tryEmit(Unit)
             }
+            // 35 轮：记录流前搜索页数基数——重试重发时据此重置（原先 DeepSeek 原生搜索
+            // 的页数在重试后翻倍累加）
+            val searchPagesBase = searchPagesState.value
 
             // 28 轮：流式错误捕获（供重试循环判断）
             var streamError: Throwable? = null
@@ -723,7 +765,9 @@ class ChatViewModel constructor(
                 maxTokens = effectiveMaxOutputTokens(
                     currentSettings,
                     modeId,
-                    conversations.value.firstOrNull { it.id == conversationId }?.userPrompt,
+                    // 35 轮修正：直查库——conversations（WhileSubscribed）首条消息刚转正时可能
+                    // 尚未回发，省钱模式首轮硬上限会丢失
+                    conversationRepository.getConversationById(conversationId)?.userPrompt,
                 ),
                 onReasoning = { chunk ->
                     // 回调在 OkHttp 线程，StateFlow 的 update 是线程安全的
@@ -769,6 +813,7 @@ class ChatViewModel constructor(
                     // 重置已渲染内容，从头重发
                     accumulated = ""
                     reasoningState.value = ""
+                    searchPagesState.value = searchPagesBase
                     render(force = true)
                     streamError = null
                     // 28 轮：流式错误捕获（供重试循环判断）
@@ -862,6 +907,10 @@ class ChatViewModel constructor(
                 generateAutoTitle(conversationId, userTextForTitle, accumulated)
             }
         }
+        // 34 轮：任何退出路径都复位生成态；35 轮加固：老 job 的完成回调异步触发，
+        // 若取消完成前新流已把生成态置 true（快速连发），老回调不得把它错误复位
+        val job = streamJob
+        job?.invokeOnCompletion { if (streamJob === job) _isGenerating.value = false }
     }
 
     /** 24 轮：正在生成标题的会话集合（防重复触发）。 */
@@ -1057,14 +1106,13 @@ class ChatViewModel constructor(
         _draftRestore.value = null
     }
 
-    init {
-        // 28 轮：冷启动恢复上次会话的草稿
-        viewModelScope.launch {
-            val id = _currentConversationId.value
-            if (!drafts.containsKey(id)) {
-                drafts[id] = settingsRepository.getDraft(id)
-                if (drafts[id]?.isNotEmpty() == true) _draftRestore.value = drafts[id]
-            }
+    /** 28 轮：冷启动恢复上次会话的草稿。34 轮修正：改为挂起函数并在 restoreLastConversation
+     *  之后调用——原先独立 init 与会话恢复并发，读到的是新建临时会话 id，草稿永远恢复不了。 */
+    private suspend fun restoreStartupDraft() {
+        val id = _currentConversationId.value
+        if (!drafts.containsKey(id)) {
+            drafts[id] = settingsRepository.getDraft(id)
+            if (drafts[id]?.isNotEmpty() == true) _draftRestore.value = drafts[id]
         }
     }
 
@@ -2148,6 +2196,8 @@ class ChatViewModel constructor(
                 (if (prev.isBlank()) "" else "$prev\n") + summaryText.take(4000),
             )
             conversationRepository.deleteMessagesExceptLast(id, keep)
+            // 34 轮：被保留消息的父/版本组行可能刚被删，悬空引用会让分叉树渲染整链跳过
+            conversationRepository.fixDanglingMessageReferences()
             _messages.value = loadActivePath(id)
             refreshContextUsage()
             showAppToast(
