@@ -59,6 +59,13 @@ data class AgentRunParams(
     val workspaceRoot: String? = null,
     /** 归属会话 id（token 用量统计）。 */
     val sessionId: String = "",
+    // ===== 39 轮：智能体内置技能 =====
+    /** 技能 id（提示词标注「当前技能」用）；null/空 = 无技能标注。 */
+    val skillName: String? = null,
+    /** 技能附加提示词（非空时追加在 AGENT_PREAMBLE 之后）。 */
+    val skillPrompt: String? = null,
+    /** 工具白名单；null = 全部工具（声明子集 + 越权调用拒绝双重约束）。 */
+    val allowedTools: Set<String>? = null,
 )
 
 /** 引擎事件流：VM 据此更新流式气泡/工具卡片/用量，Done/Failed 携带落库所需全部数据。 */

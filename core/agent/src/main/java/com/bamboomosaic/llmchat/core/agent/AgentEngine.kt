@@ -33,8 +33,17 @@ class AgentEngine @Inject constructor(
         // 追加 Agent 行为说明到首条 system 消息（不污染持久化的历史消息——working 是运行副本）
         val sysIdx = working.indexOfFirst { it.role == MessageRole.SYSTEM }
         if (sysIdx >= 0) {
-            working[sysIdx] = working[sysIdx].copy(content = working[sysIdx].content + AGENT_PREAMBLE)
+            // 39 轮：技能附加提示词非空时，在 AGENT_PREAMBLE 之后追加（标注当前技能）
+            val skillSuffix = params.skillPrompt?.takeIf { it.isNotBlank() }?.let {
+                "\n\n[当前技能：${params.skillName.orEmpty()}] " + it
+            }.orEmpty()
+            working[sysIdx] = working[sysIdx].copy(content = working[sysIdx].content + AGENT_PREAMBLE + skillSuffix)
         }
+
+        // 39 轮：技能白名单非 null 时只声明子集给模型（模型看不到未授权工具就不会调用）
+        val allowedSpecs = params.allowedTools?.let { allowed ->
+            toolRegistry.specs().filter { it.name in allowed }
+        } ?: toolRegistry.specs()
 
         val calls = mutableListOf<ToolCallInfo>()
         val texts = mutableListOf<String>()
@@ -90,7 +99,7 @@ class AgentEngine @Inject constructor(
                         maxTokens = params.maxTokens,
                         temperature = params.temperature,
                         topP = params.topP,
-                        tools = toolRegistry.specs(),
+                        tools = allowedSpecs,
                     ).collect { event ->
                         when (event) {
                             is SseEvent.Text -> {
@@ -190,6 +199,16 @@ class AgentEngine @Inject constructor(
                     val info = ToolCallInfo(call.id, call.name, call.argumentsJson, result = "工具名为空，无法执行", success = false)
                     calls += info
                     appendToolResult(working, info, "工具名为空，无法执行")
+                    emit(AgentEvent.ToolFinished(info))
+                    continue
+                }
+                // 39 轮：技能白名单双重约束第二层——模型越权调用未声明工具（幻觉/无视子集声明）时
+                // 不执行，直接以失败结果回传，让模型改用白名单内的工具
+                if (params.allowedTools != null && call.name !in params.allowedTools) {
+                    val info = ToolCallInfo(call.id, call.name, call.argumentsJson, result = TOOL_NOT_IN_SKILL_NOTICE, success = false)
+                    calls += info
+                    appendToolResult(working, info, TOOL_NOT_IN_SKILL_NOTICE)
+                    emit(AgentEvent.ToolStarted(info))
                     emit(AgentEvent.ToolFinished(info))
                     continue
                 }
@@ -303,5 +322,8 @@ class AgentEngine @Inject constructor(
         const val DUPLICATE_CALL_NOTICE =
             "\n\n[系统提示] 这是与上一次完全相同的调用（同名工具、相同参数），已直接复用上次结果。" +
                 "请基于已有结果继续推进任务，不要再重复这个调用。"
+
+        /** 39 轮：模型调用不在当前技能白名单内的工具时，回传给模型的拒绝文本。 */
+        const val TOOL_NOT_IN_SKILL_NOTICE = "该工具不在当前技能白名单内，请改用其他工具"
     }
 }

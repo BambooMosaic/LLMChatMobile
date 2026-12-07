@@ -79,8 +79,10 @@ fun ChatInputBar(
     isAgentMode: Boolean = false,
     /** 当前会话绑定的工作区名（智能体模式显示在右下按钮上）。 */
     workspaceName: String = "",
-    /** 点「技能」按钮：本轮仅预留占位（onOpenModeEditor 复用既有参数，= 打开模式选择弹窗）。 */
-    onSkillPlaceholder: () -> Unit = {},
+    /** 当前会话生效的技能名（非默认技能时按钮显示技能名；空串 = 显示「技能」）。 */
+    skillName: String = "",
+    /** 点「技能」按钮：打开技能选择弹窗。 */
+    onOpenSkillPicker: () -> Unit = {},
     /** 点「工作区」按钮打开选择/新建弹窗。 */
     onOpenWorkspacePicker: () -> Unit = {},
     currentModel: String,
@@ -433,7 +435,7 @@ fun ChatInputBar(
                             )
                         }
                         TextButton(
-                            onClick = onSkillPlaceholder,
+                            onClick = onOpenSkillPicker,
                             colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
                                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             ),
@@ -441,7 +443,8 @@ fun ChatInputBar(
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                         ) {
                             Text(
-                                text = s.agentSkillLabel,
+                                // 39 轮：非默认技能显示技能名，默认显示「技能」
+                                text = skillName.ifBlank { s.agentSkillLabel },
                                 style = MaterialTheme.typography.labelMedium,
                                 maxLines = 1,
                             )

@@ -125,6 +125,10 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     val agentWorkspace by viewModel.agentWorkspaceName.collectAsState()
     val workspaceSelection by viewModel.workspaceSelection.collectAsState()
     var showWorkspacePicker by remember { mutableStateOf(false) }
+    // 39 轮：智能体内置技能——当前生效技能名（输入栏按钮）+ 技能选择弹窗
+    val agentSkillName by viewModel.agentSkillName.collectAsState()
+    val skillSelection by viewModel.skillSelection.collectAsState()
+    var showSkillPicker by remember { mutableStateOf(false) }
 
     // 34 轮：rememberSaveable——旋转/折叠屏展开重建 Activity 时正在输入的文字不再丢失
     var input by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
@@ -183,6 +187,52 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                 TextButton(onClick = { showWorkspacePicker = false }) { Text(s.cancel) }
             },
         )
+    }
+
+    // 39 轮：技能选择弹窗（智能体模式输入栏「技能」按钮）——列表 + ✓ 选中标记 + 描述，
+    // 技能名/描述按界面语言取 BuiltInSkills 三语字段
+    if (showSkillPicker) {
+        val skills = skillSelection.all
+        val uiLanguage = settings.language
+        GlassAlertDialog(
+            onDismissRequest = { showSkillPicker = false },
+            title = { Text(s.skillPickerTitle) },
+            text = {
+                Column {
+                    skills.forEach { skill ->
+                        TextButton(
+                            onClick = {
+                                viewModel.selectSkill(skill.id)
+                                showSkillPicker = false
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    text = (if (skill.id == skillSelection.selectedId) "✓ " else "") +
+                                        skill.label(uiLanguage),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = skill.description(uiLanguage),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showSkillPicker = false }) { Text(s.cancel) }
+            },
+        )
+    }
+    // 打开技能弹窗时刷新快照（当前选中 = 会话绑定 > 全局默认 > default）
+    LaunchedEffect(showSkillPicker) {
+        if (showSkillPicker) viewModel.refreshSkillSelection()
     }
     // 18 轮新增：灰色模式（锁定态）只读预览弹窗
     var showModePreview by remember { mutableStateOf(false) }
@@ -713,9 +763,8 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                 // 37 轮：智能体模式独立布局（对话模式无任何智能体控件）
                 isAgentMode = effectiveModeId == com.bamboomosaic.llmchat.core.domain.ModeConfig.AGENT,
                 workspaceName = agentWorkspace,
-                onSkillPlaceholder = {
-                    android.widget.Toast.makeText(screenContext, s.agentSkillComingSoon, android.widget.Toast.LENGTH_SHORT).show()
-                },
+                skillName = agentSkillName,
+                onOpenSkillPicker = { showSkillPicker = true },
                 onOpenWorkspacePicker = { showWorkspacePicker = true },
                 currentModel = currentConfig?.model?.ifBlank { currentConfig?.name } ?: "—",
                 currentConfigId = currentConfig?.id ?: 0,

@@ -258,6 +258,18 @@ interface SettingsRepository {
     /** 绑定/改绑会话的工作区；name = null 清除绑定。 */
     suspend fun setAgentWorkspaceFor(conversationId: String, name: String?)
 
+    // ===== 39 轮：智能体内置技能（模式同工作区：全局默认 + 会话级绑定）=====
+    /** 全局默认技能 id（空 = 未设置，回退 "default"）。 */
+    fun observeAgentSkill(): kotlinx.coroutines.flow.Flow<String>
+
+    suspend fun setAgentSkill(id: String)
+
+    /** 会话绑定的技能 id 流（null = 未绑定，回退全局默认）。 */
+    fun observeAgentSkillFor(conversationId: String): kotlinx.coroutines.flow.Flow<String?>
+
+    /** 绑定/改绑会话的技能；id = null 清除绑定。 */
+    suspend fun setAgentSkillFor(conversationId: String, id: String?)
+
     /** 28 轮：会话草稿（空串清除）。 */
     suspend fun setDraft(conversationId: String, text: String)
 

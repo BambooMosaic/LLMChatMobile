@@ -362,9 +362,10 @@ interface AppStrings {
     val agentTabAgent: String
     /** 智能体面板说明文案。 */
     val agentModeHint: String
-    /** 输入栏技能按钮（本轮仅占位）与提示。 */
+    /** 输入栏技能按钮（未选非默认技能时显示）。 */
     val agentSkillLabel: String
-    val agentSkillComingSoon: String
+    /** 39 轮：技能选择弹窗标题（技能名/描述用内置技能三语字段）。 */
+    val skillPickerTitle: String
     /** 工作区：按钮 / 选择弹窗标题 / 新建 / 空列表占位。 */
     val agentWorkspaceLabel: String
     val agentWorkspacePickerTitle: String
@@ -675,7 +676,7 @@ private val ZhCN = object : AppStrings {
     override val agentTabAgent = "智能体"
     override val agentModeHint = "智能体模式：AI 循环调用模型并自主使用工具完成任务——联网搜索（web_search）、网页阅读（web_read）、工作区文件读写（创建/写入/读取/列表/删除）。强制开启深度思考；生成的文件真实写入所选工作区目录。"
     override val agentSkillLabel = "技能"
-    override val agentSkillComingSoon = "技能功能开发中，敬请期待"
+    override val skillPickerTitle = "技能选择"
     override val agentWorkspaceLabel = "工作区"
     override val agentWorkspacePickerTitle = "选择工作区"
     override val agentWorkspaceNew = "新建工作区"
@@ -967,7 +968,7 @@ private val ZhTW = object : AppStrings {
     override val agentTabAgent = "智能體"
     override val agentModeHint = "智能體模式：AI 循環調用模型並自主使用工具完成任務——聯網搜尋（web_search）、網頁閱讀（web_read）、工作區檔案讀寫（建立/寫入/讀取/列表/刪除）。強制開啟深度思考；產生的檔案真實寫入所選工作區目錄。"
     override val agentSkillLabel = "技能"
-    override val agentSkillComingSoon = "技能功能開發中，敬請期待"
+    override val skillPickerTitle = "技能選擇"
     override val agentWorkspaceLabel = "工作區"
     override val agentWorkspacePickerTitle = "選擇工作區"
     override val agentWorkspaceNew = "新建工作區"
@@ -1259,7 +1260,7 @@ private val EnUS = object : AppStrings {
     override val agentTabAgent = "Agent"
     override val agentModeHint = "Agent mode: the AI calls the model in a loop and uses tools autonomously — web search (web_search), page reader (web_read), workspace file operations (create/write/read/list/delete). Deep thinking is always on; generated files are written into the selected workspace directory."
     override val agentSkillLabel = "Skills"
-    override val agentSkillComingSoon = "Skills are under development — stay tuned"
+    override val skillPickerTitle = "Skills"
     override val agentWorkspaceLabel = "Workspace"
     override val agentWorkspacePickerTitle = "Choose workspace"
     override val agentWorkspaceNew = "New workspace"

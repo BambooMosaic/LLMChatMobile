@@ -77,6 +77,8 @@ class SettingsStore(
     private val agentMaxIterationsKey = intPreferencesKey("agent_max_iterations")
     // 37 轮：智能体工作区——全局默认 + 会话级绑定（agent_ws_conv_<id>，不新增数据库迁移）
     private val agentWorkspaceKey = stringPreferencesKey("agent_workspace")
+    // 39 轮：智能体内置技能——全局默认 + 会话级绑定（agent_skill_conv_<id>，命名模式同工作区）
+    private val agentSkillKey = stringPreferencesKey("agent_skill")
 
     override fun observeSettings(): Flow<AppSettings> = dataStore.data.map { prefs ->
         val language = AppLanguage.fromTag(prefs[languageKey])
@@ -335,6 +337,28 @@ class SettingsStore(
         dataStore.edit { prefs ->
             val key = stringPreferencesKey("agent_ws_conv_" + conversationId)
             if (name.isNullOrBlank()) prefs.remove(key) else prefs[key] = name
+        }
+    }
+
+    // ===== 39 轮：智能体内置技能（照抄工作区键模式：agent_skill + agent_skill_conv_<id>）=====
+
+    override fun observeAgentSkill(): Flow<String> = dataStore.data.map { prefs ->
+        prefs[agentSkillKey].orEmpty()
+    }
+
+    override suspend fun setAgentSkill(id: String) {
+        dataStore.edit { it[agentSkillKey] = id }
+    }
+
+    override fun observeAgentSkillFor(conversationId: String): Flow<String?> =
+        dataStore.data.map { prefs ->
+            prefs[stringPreferencesKey("agent_skill_conv_" + conversationId)]
+        }
+
+    override suspend fun setAgentSkillFor(conversationId: String, id: String?) {
+        dataStore.edit { prefs ->
+            val key = stringPreferencesKey("agent_skill_conv_" + conversationId)
+            if (id.isNullOrBlank()) prefs.remove(key) else prefs[key] = id
         }
     }
 

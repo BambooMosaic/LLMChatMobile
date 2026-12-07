@@ -319,6 +319,86 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    // ===== 39 轮：智能体内置技能（模式同工作区：会话绑定 > 全局默认 > default）=====
+
+    /** 技能选择弹窗的 UI 快照：全部内置技能 + 当前选中 id。 */
+    data class SkillSelection(
+        val all: List<com.bamboomosaic.llmchat.core.agent.skill.AgentSkill>,
+        val selectedId: String,
+    )
+
+    private val _skillSelection = MutableStateFlow(
+        SkillSelection(com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.ALL, com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.DEFAULT_ID),
+    )
+    val skillSelection: StateFlow<SkillSelection> = _skillSelection.asStateFlow()
+
+    /** 打开技能选择弹窗前调用：读当前会话绑定 → 全局默认 → default（任一步异常按缺省处理）。 */
+    fun refreshSkillSelection() {
+        viewModelScope.launch {
+            val bound = runCatching {
+                settingsRepository.observeAgentSkillFor(_currentConversationId.value).first()
+            }.getOrNull()
+            val global = runCatching {
+                settingsRepository.observeAgentSkill().first()
+            }.getOrNull()
+            val selected = bound?.takeIf { it.isNotBlank() }
+                ?: global?.takeIf { it.isNotBlank() }
+                ?: com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.DEFAULT_ID
+            _skillSelection.value = SkillSelection(
+                com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.ALL,
+                selected,
+            )
+        }
+    }
+
+    /** 选中技能：绑定当前会话 + 设为全局默认（后续新会话默认沿用），并刷新弹窗快照。 */
+    fun selectSkill(id: String) {
+        viewModelScope.launch {
+            runCatching {
+                settingsRepository.setAgentSkill(id)
+                settingsRepository.setAgentSkillFor(_currentConversationId.value, id)
+            }
+            refreshSkillSelection()
+        }
+    }
+
+    /**
+     * 输入栏技能按钮显示的当前会话生效技能名：非默认技能显示按界面语言的技能名，
+     * 默认技能显示空串（按钮回退「技能」文案）。对话模式恒空串。
+     * by lazy：声明位置早于 effectiveModeId（同 agentWorkspaceName 的规避初始化顺序原因）。
+     */
+    val agentSkillName: StateFlow<String> by lazy {
+        combine(
+            effectiveModeId,
+            _currentConversationId.flatMapLatest { settingsRepository.observeAgentSkillFor(it) },
+            settingsRepository.observeAgentSkill(),
+            settings,
+        ) { mode, bound, global, currentSettings ->
+            if (mode != ModeConfig.AGENT) return@combine ""
+            val id = bound?.takeIf { it.isNotBlank() }
+                ?: global.takeIf { it.isNotBlank() }
+                ?: com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.DEFAULT_ID
+            val skill = com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.find(id)
+            if (skill.id == com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.DEFAULT_ID) ""
+            else skill.label(currentSettings.language)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
+    }
+
+    /** 解析当前会话生效技能（绑定 > 全局默认 > default）；任何读取异常回退 default（find 自带容错）。 */
+    private suspend fun resolveAgentSkill(): com.bamboomosaic.llmchat.core.agent.skill.AgentSkill {
+        val bound = runCatching {
+            settingsRepository.observeAgentSkillFor(_currentConversationId.value).first()
+        }.getOrNull()
+        val global = runCatching {
+            settingsRepository.observeAgentSkill().first()
+        }.getOrNull()
+        val id = bound?.takeIf { it.isNotBlank() }
+            ?: global?.takeIf { it.isNotBlank() }
+            ?: com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.DEFAULT_ID
+        return runCatching { com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.find(id) }
+            .getOrDefault(com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.DEFAULT)
+    }
+
     init {
         // 首次启动时把升级前的单条 DataStore 配置迁移成第一条默认 API 配置
         viewModelScope.launch { configRepository.ensureSeeded() }
@@ -831,6 +911,8 @@ class ChatViewModel @Inject constructor(
                 // 37 轮：智能体模式强制深度思考（用户不可关闭）；联网交给模型自主调用 web_search
                 val workspaceName = resolveAgentWorkspace(conversationId)
                 val workspaceRoot = java.io.File(workspacesRoot(), workspaceName).absolutePath
+                // 39 轮：解析当前会话生效技能（绑定 > 全局默认 > default），注入提示词与工具白名单
+                val skill = resolveAgentSkill()
                 agentEngine.run(
                     com.bamboomosaic.llmchat.core.agent.AgentRunParams(
                         baseUrl = cfg?.baseUrl ?: currentSettings.baseUrl,
@@ -844,6 +926,9 @@ class ChatViewModel @Inject constructor(
                         maxIterations = currentSettings.agentMaxIterations,
                         workspaceRoot = workspaceRoot,
                         sessionId = conversationId,
+                        skillName = skill.id,
+                        skillPrompt = skill.systemPrompt.takeIf { it.isNotBlank() },
+                        allowedTools = skill.allowedTools,
                     ),
                 ).collect { event ->
                     when (event) {
