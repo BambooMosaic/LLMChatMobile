@@ -1788,11 +1788,25 @@ private fun AgentStepsTimeline(message: UiMessage) {
                             Spacer(Modifier.height(6.dp))
                         }
                     }
-                    is AgentStep.Report -> AgentStepTextBlock(
-                        label = s.agentStepReport,
-                        text = step.text,
-                        defaultExpanded = isLiveStep,
-                    )
+                    is AgentStep.Report -> {
+                        // 41 轮：末轮 Report 与正文相同 → 跳过（正文就在时间线之后，不重复显示）；
+                        // 中间汇报 = 小灰字标题 + Markdown 渲染的正文（不折叠、不半透明）
+                        if (step.text != message.text) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    text = s.agentStepReport,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                    modifier = Modifier.padding(vertical = 2.dp),
+                                )
+                                MarkdownText(
+                                    content = step.text,
+                                    enableHorizontalScroll = false,
+                                    modifier = Modifier.padding(bottom = 6.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
