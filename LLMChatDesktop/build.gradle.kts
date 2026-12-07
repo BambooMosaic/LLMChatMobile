@@ -57,6 +57,24 @@ dependencies {
 // 产物：build/libs/LLMChatDesktop-0.0.1.jar（含 skiko Windows 原生库，无需单独携带）
 // 桌面端第 5 轮：alpha0.0.2 打包——createDistributable 产出 AppImage（自带 JRE 的
 // exe 启动文件夹，zip 分发），供无 JDK 的测试者使用；产物 build/compose/binaries/main/app/
+// 41 轮：beta0.1.0 起同发布双安装包——独立命名的 fat jar（含 skiko Windows 原生库），
+// 面向已装 Java 17+ 的用户（java -jar 直接跑）；不影响 createDistributable 的 exe 分发
+//（35 轮移除的是挂在主 jar 任务上的 fat 配置——那会让依赖打进 app/ 两份；本任务独立产物互不相干）
+tasks.register<Jar>("jarAll") {
+    archiveClassifier.set("all")
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    manifest { attributes["Main-Class"] = "com.bamboomosaic.llmchat.desktop.MainKt" }
+    from(sourceSets.main.get().output)
+    // 复合构建下不能在配置期急切解析 runtimeClasspath（beforeEvaluate 报错），
+    // 用惰性 Provider 形式把解析推迟到任务执行期
+    from({
+        configurations.runtimeClasspath.get().filter { it.name.endsWith("jar") }
+            .map { if (it.isDirectory) it else zipTree(it) }
+    }) {
+        exclude("**/module-info.class", "META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA")
+    }
+}
+
 compose.desktop.application {
     mainClass = "com.bamboomosaic.llmchat.desktop.MainKt"
     nativeDistributions {
