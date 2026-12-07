@@ -1,0 +1,259 @@
+package com.bamboomosaic.llmchat.core.agent
+
+import com.bamboomosaic.llmchat.core.domain.ApiError
+import com.bamboomosaic.llmchat.core.domain.ChatMessage
+import com.bamboomosaic.llmchat.core.domain.MessageRole
+import com.bamboomosaic.llmchat.core.domain.ToolCallInfo
+import com.bamboomosaic.llmchat.core.network.OpenAiSseClient
+import com.bamboomosaic.llmchat.core.network.SseEvent
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import java.io.IOException
+import javax.inject.Inject
+
+/**
+ * 37 轮（Agent 试点）：Agent 循环引擎——「调模型 → 解析 tool_calls → 执行工具 → 结果回传 → 再调模型」。
+ * 与普通聊天流（ChatViewModel.launchStream）完全解耦；熔断四件套：
+ * 1. 最大迭代轮次（maxIterations）
+ * 2. 累计 token 预算（tokenBudget）
+ * 3. 相同工具+相同参数的重复调用直接复用上次结果（杀循环）
+ * 4. 协程取消（停止按钮）在每轮开始 / 每次工具执行前检查
+ */
+class AgentEngine @Inject constructor(
+    private val sseClient: OpenAiSseClient,
+    private val toolRegistry: ToolRegistry,
+) {
+
+    fun run(params: AgentRunParams): Flow<AgentEvent> = flow {
+        val working = params.messages.toMutableList()
+        // 追加 Agent 行为说明到首条 system 消息（不污染持久化的历史消息——working 是运行副本）
+        val sysIdx = working.indexOfFirst { it.role == MessageRole.SYSTEM }
+        if (sysIdx >= 0) {
+            working[sysIdx] = working[sysIdx].copy(content = working[sysIdx].content + AGENT_PREAMBLE)
+        }
+
+        val calls = mutableListOf<ToolCallInfo>()
+        val texts = mutableListOf<String>()
+        val reasonings = mutableListOf<String>()
+        var promptTokens = 0L
+        var completionTokens = 0L
+        var note: String? = null
+        var failure: AgentEvent.Failed? = null
+        var round = 0
+
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            if (round >= params.maxIterations) {
+                note = "已达到最大迭代轮次（${params.maxIterations}），自动停止"
+                break
+            }
+            round++
+            emit(AgentEvent.IterationStart(round))
+
+            val roundText = StringBuilder()
+            val roundReasoning = StringBuilder()
+            var roundCalls: List<com.bamboomosaic.llmchat.core.network.AssembledToolCall> = emptyList()
+            var roundError: Throwable? = null
+
+            // 单轮模型调用：网络/限流/超时自动重试（与普通聊天同口径），最多 3 次
+            var attempt = 0
+            while (true) {
+                attempt++
+                roundText.setLength(0)
+                roundReasoning.setLength(0)
+                roundCalls = emptyList()
+                try {
+                    sseClient.stream(
+                        baseUrl = params.baseUrl,
+                        apiKey = params.apiKey,
+                        model = params.model,
+                        messages = working,
+                        thinkingEnabled = params.thinkingEnabled,
+                        maxTokens = params.maxTokens,
+                        temperature = params.temperature,
+                        topP = params.topP,
+                        tools = toolRegistry.specs(),
+                    ).collect { event ->
+                        when (event) {
+                            is SseEvent.Text -> {
+                                roundText.append(event.chunk)
+                                emit(AgentEvent.TextDelta(event.chunk))
+                            }
+                            is SseEvent.Reasoning -> {
+                                roundReasoning.append(event.chunk)
+                                emit(AgentEvent.ReasoningDelta(event.chunk))
+                            }
+                            is SseEvent.ToolCallsReady -> roundCalls = event.calls
+                            is SseEvent.Usage -> {
+                                promptTokens += event.promptTokens
+                                completionTokens += event.completionTokens
+                                emit(AgentEvent.UsageUpdate(promptTokens, completionTokens))
+                            }
+                            else -> Unit
+                        }
+                    }
+                    break
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    val apiErr = ApiError.from(e.message)
+                    // SSE 层把所有 HTTP 错误包装成 IOException——"HTTP 4xx"（参数/密钥/不存在等）
+                    // 不可重试（重试必然再 400）；只重试限流 / 超时 / 纯网络异常
+                    val httpMsg = e.message.orEmpty()
+                    val isHttp4xx = httpMsg.contains("HTTP 4") && !httpMsg.contains("HTTP 408")
+                    val retryable = !isHttp4xx && (
+                        e is IOException ||
+                            apiErr.kind == ApiError.Kind.RATE_LIMIT ||
+                            apiErr.kind == ApiError.Kind.TIMEOUT
+                        )
+                    if (!retryable || attempt > MAX_MODEL_RETRIES) {
+                        roundError = e
+                        break
+                    }
+                    // 退避：3s → 6s → 9s（封顶 9s）
+                    delay((3000L * attempt).coerceAtMost(9000L))
+                }
+            }
+
+            roundError?.let { e ->
+                val apiErr = ApiError.from(e.message)
+                failure = AgentEvent.Failed(
+                    message = apiErr.raw?.ifBlank { null } ?: e.message ?: e.javaClass.simpleName,
+                    text = texts.joinToString("\n\n"),
+                    reasoning = reasonings.joinToString("\n"),
+                    calls = calls.toList(),
+                    promptTokens = promptTokens,
+                    completionTokens = completionTokens,
+                )
+                break
+            }
+
+            val roundTextStr = roundText.toString()
+            if (roundTextStr.isNotBlank()) texts += roundTextStr
+            if (roundReasoning.isNotBlank()) reasonings += roundReasoning.toString()
+
+            // 模型没有请求工具 → 最终回答，任务结束
+            if (roundCalls.isEmpty()) break
+
+            // 工具轮：assistant(tool_calls + 结果) 入上下文——wire 层会把 toolCalls 展开为
+            // assistant + 每个调用的 tool 消息，因此不要再追加独立 TOOL 行（否则 tool 消息翻倍，
+            // 服务端报 "tool must follow tool_calls"，37 轮排查实锤）
+            working += ChatMessage(
+                role = MessageRole.ASSISTANT,
+                content = roundTextStr,
+                reasoning = roundReasoning.toString().takeIf { it.isNotBlank() },
+                toolCalls = roundCalls.map { ToolCallInfo(id = it.id, name = it.name, argumentsJson = it.argumentsJson) },
+            )
+            for (call in roundCalls) {
+                currentCoroutineContext().ensureActive()
+                if (call.name.isBlank()) {
+                    // 极端兜底：分片拼装出空工具名（厂商异常流）——作为失败结果回传，不中断循环
+                    val info = ToolCallInfo(call.id, call.name, call.argumentsJson, result = "工具名为空，无法执行", success = false)
+                    calls += info
+                    appendToolResult(working, info, "工具名为空，无法执行")
+                    emit(AgentEvent.ToolFinished(info))
+                    continue
+                }
+                // 重复调用检测：与上一次调用同名且参数一致 → 直接复用结果并提醒模型（杀死循环）
+                val duplicate = calls.lastOrNull {
+                    it.name == call.name && it.argumentsJson == call.argumentsJson && it.success == true
+                }
+                if (duplicate != null) {
+                    val info = ToolCallInfo(call.id, call.name, call.argumentsJson, duplicate.result, true)
+                    calls += info
+                    appendToolResult(working, info, (duplicate.result ?: "") + DUPLICATE_CALL_NOTICE)
+                    emit(AgentEvent.ToolStarted(info))
+                    emit(AgentEvent.ToolFinished(info))
+                    continue
+                }
+
+                emit(AgentEvent.ToolStarted(ToolCallInfo(call.id, call.name, call.argumentsJson)))
+                val result = toolRegistry.execute(call.name, call.argumentsJson)
+                val info = ToolCallInfo(
+                    id = call.id,
+                    name = call.name,
+                    argumentsJson = call.argumentsJson,
+                    result = result.output.take(MAX_TOOL_RESULT_CHARS),
+                    success = result.success,
+                )
+                calls += info
+                appendToolResult(working, info, info.result ?: "")
+                emit(AgentEvent.ToolFinished(info))
+            }
+
+            // Token 预算闸（工具轮结束后检查，下一轮不再发起）
+            if (promptTokens + completionTokens > params.tokenBudget) {
+                note = "已达到 Token 预算上限（${params.tokenBudget}），自动停止"
+                break
+            }
+        }
+
+        val finalText = texts.joinToString("\n\n")
+        val finalReasoning = reasonings.joinToString("\n")
+        failure?.let {
+            emit(
+                AgentEvent.Failed(
+                    message = it.message,
+                    text = it.text,
+                    reasoning = it.reasoning,
+                    calls = calls.toList(),
+                    promptTokens = it.promptTokens,
+                    completionTokens = it.completionTokens,
+                ),
+            )
+            return@flow
+        }
+        emit(
+            AgentEvent.Done(
+                text = finalText,
+                reasoning = finalReasoning,
+                calls = calls.toList(),
+                note = note,
+                promptTokens = promptTokens,
+                completionTokens = completionTokens,
+            ),
+        )
+    }
+
+    /**
+     * 把执行结果写回 working 中最后一条带 toolCalls 的 assistant 消息（按 tool_call id 匹配）。
+     * wire 层据此展开 tool 消息；[wireText] 允许与持久化结果不同（重复调用时附提醒文本）。
+     */
+    private fun appendToolResult(
+        working: MutableList<ChatMessage>,
+        info: ToolCallInfo,
+        wireText: String,
+    ) {
+        val idx = working.indexOfLast { it.role == MessageRole.ASSISTANT && it.toolCalls.isNotEmpty() }
+        if (idx < 0) return
+        val assistant = working[idx]
+        working[idx] = assistant.copy(
+            toolCalls = assistant.toolCalls.map { c ->
+                if (c.id == info.id) c.copy(result = wireText, success = info.success) else c
+            },
+        )
+    }
+
+    private companion object {
+        /** 单轮模型调用最大重试次数（同普通聊天 netRetryCount=3）。 */
+        const val MAX_MODEL_RETRIES = 3
+
+        /** 单条工具结果回传给模型的长度上限（防超长网页撑爆上下文）。 */
+        const val MAX_TOOL_RESULT_CHARS = 6000
+
+        /** Agent 行为说明（追加在 system 提示词末尾；中文与现有提示词体系一致）。 */
+        const val AGENT_PREAMBLE = "\n\n[Agent 模式说明] 你现在处于 Agent 模式，可以使用提供的工具完成任务。" +
+            "需要实时信息、外部内容或计算时，必须调用工具获取真实结果，严禁编造工具返回内容；" +
+            "可以一次声明多个工具调用；拿到结果后继续推理；" +
+            "完成全部工作后用简洁的 Markdown 输出最终回答（工具已获得的信息无需重复罗列全过程）。"
+
+        /** 重复调用时附在复用结果后提醒模型停止循环。 */
+        const val DUPLICATE_CALL_NOTICE =
+            "\n\n[系统提示] 这是与上一次完全相同的调用（同名工具、相同参数），已直接复用上次结果。" +
+                "请基于已有结果继续推进任务，不要再重复这个调用。"
+    }
+}

@@ -82,33 +82,30 @@ fun UpdateNoticeDialog(
     }
 }
 
-/** 35/36 轮：正文三语化，合并三个预发布轮的亮点（从 beta0.7.9 直接升级的用户一次看全）。 */
+/** 37 轮：1.1 试点公告——Agent 功能（正文三语化）。 */
 private fun updateNoticeBody(language: com.bamboomosaic.llmchat.core.domain.AppLanguage): String = when (language) {
-    com.bamboomosaic.llmchat.core.domain.AppLanguage.TRADITIONAL_CHINESE -> """### 1.0.0 更新亮點
+    com.bamboomosaic.llmchat.core.domain.AppLanguage.TRADITIONAL_CHINESE -> """### 1.1 Agent 功能試點
 
-- **長按選單位置修復**：長按輸入／輸出內容的操作選單精確跟手（多輪遺留問題），靠近螢幕邊緣自動翻轉避讓
-- **串流穩定性**：深度思考／聯網搜尋的長靜默不再被誤判為逾時；生成中切換會話不再卡「停止」；重試後搜尋頁數不再翻倍
-- **冷啟動恢復**：重開應用自動回到上次會話，輸入草稿同步恢復
-- **費用與安全**：歷史圖片不再每輪重複重傳；備份檔不再含明文 API Key；匯出改走系統檔案選擇器；省 Token 最大／終極檔徹底關閉代理搜尋（不再偷偷燒 DeepSeek 額度）
-- **模式與提示詞**：非角色扮演模式下的普通提示詞不再被誤判成角色卡而靜默清空；切換模式立即生效不再殘留舊模式；DeepSeek 鏡像位址的聯網搜尋修復
-- **設定與體驗**：平板／橫向雙欄設定補切頁動畫；編輯模式保留已存取樣參數；跟隨系統主題生效；旋轉不丟輸入；公告三語化
+- **Agent 模式**：設置 → 偏好設定開啟「Agent 功能」後，輸入欄出現 Agent 開關——AI 可循環調用模型並使用工具自動完成任務
+- **首批內置工具**：網頁閱讀、計算器、時間日曆、剪貼板讀寫
+- **全程可視**：每次工具調用以卡片顯示（參數／結果可折疊），即時顯示輪次與累計 Token，可隨時停止
+- **軌跡持久化**：工具調用記錄隨消息保存，重開應用可回看完整執行過程
+- **多重防護**：最大迭代輪次可調、Token 預算閘、重複調用檢測；需要模型支援 Function Calling（DeepSeek V3.2+、GLM、GPT 等均支援）
 """
-    com.bamboomosaic.llmchat.core.domain.AppLanguage.ENGLISH -> """### 1.0.0 Highlights
+    com.bamboomosaic.llmchat.core.domain.AppLanguage.ENGLISH -> """### 1.1 Agent Pilot
 
-- **Long-press menu fixed**: the message menu now appears exactly where you long-press (a long-standing issue), flipping away from screen edges
-- **Streaming stability**: long silences in thinking / web-search no longer misfire as timeouts; switching chats mid-generation no longer sticks the stop button; retry no longer doubles the search page count
-- **Cold-start restore**: reopening the app returns to your last conversation along with your input draft
-- **Cost & safety**: history images are no longer re-sent every turn; backups no longer contain plaintext API keys; export uses the system file picker; token-saving tiers now fully disable the proxy search (no more silent DeepSeek spend)
-- **Modes & prompts**: normal prompts in non-roleplay modes are no longer misparsed as role cards and wiped; switching modes takes effect immediately; web search fixed for DeepSeek mirror endpoints
-- **Settings & polish**: two-pane settings page-switch animation; mode editing preserves saved sampling params; follow-system theme works; rotation keeps your input; trilingual update notice
+- **Agent mode**: enable "Agent" in Settings → Preferences, then a switch appears in the input bar — the AI can call the model in a loop and use tools to finish tasks automatically
+- **First built-in tools**: web reader, calculator, time/calendar, clipboard read/write
+- **Fully visible**: every tool call shows as a card (expandable args / result), with live round count and cumulative tokens; stop anytime
+- **Persistent traces**: tool calls are saved with the message — reopen the app to review the full execution
+- **Multiple safeguards**: adjustable max iterations, token budget gate, duplicate-call detection; requires a model with Function Calling (DeepSeek V3.2+, GLM, GPT, etc.)
 """
-    else -> """### 1.0.0 更新亮点
+    else -> """### 1.1 Agent 功能试点
 
-- **长按菜单位置修复**：长按输入 / 输出内容的操作菜单精确跟手（多轮遗留问题），靠近屏幕边缘自动翻转避让
-- **流式稳定性**：深度思考 / 联网搜索的长静默不再被误判为超时；生成中切换会话不再卡「停止」；重试后搜索页数不再翻倍
-- **冷启动恢复**：重开应用自动回到上次会话，输入草稿同步恢复
-- **费用与安全**：历史图片不再每轮重复重传；备份文件不再含明文 API Key；导出改走系统文件选择器；省 Token 最大 / 终极档彻底关闭代理搜索（不再偷偷烧 DeepSeek 额度）
-- **模式与提示词**：非角色扮演模式下的普通提示词不再被误判成角色卡而静默清空；切换模式立即生效不再残留旧模式；DeepSeek 镜像地址的联网搜索修复
-- **设置与体验**：平板 / 横屏双栏设置补切页动画；编辑模式保留已存采样参数；跟随系统主题生效；旋转不丢输入；公告三语化
+- **Agent 模式**：设置 → 偏好设置开启「Agent 功能」后，输入栏出现 Agent 开关——AI 可循环调用模型并使用工具自动完成任务
+- **首批内置工具**：网页阅读、计算器、时间日历、剪贴板读写
+- **全程可视**：每次工具调用以卡片显示（参数 / 结果可折叠），实时显示轮次与累计 Token，可随时停止
+- **轨迹持久化**：工具调用记录随消息保存，重开应用可回看完整执行过程
+- **多重防护**：最大迭代轮次可调、Token 预算闸、重复调用检测；需要模型支持 Function Calling（DeepSeek V3.2+、GLM、GPT 等均支持）
 """
 }

@@ -7,8 +7,11 @@ import com.bamboomosaic.llmchat.core.domain.ChatMessage
 import com.bamboomosaic.llmchat.core.domain.Conversation
 import com.bamboomosaic.llmchat.core.domain.ConversationRepository
 import com.bamboomosaic.llmchat.core.domain.MessageRole
+import com.bamboomosaic.llmchat.core.domain.ToolCallInfo
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import javax.inject.Inject
 
 class ConversationRepositoryImpl @Inject constructor(
@@ -68,6 +71,9 @@ class ConversationRepositoryImpl @Inject constructor(
                 versionKey = if (message.role == MessageRole.USER) null else versionKey.takeIf { it > 0 },
                 usageId = effectiveUsageId,
                 parentId = message.parentId,
+                // 37 轮：工具调用记录序列化为 JSON（空列表存 null，历史行零差异）
+                toolCalls = message.toolCalls.takeIf { it.isNotEmpty() }?.let { toolCallCodec.encode(it) },
+                agentNote = message.agentNote,
             ),
         )
         dao.touch(conversationId, now)
@@ -213,10 +219,39 @@ class ConversationRepositoryImpl @Inject constructor(
         versionKey = versionKey,
         usageId = usageId,
         parentId = parentId,
+        // 37 轮：工具调用记录反序列化（解析失败退化为普通助手消息，不影响会话展示）
+        toolCalls = toolCalls?.let { runCatching { toolCallCodec.decode(it) }.getOrNull() } ?: emptyList(),
+        agentNote = agentNote,
+    )
+
+    /** 37 轮：ToolCallInfo 的 JSON 编解码（core/domain 是纯 Kotlin 无序列化插件，DTO 收敛在此）。 */
+    @Serializable
+    private data class ToolCallDto(
+        val id: String,
+        val name: String,
+        val argumentsJson: String,
+        val result: String? = null,
+        val success: Boolean? = null,
     )
 
     companion object {
         const val PLACEHOLDER_TITLE = "新对话"
         const val IMAGE_SEPARATOR = "\u0001"
+
+        private val toolCallJson = Json { ignoreUnknownKeys = true }
+
+        private val toolCallCodec = object {
+            fun encode(list: List<ToolCallInfo>): String =
+                toolCallJson.encodeToString(
+                    kotlinx.serialization.builtins.ListSerializer(ToolCallDto.serializer()),
+                    list.map { ToolCallDto(it.id, it.name, it.argumentsJson, it.result, it.success) },
+                )
+
+            fun decode(text: String): List<ToolCallInfo> =
+                toolCallJson.decodeFromString(
+                    kotlinx.serialization.builtins.ListSerializer(ToolCallDto.serializer()),
+                    text,
+                ).map { ToolCallInfo(it.id, it.name, it.argumentsJson, it.result, it.success) }
+        }
     }
 }

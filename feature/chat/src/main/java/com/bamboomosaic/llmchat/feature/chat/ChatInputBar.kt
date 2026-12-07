@@ -74,6 +74,10 @@ fun ChatInputBar(
     searchEnabled: Boolean = false,
     searchSupported: Boolean = false,
     onToggleSearch: (Boolean) -> Unit = {},
+    /** 37 轮：Agent 开关（设置总开关开启才显示；生成中不可切换）。 */
+    agentSupported: Boolean = false,
+    agentActive: Boolean = false,
+    onToggleAgent: (Boolean) -> Unit = {},
     currentModel: String,
     currentConfigId: Long = 0,
     modelConfigs: List<ApiConfig>,
@@ -461,6 +465,18 @@ fun ChatInputBar(
                             }
                         }
                         Spacer(Modifier.width(6.dp))
+                    }
+
+                    // 2.5 Agent 开关（37 轮：设置总开关打开才显示）
+                    if (agentSupported) {
+                        FilterChip(
+                            selected = agentActive,
+                            onClick = { onToggleAgent(!agentActive) },
+                            modifier = Modifier,
+                            label = { Text(s.agentShort, style = MaterialTheme.typography.labelSmall) },
+                        )
+
+                        Spacer(Modifier.width(2.dp))
                     }
 
                     // 3. 联网搜索开关（仅 DeepSeek 支持时可用）

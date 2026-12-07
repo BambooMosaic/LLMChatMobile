@@ -9,6 +9,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -119,6 +121,8 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     val isFirstLaunch by viewModel.isFirstLaunch.collectAsState()
     val isGenerating by viewModel.isGenerating.collectAsState()
     val pendingImages by viewModel.pendingImages.collectAsState()
+    // 37 轮：Agent 会话内开关状态
+    val agentActive by viewModel.agentActive.collectAsState()
 
     // 34 轮：rememberSaveable——旋转/折叠屏展开重建 Activity 时正在输入的文字不再丢失
     var input by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
@@ -656,6 +660,10 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                 // 19 轮：搜索对所有模型开放（非 DeepSeek 模型经 DeepSeek-Flash 代理）
                 searchSupported = true,
                 onToggleSearch = viewModel::setSearchEnabled,
+                // 37 轮：Agent 开关（设置总开关打开才显示；生成中禁切）
+                agentSupported = settings.agentEnabled,
+                agentActive = agentActive,
+                onToggleAgent = viewModel::toggleAgent,
                 currentModel = currentConfig?.model?.ifBlank { currentConfig?.name } ?: "—",
                 currentConfigId = currentConfig?.id ?: 0,
                 modelConfigs = apiConfigs,
@@ -727,6 +735,9 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             onSetTokenSavingLevel = viewModel::setTokenSavingLevel,
             onSetSearchEnabled = viewModel::setSearchEnabled,
             onSetUserNickname = viewModel::setUserNickname,
+            // 37 轮：Agent 试点设置
+            onSetAgentEnabled = viewModel::setAgentEnabled,
+            onSetAgentMaxIterations = viewModel::setAgentMaxIterations,
             onDownloadLatest = viewModel::downloadLatestApk,
             onSetColorPreset = viewModel::setColorPreset,
             onSetFollowSystemTheme = viewModel::setFollowSystemTheme,
@@ -1251,7 +1262,32 @@ private fun MessageBubble(
                         Spacer(Modifier.height(8.dp))
                     }
 
-                    if (message.isStreaming && message.text.isEmpty()) {
+                    // 37 轮：Agent 工具调用卡片（每张可折叠：工具名/状态；展开看参数与结果）
+                    // + 流式中的轮次指示；结束后轨迹随消息持久化回显
+                    if (message.toolCalls.isNotEmpty()) {
+                        if (message.isStreaming && message.agentRound > 0) {
+                            Text(
+                                text = s.agentRoundLabel(message.agentRound),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Spacer(Modifier.height(6.dp))
+                        }
+                        message.toolCalls.forEach { call ->
+                            AgentToolCallCard(call = call, running = message.isStreaming && call.success == null)
+                            Spacer(Modifier.height(6.dp))
+                        }
+                        message.agentNote?.let { note ->
+                            Text(
+                                text = note,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            )
+                            Spacer(Modifier.height(4.dp))
+                        }
+                    }
+
+                    if (message.isStreaming && message.text.isEmpty() && message.toolCalls.isEmpty()) {
                         SkeletonBubble()
                     } else if (isUser) {
                         // 29 轮：多图水平一行（上限 4 张）均分气泡宽度，点击放大不变
@@ -1388,6 +1424,98 @@ private fun ReasoningSection(
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                     modifier = Modifier.weight(1f),
                 )
+            }
+        }
+    }
+}
+
+/**
+ * 37 轮：Agent 工具调用卡片——折叠态一行（▸ 工具名 + 状态），展开显示参数与结果。
+ * [running] = 流式中且该调用尚未回填结果（「执行中…」态）。
+ */
+@Composable
+private fun AgentToolCallCard(call: com.bamboomosaic.llmchat.core.domain.ToolCallInfo, running: Boolean) {
+    val s = LocalAppStrings.current
+    var expanded by remember(call.id) { mutableStateOf(false) }
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = androidx.compose.foundation.BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = if (expanded) "▾" else "▸",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = call.name,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                )
+                Spacer(Modifier.width(8.dp))
+                when {
+                    running -> Text(
+                        text = s.agentToolRunning,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    call.success == true -> Text(
+                        text = s.agentToolSuccess,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = androidx.compose.ui.graphics.Color(0xFF2E7D32),
+                    )
+                    call.success == false -> Text(
+                        text = s.agentToolFailed,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+            if (expanded) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = s.agentToolArgs,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = runCatching {
+                        org.json.JSONObject(call.argumentsJson).toString(2)
+                    }.getOrDefault(call.argumentsJson),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = s.agentToolResult,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val resultText = call.result ?: s.agentToolNoResult
+                Box(
+                    modifier = Modifier
+                        .heightIn(max = 180.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        text = resultText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }

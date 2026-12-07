@@ -4,6 +4,7 @@ import com.bamboomosaic.llmchat.core.data.db.DailyTokenRow
 import com.bamboomosaic.llmchat.core.data.db.HourlyTokenRow
 import com.bamboomosaic.llmchat.core.data.db.TokenTotalsRow
 import com.bamboomosaic.llmchat.core.data.db.TokenUsageDao
+import com.bamboomosaic.llmchat.core.data.db.TokenUsageRecordEntity
 import com.bamboomosaic.llmchat.core.domain.DailyTokenStats
 import com.bamboomosaic.llmchat.core.domain.HourlyTokenStats
 import com.bamboomosaic.llmchat.core.domain.ModelTokenStats
@@ -62,6 +63,21 @@ class TokenUsageRepositoryImpl @Inject constructor(
                 )
             }
         }
+
+    /** 37 轮：Agent 引擎聚合用量一次性落一条（usageId 自动关联依赖"最近一条"语义）。 */
+    override suspend fun recordUsage(record: TokenUsageRecord) {
+        dao.insert(
+            TokenUsageRecordEntity(
+                sessionId = record.sessionId,
+                model = record.model,
+                promptTokens = record.promptTokens,
+                completionTokens = record.completionTokens,
+                timestamp = record.timestamp,
+                cacheHitTokens = record.cacheHitTokens,
+                reasoningTokens = record.reasoningTokens,
+            ),
+        )
+    }
 
     override fun observeDailyTotals(since: Long): Flow<List<DailyTokenStats>> =
         dao.observeDailyTotals(since).map { list ->

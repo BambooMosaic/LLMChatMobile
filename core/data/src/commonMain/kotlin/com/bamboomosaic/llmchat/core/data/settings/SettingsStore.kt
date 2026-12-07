@@ -72,6 +72,9 @@ class SettingsStore(
     private val ttsVoiceQwenKey = stringPreferencesKey("tts_voice_qwen")
     private val ttsVoiceGlmKey = stringPreferencesKey("tts_voice_glm")
     private val legacyExperimentalGlassKey = booleanPreferencesKey("experimental_glass")
+    // 37 轮：Agent 试点——总开关 + 最大迭代轮次
+    private val agentEnabledKey = booleanPreferencesKey("agent_enabled")
+    private val agentMaxIterationsKey = intPreferencesKey("agent_max_iterations")
 
     override fun observeSettings(): Flow<AppSettings> = dataStore.data.map { prefs ->
         val language = AppLanguage.fromTag(prefs[languageKey])
@@ -114,6 +117,9 @@ class SettingsStore(
                 ?: "deepseek",
             ttsVoiceQwen = prefs[ttsVoiceQwenKey]?.takeIf { it.isNotBlank() } ?: "Cherry",
             ttsVoiceGlm = prefs[ttsVoiceGlmKey]?.takeIf { it.isNotBlank() } ?: "tongtong",
+            // 37 轮：Agent 试点（默认关；迭代轮次钳制 1~50）
+            agentEnabled = prefs[agentEnabledKey] ?: false,
+            agentMaxIterations = (prefs[agentMaxIterationsKey] ?: 15).coerceIn(1, 50),
         )
     }
 
@@ -294,6 +300,18 @@ class SettingsStore(
     /** 29 轮：智谱 GLM TTS 音色。 */
     override suspend fun setTtsVoiceGlm(voiceId: String) {
         dataStore.edit { it[ttsVoiceGlmKey] = voiceId.ifBlank { "tongtong" } }
+    }
+
+    // ===== 37 轮：Agent 试点 =====
+
+    /** Agent 功能总开关。 */
+    override suspend fun setAgentEnabled(enabled: Boolean) {
+        dataStore.edit { it[agentEnabledKey] = enabled }
+    }
+
+    /** Agent 单次任务最大迭代轮次（1~50）。 */
+    override suspend fun setAgentMaxIterations(value: Int) {
+        dataStore.edit { it[agentMaxIterationsKey] = value.coerceIn(1, 50) }
     }
 
     /** 28 轮：会话草稿（空串 = 清除键）。 */

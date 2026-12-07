@@ -68,6 +68,13 @@ data class UiMessage(
     val version: Int = 1,
     /** 该组最新版本号（>1 时 UI 显示版本切换标识）。 */
     val latestVersion: Int = 1,
+    // ===== 37 轮：Agent 试点 =====
+    /** Agent 工具调用记录（含执行结果；流式中实时更新，结束后随消息持久化）。 */
+    val toolCalls: List<com.bamboomosaic.llmchat.core.domain.ToolCallInfo> = emptyList(),
+    /** Agent 运行说明（迭代上限 / Token 预算 / 手动停止）。 */
+    val agentNote: String? = null,
+    /** Agent 当前轮次（仅流式中 >0，显示「第 N 轮」）。 */
+    val agentRound: Int = 0,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -85,6 +92,8 @@ class ChatViewModel @Inject constructor(
     private val qwenTtsClient: com.bamboomosaic.llmchat.core.network.QwenTtsClient,
     private val glmTtsClient: com.bamboomosaic.llmchat.core.network.GlmTtsClient,
     private val backupManager: com.bamboomosaic.llmchat.core.data.backup.BackupManager,
+    // 37 轮：Agent 循环引擎（独立于普通聊天流）
+    private val agentEngine: com.bamboomosaic.llmchat.core.agent.AgentEngine,
 ) : ViewModel() {
 
     /** 新建对话的初始标题（发送首条消息后被占位标题逻辑替换）。 */
@@ -203,6 +212,24 @@ class ChatViewModel @Inject constructor(
     private val _isGenerating = MutableStateFlow(false)
     val isGenerating: StateFlow<Boolean> = _isGenerating.asStateFlow()
 
+    // ===== 37 轮：Agent 试点 =====
+
+    /** Agent 引擎任务（与普通 streamJob 并列；同一时刻只会有一个在跑）。 */
+    private var agentJob: Job? = null
+
+    /** Agent 会话内开关（设置总开关打开后才可见/可用；内存态，切换/新建会话复位）。 */
+    private val _agentActive = MutableStateFlow(false)
+    val agentActive: StateFlow<Boolean> = _agentActive.asStateFlow()
+
+    fun toggleAgent(enabled: Boolean) {
+        if (_isGenerating.value) return
+        _agentActive.value = enabled && settings.value.agentEnabled
+    }
+
+    /** Agent 引擎失败事件载体（collect 内抛出 → 外层统一处理失败落库）。 */
+    private class AgentFailure(val event: com.bamboomosaic.llmchat.core.agent.AgentEvent.Failed) :
+        RuntimeException(event.message)
+
     init {
         // 首次启动时把升级前的单条 DataStore 配置迁移成第一条默认 API 配置
         viewModelScope.launch { configRepository.ensureSeeded() }
@@ -229,6 +256,14 @@ class ChatViewModel @Inject constructor(
 
     /** 中断当前流式生成：取消协程，把已生成内容固化到消息里。 */
     fun stopGeneration() {
+        // 37 轮：Agent 任务在跑时只取消 agentJob——部分产物（正文/工具卡）由协程内的
+        // 取消处理固化（agentStoppedNote），不落入普通流的「取最后一条气泡」逻辑
+        agentJob?.let { job ->
+            agentJob = null
+            _isGenerating.value = false
+            job.cancel()
+            return
+        }
         val job = streamJob ?: return
         job.cancel()
         streamJob = null
@@ -296,9 +331,13 @@ class ChatViewModel @Inject constructor(
         val conversationId = _currentConversationId.value
         val currentSettings = settings.value
 
+        // 37 轮：历史映射保留 toolCalls（Agent 消息回传时展开为 assistant(tool_calls)+tool 结果）；
+        // 非工具轮消息该字段为空列表，普通路径请求字节完全不变
         val history = _messages.value
             .filter { !it.isStreaming }
-            .map { ChatMessage(it.role, it.text, images = it.images) }
+            .map {
+                ChatMessage(it.role, it.text, images = it.images, toolCalls = it.toolCalls)
+            }
             .stripOldImages(keepLastForContext = images.isEmpty())
         val outgoing = history + ChatMessage(MessageRole.USER, outgoingText, images = images)
 
@@ -308,6 +347,26 @@ class ChatViewModel @Inject constructor(
         }
         _isGenerating.value = true
         _pendingImages.value = emptyList()
+
+        // 37 轮：Agent 开关打开 → 走独立引擎（循环调模型 + 工具调用），不进 launchStream。
+        // 省钱最大/终极档直接拒绝（档位强制的 64-token 输出上限会截断 tool_calls JSON）
+        if (_agentActive.value && currentSettings.agentEnabled) {
+            if (currentSettings.tokenSavingLevel >= 3) {
+                _error.value = ApiError(ApiError.Kind.UNKNOWN, agentTierDisabledHint(currentSettings))
+                // 回滚占位气泡（本次发送未受理）
+                _messages.update { list -> list.dropLast(2) }
+                _isGenerating.value = false
+                return false
+            }
+            startAgentRun(
+                conversationId = conversationId,
+                history = outgoing,
+                currentSettings = currentSettings,
+                userTextForTitle = outgoingText,
+                userImages = images,
+            )
+            return true
+        }
 
         launchStream(
             conversationId = conversationId,
@@ -383,7 +442,7 @@ class ChatViewModel @Inject constructor(
         // 历史消息（不含最后的助手消息），用于拼请求
         val history = withoutLastAssistant
             .filter { !it.isStreaming }
-            .map { ChatMessage(it.role, it.text, images = it.images) }
+            .map { ChatMessage(it.role, it.text, images = it.images, toolCalls = it.toolCalls) }
             .stripOldImages(keepLastForContext = true)
 
         launchStream(
@@ -482,7 +541,7 @@ class ChatViewModel @Inject constructor(
         }
         _isGenerating.value = true
 
-        val outgoing = history.map { ChatMessage(it.role, it.text, images = it.images) }
+        val outgoing = history.map { ChatMessage(it.role, it.text, images = it.images, toolCalls = it.toolCalls) }
             .stripOldImages(keepLastForContext = true) +
             ChatMessage(MessageRole.USER, newText)
         launchStream(
@@ -598,6 +657,263 @@ class ChatViewModel @Inject constructor(
         }
         return RequestBundle(compressed, temperature, topP, sp.userLayerTruncated)
     }
+
+    // ===== 37 轮：Agent 运行主流程 =====
+
+    /**
+     * Agent 模式发送：前置与普通发送一致（临时会话转正 / 占位标题 / 用户消息落库），
+     * 之后交给 AgentEngine 循环（调模型 → 执行工具 → 回传 → 再调模型），
+     * 全程更新同一个流式气泡（正文 + 工具卡 + 轮次），结束后一次落库。
+     */
+    private fun startAgentRun(
+        conversationId: String,
+        history: List<ChatMessage>,
+        currentSettings: AppSettings,
+        userTextForTitle: String,
+        userImages: List<String>,
+    ) {
+        streamJob?.cancel()
+        agentJob?.cancel()
+        agentJob = viewModelScope.launch {
+            // —— 前置：与会话/用户消息落库相关的逻辑与 streamInternal 保持同构 ——
+            if (conversations.value.none { it.id == conversationId }) {
+                conversationRepository.ensureConversationWithMode(
+                    conversationId = conversationId,
+                    title = "新对话",
+                    modeId = _draftModeId.value,
+                    userPrompt = _draftUserPrompt.value,
+                    temperature = null,
+                    topP = null,
+                )
+            }
+            conversationRepository.ensureConversation(conversationId, userTextForTitle.take(MAX_TITLE_LENGTH))
+            conversationRepository.updateTitleIfPlaceholder(conversationId, userTextForTitle.take(MAX_TITLE_LENGTH))
+            drafts[conversationId] = ""
+            settingsRepository.setDraft(conversationId, "")
+            val userParent = _messages.value.lastOrNull { !it.isStreaming && it.dbId > 0 }?.dbId
+            conversationRepository.appendMessage(
+                conversationId,
+                ChatMessage(
+                    MessageRole.USER,
+                    userTextForTitle,
+                    images = userImages,
+                    parentId = userParent?.takeIf { it > 0 },
+                ),
+            )
+
+            // 运行态（渲染快照源）
+            var text = ""
+            var reasoning = ""
+            val calls = mutableListOf<com.bamboomosaic.llmchat.core.domain.ToolCallInfo>()
+            var round = 0
+            var note: String? = null
+            var promptTokens = 0L
+            var completionTokens = 0L
+            var lastRenderAt = 0L
+
+            fun render(force: Boolean) {
+                val now = System.currentTimeMillis()
+                if (!force && now - lastRenderAt < RENDER_INTERVAL_MS) return
+                lastRenderAt = now
+                _messages.update { list ->
+                    val last = list.lastOrNull() ?: return@update list
+                    list.dropLast(1) + last.copy(
+                        text = text,
+                        reasoning = reasoning,
+                        toolCalls = calls.toList(),
+                        agentRound = round,
+                        agentNote = note,
+                        isStreaming = true,
+                    )
+                }
+            }
+
+            try {
+                val bundle = buildRequestBundle(currentSettings, history)
+                val cfg = currentConfig.value
+                agentEngine.run(
+                    com.bamboomosaic.llmchat.core.agent.AgentRunParams(
+                        baseUrl = cfg?.baseUrl ?: currentSettings.baseUrl,
+                        apiKey = cfg?.apiKey ?: currentSettings.apiKey,
+                        model = cfg?.model ?: currentSettings.model,
+                        messages = bundle.messages,
+                        thinkingEnabled = currentSettings.thinkingEnabled &&
+                            !tierDisablesFeatures(currentSettings, effectiveModeId.value),
+                        maxTokens = currentSettings.maxOutputTokens.takeIf { it > 0 },
+                        temperature = bundle.temperature,
+                        topP = bundle.topP,
+                        maxIterations = currentSettings.agentMaxIterations,
+                    ),
+                ).collect { event ->
+                    when (event) {
+                        is com.bamboomosaic.llmchat.core.agent.AgentEvent.IterationStart -> {
+                            round = event.round
+                            render(force = true)
+                        }
+                        is com.bamboomosaic.llmchat.core.agent.AgentEvent.TextDelta -> {
+                            text += event.chunk
+                            render(force = false)
+                        }
+                        is com.bamboomosaic.llmchat.core.agent.AgentEvent.ReasoningDelta -> {
+                            reasoning += event.chunk
+                            render(force = false)
+                        }
+                        is com.bamboomosaic.llmchat.core.agent.AgentEvent.ToolStarted -> {
+                            val idx = calls.indexOfFirst { it.id == event.call.id }
+                            if (idx >= 0) calls[idx] = event.call else calls += event.call
+                            render(force = true)
+                        }
+                        is com.bamboomosaic.llmchat.core.agent.AgentEvent.ToolFinished -> {
+                            val idx = calls.indexOfFirst { it.id == event.call.id }
+                            if (idx >= 0) calls[idx] = event.call else calls += event.call
+                            render(force = true)
+                        }
+                        is com.bamboomosaic.llmchat.core.agent.AgentEvent.UsageUpdate -> {
+                            promptTokens = event.promptTokens
+                            completionTokens = event.completionTokens
+                        }
+                        is com.bamboomosaic.llmchat.core.agent.AgentEvent.Done -> {
+                            if (event.text.isNotBlank()) text = event.text
+                            if (event.reasoning.isNotBlank()) reasoning = event.reasoning
+                            calls.clear()
+                            calls += event.calls
+                            note = event.note
+                            promptTokens = event.promptTokens
+                            completionTokens = event.completionTokens
+                        }
+                        is com.bamboomosaic.llmchat.core.agent.AgentEvent.Failed -> {
+                            throw AgentFailure(event)
+                        }
+                    }
+                }
+                finalizeAgentRun(
+                    conversationId, currentSettings, userTextForTitle,
+                    text, reasoning, calls.toList(), note, promptTokens, completionTokens,
+                )
+            } catch (failure: AgentFailure) {
+                // 模型调用失败：错误横幅 + 已产出的部分照常落库（工具轨迹可回看）
+                _error.value = classifyAgentError(failure.event.message, currentSettings)
+                finalizeAgentRun(
+                    conversationId, currentSettings, userTextForTitle,
+                    failure.event.text, failure.event.reasoning, failure.event.calls, null,
+                    failure.event.promptTokens, failure.event.completionTokens,
+                )
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                // 停止按钮 / 切会话 / 新建：固化已生成的部分（在不可取消上下文里落库）
+                val stoppedNote = agentStoppedNote(currentSettings)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    finalizeAgentRun(
+                        conversationId, currentSettings, userTextForTitle,
+                        text, reasoning, calls.toList(), stoppedNote, promptTokens, completionTokens,
+                    )
+                }
+                throw ce
+            }
+        }
+        // 与普通流同一防竞态模式：老 job 完成回调不得复位新任务的生成态
+        val job = agentJob
+        job?.invokeOnCompletion { if (agentJob === job) _isGenerating.value = false }
+    }
+
+    /**
+     * Agent 任务收尾：聚合用量落一条 → 助手回复落库（含工具轨迹与运行说明）→
+     * 气泡转完成态 → 自动标题。取消（停止）路径也走这里（NonCancellable）。
+     */
+    private suspend fun finalizeAgentRun(
+        conversationId: String,
+        currentSettings: AppSettings,
+        userTextForTitle: String,
+        text: String,
+        reasoning: String,
+        calls: List<com.bamboomosaic.llmchat.core.domain.ToolCallInfo>,
+        note: String?,
+        promptTokens: Long,
+        completionTokens: Long,
+    ) {
+        // 聚合用量先落一条（appendVersionedReply 的 usageId 自动关联"最近一条"）
+        if (promptTokens + completionTokens > 0) {
+            tokenUsageRepository.recordUsage(
+                com.bamboomosaic.llmchat.core.domain.TokenUsageRecord(
+                    sessionId = conversationId,
+                    model = currentConfig.value?.model ?: currentSettings.model,
+                    promptTokens = promptTokens,
+                    completionTokens = completionTokens,
+                    timestamp = System.currentTimeMillis(),
+                ),
+            )
+        }
+        var savedId = 0L
+        var savedVersion = 1
+        if (text.isNotBlank() || calls.isNotEmpty() || reasoning.isNotBlank()) {
+            val vk = conversationRepository.getMessages(conversationId)
+                .lastOrNull { it.role == MessageRole.USER }?.id ?: 0L
+            val saved = conversationRepository.appendVersionedReply(
+                conversationId,
+                ChatMessage(
+                    role = MessageRole.ASSISTANT,
+                    content = text,
+                    reasoning = reasoning.takeIf { it.isNotBlank() },
+                    toolCalls = calls,
+                    agentNote = note,
+                    parentId = vk.takeIf { it > 0 },
+                ),
+                versionKey = vk,
+            )
+            savedId = saved.id
+            savedVersion = saved.version
+        }
+        _messages.update { list ->
+            val last = list.lastOrNull() ?: return@update list
+            if (!last.isStreaming) return@update list
+            // 一字未生成且无工具调用就停止：直接移除空气泡（与普通流同规则）
+            if (text.isBlank() && reasoning.isBlank() && calls.isEmpty()) {
+                return@update list.dropLast(1)
+            }
+            list.dropLast(1) + last.copy(
+                text = text,
+                reasoning = reasoning,
+                toolCalls = calls,
+                agentNote = note,
+                isStreaming = false,
+                agentRound = 0,
+                promptTokens = promptTokens.takeIf { it > 0 },
+                completionTokens = completionTokens.takeIf { it > 0 },
+                dbId = savedId,
+                version = savedVersion,
+                latestVersion = maxOf(savedVersion, last.latestVersion),
+            )
+        }
+        _isGenerating.value = false
+        // 正常结束但模型什么都没产出：给明确原因（对齐普通路径 emptyResponseHint 的意图）
+        if (text.isBlank() && calls.isEmpty() && _error.value == null) {
+            _error.value = ApiError(ApiError.Kind.UNKNOWN, emptyResponseHint(currentSettings))
+        }
+        // 自动标题（沿用普通流规则：手动改名跳过、省钱 3/4 档禁用）
+        if (savedId > 0 && currentSettings.tokenSavingLevel < 3 &&
+            conversations.value.firstOrNull { it.id == conversationId }?.titleAuto == true
+        ) {
+            generateAutoTitle(conversationId, userTextForTitle, text.ifBlank { calls.lastOrNull()?.name ?: "" })
+        }
+        agentJob = null
+    }
+
+    /** 模型调用失败分类：疑似不支持工具调用（HTTP 4xx 且错误体含 tool/function）→ 降级提示。 */
+    private fun classifyAgentError(raw: String, settings: AppSettings): ApiError {
+        val lower = raw.lowercase()
+        if (lower.contains("tool") || lower.contains("function")) {
+            return ApiError(ApiError.Kind.UNKNOWN, agentUnsupportedHint(settings) + "\n" + raw.take(160))
+        }
+        return ApiError.from(raw)
+    }
+
+    private fun agentStoppedNote(settings: AppSettings): String =
+        com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.language).agentStoppedNote
+
+    private fun agentTierDisabledHint(settings: AppSettings): String =
+        com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.language).agentTierDisabledHint
+
+    private fun agentUnsupportedHint(settings: AppSettings): String =
+        com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.language).agentUnsupportedHint
 
     /** 发起流式请求的核心逻辑（普通发送与重新生成共用）。 */
     private fun launchStream(
@@ -978,6 +1294,8 @@ class ChatViewModel @Inject constructor(
      */
     fun newConversation() {
         streamJob?.cancel()
+        agentJob?.cancel()
+        _agentActive.value = false
         _error.value = null
         _currentConversationId.value = UUID.randomUUID().toString()
         _messages.value = emptyList()
@@ -1152,6 +1470,8 @@ class ChatViewModel @Inject constructor(
     fun selectConversation(conversationId: String) {
         if (conversationId == _currentConversationId.value) return
         streamJob?.cancel()
+        agentJob?.cancel()
+        _agentActive.value = false
         _error.value = null
         // 切走临时会话：草稿直接丢弃（未转正的不留任何数据）
         _draftModeId.value = ModeConfig.CHAT
@@ -1317,6 +1637,9 @@ class ChatViewModel @Inject constructor(
         dbId = id,
         version = version,
         latestVersion = latestVersion,
+        // 37 轮：Agent 工具调用轨迹随消息回显（重开 App 可回看完整执行过程）
+        toolCalls = toolCalls,
+        agentNote = agentNote,
     )
 
     fun renameConversation(conversationId: String, title: String) {
@@ -1446,6 +1769,11 @@ class ChatViewModel @Inject constructor(
                     }
                     sb.appendLine(msg.content)
                 }
+                // 37 轮：TOOL 角色不持久化（工具结果并入助手消息），此处仅为穷举兜底
+                MessageRole.TOOL -> {
+                    sb.appendLine(if (markdown) "### Tool" else "[Tool]")
+                    sb.appendLine(msg.content)
+                }
             }
             sb.appendLine()
         }
@@ -1537,6 +1865,20 @@ class ChatViewModel @Inject constructor(
 
     fun setSearchEnabled(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setSearchEnabled(enabled) }
+    }
+
+    // ===== 37 轮：Agent 设置 =====
+
+    fun setAgentEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setAgentEnabled(enabled)
+            // 总开关关闭时同步熄灭会话内开关（避免"设置关了、输入栏还亮着"的幽灵态）
+            if (!enabled) _agentActive.value = false
+        }
+    }
+
+    fun setAgentMaxIterations(value: Int) {
+        viewModelScope.launch { settingsRepository.setAgentMaxIterations(value) }
     }
 
     /** 19 轮：用户称呼（其他设置页，留空不注入）。 */

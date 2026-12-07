@@ -24,6 +24,21 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
 
+/** 37 轮（Agent 试点）：一条拼装完成的工具调用（流式分片在客户端内部按 index 聚合后交付）。 */
+data class AssembledToolCall(
+    val id: String,
+    val name: String,
+    val argumentsJson: String,
+)
+
+/** 37 轮（Agent 试点）：发给模型的工具声明（OpenAI function calling 格式）。 */
+class ToolSpec(
+    val name: String,
+    val description: String,
+    /** JSON Schema 形式的参数定义（已解析的 JsonElement，序列化时内联）。 */
+    val parameters: JsonElement,
+)
+
 /** network 层内部事件；data 层把 Text 发射给 UI、把 Usage 写入 Room。 */
 sealed interface SseEvent {
     data class Text(val chunk: String) : SseEvent
@@ -36,6 +51,13 @@ sealed interface SseEvent {
 
     /** 联网搜索：一次搜索类工具调用完成，携带本次返回的网页结果条数。 */
     data class SearchCompleted(val pageCount: Int) : SseEvent
+
+    /** 37 轮（Agent 试点）：finish_reason=tool_calls——模型请求执行工具，携带拼装完成的全部调用。 */
+    data class ToolCallsReady(val calls: List<AssembledToolCall>) : SseEvent
+
+    /** 37 轮（Agent 试点）：流结束时的 finish_reason（"stop"/"tool_calls"/"length"…；无则为 null）。 */
+    data class Finished(val reason: String?) : SseEvent
+
     data class Usage(
         val promptTokens: Long,
         val completionTokens: Long,
@@ -58,15 +80,25 @@ private data class ChatRequestDto(
     @SerialName("thinking") val thinking: ThinkingDto? = null,
     // OpenAI 系：reasoning_effort
     @SerialName("reasoning_effort") val reasoningEffort: String? = null,
-    // DeepSeek 联网搜索：服务端工具声明（仅 deepseek_web_search）
-    val tools: List<ToolDto>? = null,
+    // 工具声明：联网搜索（DeepSeek 服务端工具，无 function）或 Agent 的 function calling
+    val tools: List<ToolDefDto>? = null,
+    // 37 轮：Agent 工具调用模式固定 auto（模型自行决定是否调用）
+    @SerialName("tool_choice") val toolChoice: String? = null,
     // 模式绑定的采样参数（模式体系注入；null = 不发，用服务端默认）
     val temperature: Double? = null,
     @SerialName("top_p") val topP: Double? = null,
 )
 
+/** 服务端工具（deepseek_web_search）不带 function；Agent 的 function 工具必带。 */
 @Serializable
-private data class ToolDto(val type: String)
+private data class ToolDefDto(val type: String, val function: FunctionDefDto? = null)
+
+@Serializable
+private data class FunctionDefDto(
+    val name: String,
+    val description: String,
+    val parameters: JsonElement,
+)
 
 @Serializable
 private data class ThinkingDto(val type: String)
@@ -76,8 +108,26 @@ private data class StreamOptionsDto(
     @SerialName("include_usage") val includeUsage: Boolean = true,
 )
 
+/** 回传消息：assistant 带 tool_calls 时展开；TOOL 角色带 tool_call_id。 */
 @Serializable
-private data class MessageDto(val role: String, val content: JsonElement)
+private data class MessageDto(
+    val role: String,
+    val content: JsonElement,
+    // 37 轮：思考模型多轮工具调用要求回传上一轮 assistant 的 reasoning_content（DeepSeek 服务端校验）
+    @SerialName("reasoning_content") val reasoningContent: String? = null,
+    @SerialName("tool_calls") val toolCalls: List<ToolCallOutDto>? = null,
+    @SerialName("tool_call_id") val toolCallId: String? = null,
+)
+
+@Serializable
+private data class ToolCallOutDto(
+    val id: String,
+    val type: String = "function",
+    val function: FunctionOutDto,
+)
+
+@Serializable
+private data class FunctionOutDto(val name: String, val arguments: String)
 
 @Serializable
 private data class StreamChunkDto(
@@ -88,6 +138,8 @@ private data class StreamChunkDto(
 @Serializable
 private data class ChoiceDto(
     val delta: DeltaDto = DeltaDto(),
+    // 37 轮：finish_reason（"stop" / "tool_calls" / "length"…）
+    @SerialName("finish_reason") val finishReason: String? = null,
     // DeepSeek 联网搜索事件（与 delta 并列的扩展字段），结构不定，手动解析
     @SerialName("server_tool_event") val serverToolEvent: JsonElement? = null,
 )
@@ -96,6 +148,21 @@ private data class ChoiceDto(
 private data class DeltaDto(
     @SerialName("content") val content: String? = null,
     @SerialName("reasoning_content") val reasoningContent: String? = null,
+    // 37 轮：工具调用流式分片（按 index 拼装 id/name/arguments）
+    @SerialName("tool_calls") val toolCalls: List<ToolCallDeltaDto>? = null,
+)
+
+@Serializable
+private data class ToolCallDeltaDto(
+    val index: Int = 0,
+    val id: String? = null,
+    val function: FunctionDeltaDto? = null,
+)
+
+@Serializable
+private data class FunctionDeltaDto(
+    val name: String? = null,
+    val arguments: String? = null,
 )
 
     @Serializable
@@ -126,7 +193,10 @@ private data class NonStreamChoiceDto(
 )
 
 @Serializable
-private data class NonStreamMessageDto(val content: String? = null)
+private data class NonStreamMessageDto(
+    val content: String? = null,
+    @SerialName("tool_calls") val toolCalls: List<ToolCallOutDto>? = null,
+)
 
 /**
  * 手写 OkHttp SSE 客户端，调用 OpenAI 兼容的 /v1/chat/completions。
@@ -158,14 +228,26 @@ class OpenAiSseClient(
         searchEnabled: Boolean = false,
         temperature: Float? = null,
         topP: Float? = null,
+        // 37 轮（Agent 试点）：function calling 工具声明；非空时 tool_choice=auto
+        tools: List<ToolSpec>? = null,
     ): Flow<SseEvent> = callbackFlow {
         // 各厂商"深度思考"参数不同：DeepSeek 用 thinking.type，OpenAI 系用 reasoning_effort。
         // 注意：DeepSeek 默认就会思考（不传也会返回 reasoning_content），
         // 因此必须显式发 disabled 才能真正关闭；其他厂商不发该字段，避免不认参数报 400。
         val isDeepSeek = baseUrl.contains("deepseek", ignoreCase = true)
+        // 工具声明合并：Agent function 工具优先；联网搜索仅 DeepSeek 原生支持。
+        // Agent 模式不带服务端搜索工具（搜索能力由 web_read 工具替代，避免两个 tools 语义打架）。
+        val toolDefs = buildList {
+            tools?.forEach { spec ->
+                add(ToolDefDto("function", FunctionDefDto(spec.name, spec.description, spec.parameters)))
+            }
+            if (tools.isNullOrEmpty() && searchEnabled && isDeepSeek) {
+                add(ToolDefDto("deepseek_web_search"))
+            }
+        }
         val payload = ChatRequestDto(
             model = model,
-            messages = messages.map { it.toWireDto() },
+            messages = messages.flatMap { it.toWireDtos() },
             // 显式传，不依赖默认值（默认值在 encodeDefaults=false 时会被省略）
             stream = true,
             streamOptions = StreamOptionsDto(includeUsage = true),
@@ -176,13 +258,21 @@ class OpenAiSseClient(
                 null
             },
             reasoningEffort = if (thinkingEnabled && !isDeepSeek) "high" else null,
-            // 联网搜索仅 DeepSeek 支持（deepseek_web_search 为服务端工具，搜索在服务端完成）
-            tools = if (searchEnabled && isDeepSeek) listOf(ToolDto("deepseek_web_search")) else null,
+            tools = toolDefs.takeIf { it.isNotEmpty() },
+            toolChoice = if (!tools.isNullOrEmpty()) "auto" else null,
             // 模式绑定的采样参数（Float -> Double 序列化）
             temperature = temperature?.toDouble(),
             topP = topP?.toDouble(),
         )
         val body = json.encodeToString(payload).toRequestBody(JSON_MEDIA_TYPE)
+        // 37 轮诊断：Agent 请求的消息序列（role + tool_calls 数量），用于定位服务端 400
+        if (!tools.isNullOrEmpty()) {
+            println(
+                "[SSE] payload roles=" + payload.messages.joinToString(",") { dto ->
+                    dto.role + (dto.toolCalls?.let { tc -> "(tc=${tc.size})" } ?: "") + (dto.toolCallId?.let { "(id)" } ?: "")
+                },
+            )
+        }
         // baseUrl 约定已包含版本段（如 https://api.openai.com/v1），这里只拼 /chat/completions，
         // 避免出现 /v1/v1/chat/completions。
         val endpoint = "${baseUrl.trimEnd('/')}/chat/completions"
@@ -201,7 +291,7 @@ class OpenAiSseClient(
 
             override fun onResponse(call: Call, response: Response) {
                 response.use { resp ->
-                    println("[SSE] ${resp.code} $endpoint model=$model thinking=$thinkingEnabled maxTokens=$maxTokens temp=$temperature topP=$topP")
+                    println("[SSE] ${resp.code} $endpoint model=$model thinking=$thinkingEnabled maxTokens=$maxTokens temp=$temperature topP=$topP tools=${tools?.size ?: 0}")
                     if (!resp.isSuccessful) {
                         val errBody = runCatching { resp.body?.string() }.getOrNull()
                         println("[SSE] error body=${errBody?.take(500)}")
@@ -220,6 +310,9 @@ class OpenAiSseClient(
                         // 用 trySend 的返回值判断下游是否已关闭，避免使用 DelicateCoroutinesApi 的 isClosedForSend
                         var sawDataLine = false
                         var emittedText = false
+                        var lastFinishReason: String? = null
+                        // 37 轮：工具调用分片拼装缓存（index → id/name/arguments）
+                        val toolCallBuffers = LinkedHashMap<Int, ToolCallBuffer>()
                         // 兜底：若服务端忽略了 stream 参数、直接返回整段 JSON，则缓存原文用于解析
                         val rawFallback = StringBuilder()
 
@@ -261,6 +354,7 @@ class OpenAiSseClient(
                             }
                             // DeepSeek 联网搜索事件（server_tool_event，与 delta 并列）
                             chunk.choices.firstOrNull()?.serverToolEvent?.let { emitSearchEvents(listOf(it)) }
+                            chunk.choices.firstOrNull()?.finishReason?.let { lastFinishReason = it }
                             val delta = chunk.choices.firstOrNull()?.delta ?: continue@loop
                             delta.content?.takeIf { it.isNotEmpty() }?.let { content ->
                                 emittedText = true
@@ -270,16 +364,52 @@ class OpenAiSseClient(
                             delta.reasoningContent?.takeIf { it.isNotEmpty() }?.let { reasoning ->
                                 if (!trySend(SseEvent.Reasoning(reasoning)).isSuccess) break@loop
                             }
+                            // 37 轮：工具调用分片按 index 聚合（id/name 首片到达，arguments 逐片追加）
+                            delta.toolCalls?.forEach { tc ->
+                                val buf = toolCallBuffers.getOrPut(tc.index) { ToolCallBuffer() }
+                                tc.id?.takeIf { it.isNotBlank() && buf.id.isBlank() }?.let { buf.id = it }
+                                tc.function?.name?.takeIf { it.isNotBlank() && buf.name.isBlank() }?.let { buf.name = it }
+                                tc.function?.arguments?.let { buf.arguments.append(it) }
+                            }
                         }
+
+                        // 37 轮：流结束交付拼装完成的工具调用（finish_reason=tool_calls 或分片已出现）。
+                        // 顺序在 Finished 之前，保证引擎先拿到调用再拿到结束原因。
+                        if (toolCallBuffers.isNotEmpty()) {
+                            val assembled = toolCallBuffers.map { (index, buf) ->
+                                AssembledToolCall(
+                                    id = buf.id.ifBlank { "call_$index" },
+                                    name = buf.name,
+                                    argumentsJson = buf.arguments.toString(),
+                                )
+                            }
+                            trySend(SseEvent.ToolCallsReady(assembled))
+                        }
+                        trySend(SseEvent.Finished(lastFinishReason))
 
                         // 完全没收到 SSE 数据行时，尝试按非流式响应解析
                         if (!sawDataLine && !emittedText && rawFallback.isNotBlank()) {
-                            val fallbackText = runCatching {
+                            val fallback = runCatching {
                                 json.decodeFromString<NonStreamResponseDto>(rawFallback.toString())
-                                    .choices.firstOrNull()?.message?.content
+                                    .choices.firstOrNull()?.message
                             }.getOrNull()
-                            if (!fallbackText.isNullOrEmpty()) {
-                                trySend(SseEvent.Text(fallbackText))
+                            if (fallback != null) {
+                                if (!fallback.content.isNullOrEmpty()) {
+                                    trySend(SseEvent.Text(fallback.content))
+                                }
+                                fallback.toolCalls?.let { dtos ->
+                                    val assembled = dtos.mapIndexed { i, dto ->
+                                        AssembledToolCall(
+                                            id = dto.id.ifBlank { "call_$i" },
+                                            name = dto.function.name,
+                                            argumentsJson = dto.function.arguments,
+                                        )
+                                    }
+                                    if (assembled.isNotEmpty()) trySend(SseEvent.ToolCallsReady(assembled))
+                                }
+                                if (fallback.content.isNullOrEmpty() && fallback.toolCalls.isNullOrEmpty()) {
+                                    println("[SSE] non-stream fallback failed, raw=${rawFallback.take(400)}")
+                                }
                             } else {
                                 println("[SSE] non-stream fallback failed, raw=${rawFallback.take(400)}")
                             }
@@ -329,12 +459,48 @@ class OpenAiSseClient(
         MessageRole.SYSTEM -> "system"
         MessageRole.USER -> "user"
         MessageRole.ASSISTANT -> "assistant"
+        // 37 轮：工具结果消息（OpenAI role=tool）
+        MessageRole.TOOL -> "tool"
     }
 
     /**
      * 把领域消息转成 wire 格式。纯文本用字符串 content；
      * 带图片（多模态）时用数组 content：[{type:text,text:...},{type:image_url,image_url:{url:data:image/...;base64,...}}]。
+     * 37 轮：带 toolCalls 的助手消息展开为「assistant(tool_calls) + 每个调用的 tool 结果消息」，
+     * TOOL 角色消息直接映射 role=tool——普通消息恒返回单元素列表，非 Agent 路径行为零变化。
      */
+    private fun ChatMessage.toWireDtos(): List<MessageDto> {
+        if (role == MessageRole.TOOL) {
+            return listOf(MessageDto("tool", JsonPrimitive(content), toolCallId = toolCallId))
+        }
+        val base = toWireDto()
+        if (role != MessageRole.ASSISTANT || toolCalls.isEmpty()) {
+            return listOf(base)
+        }
+        val out = mutableListOf(
+            MessageDto(
+                role = "assistant",
+                // content 为空时发空串（OpenAI 允许 assistant.tool_calls 消息 content 为空）
+                content = JsonPrimitive(content),
+                reasoningContent = reasoning?.takeIf { it.isNotBlank() },
+                toolCalls = toolCalls.map { info ->
+                    ToolCallOutDto(
+                        id = info.id,
+                        function = FunctionOutDto(info.name, info.argumentsJson),
+                    )
+                },
+            ),
+        )
+        toolCalls.forEach { info ->
+            out += MessageDto(
+                role = "tool",
+                content = JsonPrimitive(info.result ?: "[工具结果缺失]"),
+                toolCallId = info.id,
+            )
+        }
+        return out
+    }
+
     private fun ChatMessage.toWireDto(): MessageDto {
         val role = role.wireValue()
         if (images.isEmpty()) {
@@ -370,5 +536,12 @@ class OpenAiSseClient(
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         const val DATA_PREFIX = "data:"
         const val DONE_TOKEN = "[DONE]"
+    }
+
+    /** 37 轮：流式工具调用拼装缓存。 */
+    private class ToolCallBuffer {
+        var id: String = ""
+        var name: String = ""
+        val arguments = StringBuilder()
     }
 }

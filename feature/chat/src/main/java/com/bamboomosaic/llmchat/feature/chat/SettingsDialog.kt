@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -93,6 +94,9 @@ fun SettingsDialog(
     onSetTokenSavingLevel: (Int) -> Unit,
     onSetSearchEnabled: (Boolean) -> Unit,
     onSetUserNickname: (String) -> Unit,
+    /** 37 轮：Agent 试点设置。 */
+    onSetAgentEnabled: (Boolean) -> Unit,
+    onSetAgentMaxIterations: (Int) -> Unit,
     onSetCompressSummaryLimit: (Int) -> Unit,
     onSetGlassLevel: (Int) -> Unit,
     onSetTtsEnabled: (Boolean) -> Unit,
@@ -180,6 +184,8 @@ fun SettingsDialog(
                 onSetDefaultModeId = onSetDefaultModeId,
                 onSetContextInjectionEnabled = onSetContextInjectionEnabled,
                 onSetUserNickname = onSetUserNickname,
+                onSetAgentEnabled = onSetAgentEnabled,
+                onSetAgentMaxIterations = onSetAgentMaxIterations,
             )
 
                         SettingsPage.APPEARANCE -> AppearancePage(
@@ -1022,6 +1028,8 @@ private fun PreferencesPage(
     onSetDefaultModeId: (String) -> Unit,
     onSetContextInjectionEnabled: (Boolean) -> Unit,
     onSetUserNickname: (String) -> Unit,
+    onSetAgentEnabled: (Boolean) -> Unit,
+    onSetAgentMaxIterations: (Int) -> Unit,
 ) {
     val s = LocalAppStrings.current
 
@@ -1147,6 +1155,54 @@ private fun PreferencesPage(
             }
         }
     }
+
+    // ===== 37 轮：Agent 试点（实验功能区块）=====
+    Spacer(Modifier.height(16.dp))
+    Text(s.agentSectionTitle, style = MaterialTheme.typography.bodyLarge)
+    Spacer(Modifier.height(8.dp))
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(s.agentEnableLabel, style = MaterialTheme.typography.bodyMedium)
+        Switch(checked = settings.agentEnabled, onCheckedChange = { onSetAgentEnabled(it) })
+    }
+    Text(
+        text = s.agentEnableHint,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(Modifier.height(12.dp))
+    Text(s.agentMaxIterationsLabel, style = MaterialTheme.typography.bodyMedium)
+    Spacer(Modifier.height(4.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(
+            onClick = { onSetAgentMaxIterations((settings.agentMaxIterations - 1).coerceIn(1, 50)) },
+            enabled = settings.agentMaxIterations > 1,
+            contentPadding = PaddingValues(horizontal = 12.dp),
+            modifier = Modifier.width(40.dp),
+        ) { Text("−") }
+        Text(
+            text = "${settings.agentMaxIterations}",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.width(40.dp),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        TextButton(
+            onClick = { onSetAgentMaxIterations((settings.agentMaxIterations + 1).coerceIn(1, 50)) },
+            enabled = settings.agentMaxIterations < 50,
+            contentPadding = PaddingValues(horizontal = 12.dp),
+            modifier = Modifier.width(40.dp),
+        ) { Text("+") }
+    }
+    Text(
+        text = s.agentMaxIterationsHint,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable

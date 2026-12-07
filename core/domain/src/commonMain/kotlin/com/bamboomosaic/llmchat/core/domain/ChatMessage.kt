@@ -1,6 +1,9 @@
 package com.bamboomosaic.llmchat.core.domain
 
-enum class MessageRole { SYSTEM, USER, ASSISTANT }
+// 37 轮（Agent 试点）：新增 TOOL——工具执行结果消息（OpenAI 协议 role=tool）。
+// 仅存在于内存中的请求消息列表（回传模型）；持久化时工具结果并入触发它的助手消息
+// toolCalls 字段，不落独立行（避免分叉树/版本组/导出全链路为 TOOL 角色做适配）。
+enum class MessageRole { SYSTEM, USER, ASSISTANT, TOOL }
 
 data class ChatMessage(
     val role: MessageRole,
@@ -21,4 +24,11 @@ data class ChatMessage(
     val usageId: Long? = null,
     /** 27 轮：父消息 id（消息分叉树）。null=旧数据，按线性逻辑退化处理。 */
     val parentId: Long? = null,
+    // ===== 37 轮（Agent 试点）=====
+    /** 本条助手消息触发的工具调用记录（含执行结果）；空 = 非工具轮。持久化到 messages.tool_calls 列。 */
+    val toolCalls: List<ToolCallInfo> = emptyList(),
+    /** TOOL 角色消息关联的 tool_call id（回传模型时作 tool_call_id）。 */
+    val toolCallId: String? = null,
+    /** Agent 运行说明（达到迭代上限/Token 预算/手动停止），仅展示不入请求。 */
+    val agentNote: String? = null,
 )

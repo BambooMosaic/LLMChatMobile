@@ -138,6 +138,11 @@ data class AppSettings(
     val ttsVoiceQwen: String = "Cherry",
     /** 29 轮：智谱 GLM TTS 音色（预置 tongtong/chuichui…）。 */
     val ttsVoiceGlm: String = "tongtong",
+    // ===== 37 轮（Agent 试点）=====
+    /** Agent 功能总开关（默认关——试点功能，打开后输入栏才出现 Agent 开关）。 */
+    val agentEnabled: Boolean = false,
+    /** Agent 单次任务最大迭代轮次（1~50，默认 15）。 */
+    val agentMaxIterations: Int = 15,
 ) {
     companion object {
         const val DEFAULT_MODEL = "deepseek-flash"
@@ -233,6 +238,13 @@ interface SettingsRepository {
 
     /** 29 轮：智谱 GLM TTS 音色。 */
     suspend fun setTtsVoiceGlm(voiceId: String)
+
+    // ===== 37 轮（Agent 试点）=====
+    /** Agent 功能总开关。 */
+    suspend fun setAgentEnabled(enabled: Boolean)
+
+    /** Agent 单次任务最大迭代轮次（1~50）。 */
+    suspend fun setAgentMaxIterations(value: Int)
 
     /** 28 轮：会话草稿（空串清除）。 */
     suspend fun setDraft(conversationId: String, text: String)

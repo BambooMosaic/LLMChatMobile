@@ -329,6 +329,32 @@ interface AppStrings {
     val glassLevelFrosted: String
     val glassHint: String
 
+    // ===== 37 轮：Agent 试点（工具调用卡片 / 设置项 / 提示）=====
+    /** 输入栏 Agent 开关（三语同形，英文功能名）。 */
+    val agentShort: String
+    /** 设置页「偏好设置」Agent 区块。 */
+    val agentSectionTitle: String
+    val agentEnableLabel: String
+    val agentEnableHint: String
+    val agentMaxIterationsLabel: String
+    val agentMaxIterationsHint: String
+    /** 工具卡片运行态：第 N 轮。 */
+    fun agentRoundLabel(round: Int): String
+    /** 工具卡片状态。 */
+    val agentToolRunning: String
+    val agentToolSuccess: String
+    val agentToolFailed: String
+    /** 工具卡片展开区：参数 / 结果 / 未执行占位。 */
+    val agentToolArgs: String
+    val agentToolResult: String
+    val agentToolNoResult: String
+    /** 手动停止后的运行说明（挂在消息上的 agentNote）。 */
+    val agentStoppedNote: String
+    /** 省钱档位下 Agent 不可用提示。 */
+    val agentTierDisabledHint: String
+    /** 模型不支持工具调用的降级提示（后接原始错误）。 */
+    val agentUnsupportedHint: String
+
     fun thisRound(prompt: Long, completion: Long, total: Long): String =
         String.format(thisRoundFormat, total, prompt, completion)
 
@@ -609,6 +635,24 @@ private val ZhCN = object : AppStrings {
     override val glassLevelTranslucent = "半透明"
     override val glassLevelFrosted = "毛玻璃"
     override val glassHint = "半透明：弹窗与抽屉半透明。毛玻璃：叠加系统背景实时模糊（需 Android 12+ 且系统动画开启；动画关闭、省电模式或部分 ROM 不支持时自动退化为半透明）"
+
+    // ===== 37 轮：Agent 试点 =====
+    override val agentShort = "Agent"
+    override val agentSectionTitle = "Agent 功能（实验）"
+    override val agentEnableLabel = "启用 Agent"
+    override val agentEnableHint = "开启后输入栏出现 Agent 开关：AI 可循环调用模型并使用工具（网页阅读、计算器、时间日历、剪贴板）自动完成任务。需要模型支持 Function Calling（DeepSeek V3.2+、GLM、GPT 等均支持）。"
+    override val agentMaxIterationsLabel = "单次任务最大迭代轮次"
+    override val agentMaxIterationsHint = "每轮「调用模型 + 执行工具」算一轮，到达上限自动停止（防止循环消耗）"
+    override fun agentRoundLabel(round: Int) = "第 $round 轮"
+    override val agentToolRunning = "执行中…"
+    override val agentToolSuccess = "完成"
+    override val agentToolFailed = "失败"
+    override val agentToolArgs = "参数"
+    override val agentToolResult = "结果"
+    override val agentToolNoResult = "（未执行）"
+    override val agentStoppedNote = "已手动停止"
+    override val agentTierDisabledHint = "省 Token「最大 / 终极」档位下 Agent 不可用，请先调低档位"
+    override val agentUnsupportedHint = "当前模型似乎不支持工具调用（Function Calling）。请更换支持该能力的模型，或关闭输入栏的 Agent 开关。"
 }
 
 private val ZhTW = object : AppStrings {
@@ -872,6 +916,24 @@ private val ZhTW = object : AppStrings {
     override val glassLevelTranslucent = "半透明"
     override val glassLevelFrosted = "毛玻璃"
     override val glassHint = "半透明：彈窗與抽屜半透明。毛玻璃：疊加系統背景即時模糊（需 Android 12+ 且系統動畫開啟；動畫關閉、省電模式或部分 ROM 不支援時自動退化為半透明）"
+
+    // ===== 37 輪：Agent 試點 =====
+    override val agentShort = "Agent"
+    override val agentSectionTitle = "Agent 功能（實驗）"
+    override val agentEnableLabel = "啟用 Agent"
+    override val agentEnableHint = "開啟後輸入欄出現 Agent 開關：AI 可循環調用模型並使用工具（網頁閱讀、計算器、時間日曆、剪貼簿）自動完成任務。需要模型支援 Function Calling（DeepSeek V3.2+、GLM、GPT 等均支援）。"
+    override val agentMaxIterationsLabel = "單次任務最大迭代輪次"
+    override val agentMaxIterationsHint = "每輪「調用模型 + 執行工具」算一輪，到達上限自動停止（防止循環消耗）"
+    override fun agentRoundLabel(round: Int) = "第 $round 輪"
+    override val agentToolRunning = "執行中…"
+    override val agentToolSuccess = "完成"
+    override val agentToolFailed = "失敗"
+    override val agentToolArgs = "參數"
+    override val agentToolResult = "結果"
+    override val agentToolNoResult = "（未執行）"
+    override val agentStoppedNote = "已手動停止"
+    override val agentTierDisabledHint = "省 Token「最大 / 終極」檔位下 Agent 不可用，請先調低檔位"
+    override val agentUnsupportedHint = "當前模型似乎不支援工具調用（Function Calling）。請更換支援該能力的模型，或關閉輸入欄的 Agent 開關。"
 }
 
 private val EnUS = object : AppStrings {
@@ -1135,6 +1197,24 @@ private val EnUS = object : AppStrings {
     override val glassLevelTranslucent = "Translucent"
     override val glassLevelFrosted = "Frosted"
     override val glassHint = "Translucent: dialogs and drawer become translucent. Frosted: adds live system background blur (needs Android 12+ with system animations on; degrades to translucent when animations are off, in battery saver, or on ROMs without support)"
+
+    // ===== Round 37: Agent pilot =====
+    override val agentShort = "Agent"
+    override val agentSectionTitle = "Agent (experimental)"
+    override val agentEnableLabel = "Enable Agent"
+    override val agentEnableHint = "When enabled, an Agent switch appears in the input bar: the AI can call the model in a loop and use tools (web reader, calculator, time/calendar, clipboard) to finish tasks automatically. Requires a model with Function Calling (DeepSeek V3.2+, GLM, GPT, etc.)."
+    override val agentMaxIterationsLabel = "Max iterations per task"
+    override val agentMaxIterationsHint = "One \"model call + tool execution\" counts as one iteration; the task stops automatically at the limit (loop protection)"
+    override fun agentRoundLabel(round: Int) = "Round $round"
+    override val agentToolRunning = "Running…"
+    override val agentToolSuccess = "Done"
+    override val agentToolFailed = "Failed"
+    override val agentToolArgs = "Args"
+    override val agentToolResult = "Result"
+    override val agentToolNoResult = "(not executed)"
+    override val agentStoppedNote = "Stopped manually"
+    override val agentTierDisabledHint = "Agent is unavailable at Max/Ultimate token-saving tiers — lower the tier first"
+    override val agentUnsupportedHint = "The current model doesn't seem to support tool calls (Function Calling). Switch to a model that supports it, or turn off the Agent switch in the input bar."
 }
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

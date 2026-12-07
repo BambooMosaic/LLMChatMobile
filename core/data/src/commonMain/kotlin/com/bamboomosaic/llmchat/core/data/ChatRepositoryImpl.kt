@@ -73,6 +73,9 @@ class ChatRepositoryImpl(
                     }
                     // 思考内容通过回调单独送出，不混进正文流
                     is SseEvent.Reasoning -> onReasoning(event.chunk)
+                    // 37 轮：普通聊天路径不使用工具调用与结束原因事件（Agent 引擎自行消费）
+                    is SseEvent.ToolCallsReady -> Unit
+                    is SseEvent.Finished -> Unit
                 }
             },
         )
@@ -129,6 +132,9 @@ class ChatRepositoryImpl(
                     ),
                 )
                 is SseEvent.Reasoning -> Unit
+                // 37 轮：搜索代理不使用工具调用事件
+                is SseEvent.ToolCallsReady -> Unit
+                is SseEvent.Finished -> Unit
             }
         }
         return answer.toString()

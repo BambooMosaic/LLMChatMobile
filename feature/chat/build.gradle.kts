@@ -38,6 +38,8 @@ dependencies {
     implementation(project(":core:network"))
     // 29 轮：一键导出/导入（ChatViewModel 注入 BackupManager）
     implementation(project(":core:data"))
+    // 37 轮：Agent 循环引擎（ChatViewModel 注入 AgentEngine）
+    implementation(project(":core:agent"))
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

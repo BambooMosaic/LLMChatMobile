@@ -37,4 +37,9 @@ data class MessageEntity(
      * 助手回复=触发的用户消息 id。null=27 轮前的旧数据（按线性逻辑退化处理）。
      */
     val parentId: Long? = null,
+    // ===== 37 轮（Agent 试点）=====
+    /** Agent 工具调用记录 JSON（List<ToolCallInfo> 含执行结果）；null = 非工具轮。 */
+    val toolCalls: String? = null,
+    /** Agent 运行说明（迭代上限/Token 预算/手动停止），仅展示不入请求。 */
+    val agentNote: String? = null,
 )

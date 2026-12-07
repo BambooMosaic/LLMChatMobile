@@ -1378,6 +1378,11 @@ class ChatViewModel constructor(
                     }
                     sb.appendLine(msg.content)
                 }
+                // 37 轮：TOOL 角色兜底（桌面端无 Agent，普通数据不会出现）
+                MessageRole.TOOL -> {
+                    sb.appendLine(if (markdown) "### Tool" else "[Tool]")
+                    sb.appendLine(msg.content)
+                }
             }
             sb.appendLine()
         }

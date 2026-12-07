@@ -11,6 +11,8 @@ data class TokenUsageRecord(
     val timestamp: Long,
     /** 20 轮：prompt 中命中缓存的 token 数（非 DeepSeek 系模型为 0）。 */
     val cacheHitTokens: Long = 0,
+    /** 37 轮：深度思考消耗（Agent 引擎聚合写入用；普通路径 DAO 从 SSE Usage 事件直取）。 */
+    val reasoningTokens: Long = 0,
 )
 
 /** 按 model 聚合后的统计（来自 token_stats_models 表）。 */
@@ -71,6 +73,12 @@ interface TokenUsageRepository {
 
     /** 按 model 聚合的统计，供扩展 UI 使用。 */
     fun observeModelStats(): Flow<List<ModelTokenStats>>
+
+    /**
+     * 37 轮（Agent 试点）：写入一条用量记录——Agent 引擎绕过 ChatRepository 直连 SSE，
+     * 每轮 usage 由 VM 聚合后在本轮结束时一次性落一条（usageId 关联才能对上）。
+     */
+    suspend fun recordUsage(record: TokenUsageRecord)
 
     /** 从 [since]（epoch millis）起按本地日期聚合的每日 token 消耗，供柱状图使用。 */
     fun observeDailyTotals(since: Long): Flow<List<DailyTokenStats>>

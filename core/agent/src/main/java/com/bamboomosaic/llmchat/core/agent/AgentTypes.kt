@@ -1,0 +1,82 @@
+package com.bamboomosaic.llmchat.core.agent
+
+import com.bamboomosaic.llmchat.core.domain.ChatMessage
+import com.bamboomosaic.llmchat.core.domain.ToolCallInfo
+
+/**
+ * 37 轮（Agent 试点）：工具接口——每个内置工具实现名称/描述/JSON Schema 参数定义与执行体。
+ * 描述与参数说明会原样发给模型，直接用中文书写（模型侧提示词，非 UI 文案）。
+ */
+interface AgentTool {
+    val name: String
+    val description: String
+
+    /** OpenAI function parameters 的 JSON Schema 字符串。 */
+    val parametersJson: String
+
+    /** 执行工具。必须自身保证不抛异常（失败返回 success=false），结果文本已截断到安全长度。 */
+    suspend fun execute(argsJson: String): ToolExecutionResult
+}
+
+data class ToolExecutionResult(
+    val success: Boolean,
+    val output: String,
+)
+
+/**
+ * Agent 单次任务的入参：连接信息 + 组装好的请求消息（system + 历史，含尾部用户消息）
+ * + 采样参数 + 双重熔断阈值。由 ChatViewModel 从当前配置/设置取值构造。
+ */
+data class AgentRunParams(
+    val baseUrl: String,
+    val apiKey: String,
+    val model: String,
+    val messages: List<ChatMessage>,
+    val thinkingEnabled: Boolean = false,
+    val maxTokens: Int? = null,
+    val temperature: Float? = null,
+    val topP: Float? = null,
+    /** 最大迭代轮次（一次"调模型 → 执行工具"算一轮）。 */
+    val maxIterations: Int = 15,
+    /** 整个任务累计 token 预算（prompt + completion），超出自动停止。 */
+    val tokenBudget: Long = 150_000,
+)
+
+/** 引擎事件流：VM 据此更新流式气泡/工具卡片/用量，Done/Failed 携带落库所需全部数据。 */
+sealed interface AgentEvent {
+    /** 第 round 轮模型调用开始（1 起）。 */
+    data class IterationStart(val round: Int) : AgentEvent
+
+    data class TextDelta(val chunk: String) : AgentEvent
+
+    data class ReasoningDelta(val chunk: String) : AgentEvent
+
+    /** 工具开始执行（call.success == null，卡片转"执行中"态）。 */
+    data class ToolStarted(val call: ToolCallInfo) : AgentEvent
+
+    /** 工具执行完成（result/success 已回填）。 */
+    data class ToolFinished(val call: ToolCallInfo) : AgentEvent
+
+    /** 累计用量更新（整个任务累加，含每轮 prompt/completion）。 */
+    data class UsageUpdate(val promptTokens: Long, val completionTokens: Long) : AgentEvent
+
+    /** 正常结束（模型给出最终回答，或熔断停止）。 [note] 非空 = 因熔断停止的说明。 */
+    data class Done(
+        val text: String,
+        val reasoning: String,
+        val calls: List<ToolCallInfo>,
+        val note: String?,
+        val promptTokens: Long,
+        val completionTokens: Long,
+    ) : AgentEvent
+
+    /** 模型调用失败（重试耗尽）。携带全部中间产物供 VM 落库。 */
+    data class Failed(
+        val message: String,
+        val text: String,
+        val reasoning: String,
+        val calls: List<ToolCallInfo>,
+        val promptTokens: Long,
+        val completionTokens: Long,
+    ) : AgentEvent
+}
