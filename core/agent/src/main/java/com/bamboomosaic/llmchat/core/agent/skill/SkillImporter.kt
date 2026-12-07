@@ -11,7 +11,7 @@ package com.bamboomosaic.llmchat.core.agent.skill
  * id 规则：`import_` + name 转小写、空白转下划线、去文件名非法字符、截 40 字符；
  * 规整后为空则用 fallbackName 走同一规则；仍为空则用正文内容哈希兜底（保证可写文件名）。
  *
- * 解析失败（正文与最终 name 全空）返回 null。附加提示词超 8000 字符截断；
+ * 解析失败（空文件/纯空白文件，或正文与最终 name 全空）返回 null。附加提示词超 8000 字符截断；
  * allowed-tools 为空串/缺失 → null（全部工具）。
  */
 object SkillImporter {
@@ -29,6 +29,9 @@ object SkillImporter {
     fun parse(text: String, fallbackName: String): AgentSkill? {
         // 统一换行符，避免 CRLF 干扰行解析
         val normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+        // 空文件/纯空白文件：无 frontmatter 无正文，直接判失败（不能靠 fallbackName 撑场——
+        // 否则导入一个空文件会报「已导入」并产生一条空提示词的僵尸技能；39 轮验证发现修正）
+        if (normalized.isBlank()) return null
         val lines = normalized.split('\n')
 
         var name = ""
