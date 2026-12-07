@@ -191,38 +191,84 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
         )
     }
 
-    // 39 轮：技能选择弹窗（智能体模式输入栏「技能」按钮）——列表 + ✓ 选中标记 + 描述，
-    // 技能名/描述按界面语言取 BuiltInSkills 三语字段
+    // 39 轮：技能选择弹窗（智能体模式输入栏「技能」按钮）——内置 + 导入条目，✓ 选中 + 描述，
+    // 导入条目（deletable）带「删除」文字按钮；底部固定「导入技能（.md）」入口（SAF OpenDocument）
+    val skillUiScope = rememberCoroutineScope()
+    val importSkillLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) skillUiScope.launch {
+            val ok = viewModel.importSkill(uri)
+            android.widget.Toast.makeText(
+                screenContext,
+                if (ok) s.skillImported else s.skillImportFailed,
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
     if (showSkillPicker) {
-        val skills = skillSelection.all
-        val uiLanguage = settings.language
+        val entries = skillSelection.all
         GlassAlertDialog(
             onDismissRequest = { showSkillPicker = false },
             title = { Text(s.skillPickerTitle) },
             text = {
                 Column {
-                    skills.forEach { skill ->
-                        TextButton(
-                            onClick = {
-                                viewModel.selectSkill(skill.id)
-                                showSkillPicker = false
-                            },
+                    entries.forEach { entry ->
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                Text(
-                                    text = (if (skill.id == skillSelection.selectedId) "✓ " else "") +
-                                        skill.label(uiLanguage),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    text = skill.description(uiLanguage),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                            TextButton(
+                                onClick = {
+                                    viewModel.selectSkill(entry.id)
+                                    showSkillPicker = false
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text = (if (entry.id == skillSelection.selectedId) "✓ " else "") +
+                                            entry.label,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = entry.description,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            // 43 轮：导入技能可删（文件不可恢复，直接删 + toast「已删除」）
+                            if (entry.deletable) {
+                                TextButton(onClick = {
+                                    viewModel.deleteImportedSkill(entry.id)
+                                    android.widget.Toast.makeText(
+                                        screenContext,
+                                        s.skillDeleted,
+                                        android.widget.Toast.LENGTH_SHORT,
+                                    ).show()
+                                }) {
+                                    Text(
+                                        text = s.skillDelete,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
                             }
                         }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    TextButton(
+                        onClick = {
+                            importSkillLauncher.launch(arrayOf("text/markdown", "text/plain"))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "+ " + s.skillImportButton,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
                     }
                 }
             },
@@ -232,7 +278,7 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             },
         )
     }
-    // 打开技能弹窗时刷新快照（当前选中 = 会话绑定 > 全局默认 > default）
+    // 打开技能弹窗时刷新快照（内置+导入条目；当前选中 = 会话绑定 > 全局默认 > default）
     LaunchedEffect(showSkillPicker) {
         if (showSkillPicker) viewModel.refreshSkillSelection()
     }

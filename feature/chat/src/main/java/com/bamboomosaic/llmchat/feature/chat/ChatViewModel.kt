@@ -417,21 +417,42 @@ class ChatViewModel @Inject constructor(
     }
 
     // ===== 39 轮：智能体内置技能（模式同工作区：会话绑定 > 全局默认 > default）=====
+    // ===== 43 轮：导入通用 Skill（SKILL.md）——内置 + 导入合并注册表 =====
 
-    /** 技能选择弹窗的 UI 快照：全部内置技能 + 当前选中 id。 */
+    /**
+     * 技能选择弹窗条目模型：内置技能 label/description 按界面语言取三语字段；
+     * 导入技能直接用其单语 name/description。[deletable] = 导入技能（可删除文件）。
+     */
+    data class SkillEntry(
+        val id: String,
+        val label: String,
+        val description: String,
+        val deletable: Boolean,
+    )
+
+    /** 技能选择弹窗的 UI 快照：内置 + 导入技能条目 + 当前选中 id。 */
     data class SkillSelection(
-        val all: List<com.bamboomosaic.llmchat.core.agent.skill.AgentSkill>,
+        val all: List<SkillEntry>,
         val selectedId: String,
     )
 
     private val _skillSelection = MutableStateFlow(
-        SkillSelection(com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.ALL, com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.DEFAULT_ID),
+        SkillSelection(emptyList(), com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.DEFAULT_ID),
     )
     val skillSelection: StateFlow<SkillSelection> = _skillSelection.asStateFlow()
 
-    /** 打开技能选择弹窗前调用：读当前会话绑定 → 全局默认 → default（任一步异常按缺省处理）。 */
+    /** 打开技能选择弹窗前调用：扫描导入目录 + 读当前会话绑定 → 全局默认 → default。 */
     fun refreshSkillSelection() {
         viewModelScope.launch {
+            val language = settings.value.language
+            val entries = buildList {
+                com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.ALL.forEach {
+                    add(SkillEntry(it.id, it.label(language), it.description(language), deletable = false))
+                }
+                importedSkills().forEach {
+                    add(SkillEntry(it.id, it.nameZhCN, it.descZhCN, deletable = true))
+                }
+            }
             val bound = runCatching {
                 settingsRepository.observeAgentSkillFor(_currentConversationId.value).first()
             }.getOrNull()
@@ -441,10 +462,7 @@ class ChatViewModel @Inject constructor(
             val selected = bound?.takeIf { it.isNotBlank() }
                 ?: global?.takeIf { it.isNotBlank() }
                 ?: com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.DEFAULT_ID
-            _skillSelection.value = SkillSelection(
-                com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.ALL,
-                selected,
-            )
+            _skillSelection.value = SkillSelection(entries, selected)
         }
     }
 
@@ -457,6 +475,104 @@ class ChatViewModel @Inject constructor(
             }
             refreshSkillSelection()
         }
+    }
+
+    // ===== 43 轮：导入技能存储（filesDir/skills/<id>.md，应用私有卸载即清，无需迁移）=====
+
+    /** 导入技能目录。 */
+    private fun skillsDir() = java.io.File(appContext.filesDir, "skills")
+
+    /** 扫描导入目录逐个解析（原样保存的 SKILL.md 文本）；坏文件跳过。 */
+    suspend fun importedSkills(): List<com.bamboomosaic.llmchat.core.agent.skill.AgentSkill> =
+        withContext(Dispatchers.IO) {
+            val dir = skillsDir()
+            if (!dir.isDirectory) return@withContext emptyList()
+            dir.listFiles { f -> f.isFile && f.name.endsWith(".md") }
+                ?.mapNotNull { file ->
+                    runCatching {
+                        com.bamboomosaic.llmchat.core.agent.skill.SkillImporter.parse(
+                            file.readText(),
+                            fallbackName = file.name.removeSuffix(".md"),
+                        )
+                    }.getOrNull()
+                }
+                ?.sortedBy { it.id }
+                .orEmpty()
+        }
+
+    /**
+     * 导入技能：contentResolver 读文本 → parse → 以 `<id>.md` 原样保存（重名 id 覆盖）→
+     * 刷新弹窗快照；读不到或解析失败返回 false（UI 就地 Toast）。
+     * suspend：由 UI 在协程中调用并按返回值提示，磁盘 IO 在 Dispatchers.IO。
+     */
+    suspend fun importSkill(uri: android.net.Uri): Boolean = withContext(Dispatchers.IO) {
+        val text = runCatching {
+            appContext.contentResolver.openInputStream(uri)?.use { input ->
+                input.readBytes().toString(Charsets.UTF_8)
+            }
+        }.getOrNull() ?: return@withContext false
+        // 用所选文件名（去扩展名）做 fallbackName；读不到显示名时兜底「imported」
+        val fallbackName = queryDisplayName(uri)
+            ?.removeSuffix(".md")?.removeSuffix(".txt")
+            ?.trim()?.ifBlank { null }
+            ?: "imported"
+        val skill = com.bamboomosaic.llmchat.core.agent.skill.SkillImporter.parse(text, fallbackName)
+            ?: return@withContext false
+        val saved = runCatching {
+            skillsDir().mkdirs()
+            java.io.File(skillsDir(), skill.id + ".md").writeText(text)
+        }.isSuccess
+        if (!saved) return@withContext false
+        refreshSkillSelection()
+        true
+    }
+
+    /** 查 SAF 所选文件的显示名（OpenableColumns.DISPLAY_NAME）；查询失败返回 null。 */
+    private fun queryDisplayName(uri: android.net.Uri): String? = runCatching {
+        appContext.contentResolver.query(
+            uri,
+            arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+            null, null, null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull()
+
+    /**
+     * 删除导入技能文件（导入文件不可恢复，UI 直接删 + toast「已删除」）；
+     * 当前会话绑定或全局默认指向该 id 时重置为 default，并刷新弹窗快照。
+     */
+    fun deleteImportedSkill(id: String) {
+        viewModelScope.launch {
+            // 防路径穿越：只接受纯文件名片段（无分隔符、无 ..）
+            val safeId = id.isNotBlank() && !id.contains('/') && !id.contains('\\') &&
+                !id.contains("..") && java.io.File(id).name == id
+            if (safeId) {
+                withContext(Dispatchers.IO) {
+                    runCatching { java.io.File(skillsDir(), "$id.md").delete() }
+                }
+            }
+            runCatching {
+                if (settingsRepository.observeAgentSkillFor(_currentConversationId.value).first() == id) {
+                    settingsRepository.setAgentSkillFor(
+                        _currentConversationId.value,
+                        com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.DEFAULT_ID,
+                    )
+                }
+                if (settingsRepository.observeAgentSkill().first() == id) {
+                    settingsRepository.setAgentSkill(com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.DEFAULT_ID)
+                }
+            }
+            refreshSkillSelection()
+        }
+    }
+
+    /** 合并注册表查找：内置 → 导入列表 → 回退 default（沿用 find 语义：永不返回 null）。 */
+    private suspend fun findSkill(id: String?): com.bamboomosaic.llmchat.core.agent.skill.AgentSkill {
+        if (id.isNullOrBlank()) return com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.DEFAULT
+        return com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.ALL.firstOrNull { it.id == id }
+            ?: importedSkills().firstOrNull { it.id == id }
+            ?: com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.DEFAULT
     }
 
     /**
@@ -475,13 +591,14 @@ class ChatViewModel @Inject constructor(
             val id = bound?.takeIf { it.isNotBlank() }
                 ?: global.takeIf { it.isNotBlank() }
                 ?: com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.DEFAULT_ID
-            val skill = com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.find(id)
+            // 43 轮：合并注册表（内置 + 导入）查找，与 resolveAgentSkill 同口径
+            val skill = findSkill(id)
             if (skill.id == com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.DEFAULT_ID) ""
             else skill.label(currentSettings.language)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
     }
 
-    /** 解析当前会话生效技能（绑定 > 全局默认 > default）；任何读取异常回退 default（find 自带容错）。 */
+    /** 解析当前会话生效技能（绑定 > 全局默认 > default）；43 轮起走合并注册表（内置+导入），异常回退 default。 */
     private suspend fun resolveAgentSkill(): com.bamboomosaic.llmchat.core.agent.skill.AgentSkill {
         val bound = runCatching {
             settingsRepository.observeAgentSkillFor(_currentConversationId.value).first()
@@ -492,7 +609,7 @@ class ChatViewModel @Inject constructor(
         val id = bound?.takeIf { it.isNotBlank() }
             ?: global?.takeIf { it.isNotBlank() }
             ?: com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.DEFAULT_ID
-        return runCatching { com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.find(id) }
+        return runCatching { findSkill(id) }
             .getOrDefault(com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.DEFAULT)
     }
 
