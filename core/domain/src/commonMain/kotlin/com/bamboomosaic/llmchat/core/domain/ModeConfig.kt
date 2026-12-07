@@ -38,6 +38,8 @@ data class ModeConfig(
         const val LEGACY = "legacy"
         const val SAVING = "saving"
         const val DS_WEB = "ds_web"
+        // 37 轮：智能体模式——独立入口（模式弹窗「智能体」标签），循环工具调用 + 工作区文件
+        const val AGENT = "agent"
     }
 }
 
@@ -72,6 +74,22 @@ object ChatModes {
 
     /** 全部内置模式（8 条，文案三语完整）。 */
     val all: List<ModeConfig> = listOf(
+        // 37 轮：智能体模式——只经模式弹窗「智能体」标签进入（对话标签的模式列表会过滤掉它）
+        ModeConfig(
+            modeId = ModeConfig.AGENT,
+            temperature = 0.3f,
+            topP = 0.6f,
+            strings = ModeStrings(
+                modeName = "智能体",
+                description = "自主调用工具完成任务：工作区写代码、联网搜索、读取网页",
+                builtinPrompt = "你是智能体模式下的任务执行助手，擅长编程与开发任务。" +
+                    "把生成的代码与文件写入工作区（不要只贴在回答里）；" +
+                    "回答中的代码用带语言标识的 Markdown 代码块展示；" +
+                    "需要实时信息时先联网搜索、需要网页内容时先读取网页，禁止编造工具结果；" +
+                    "复杂任务先拆解规划再逐步执行，完成后简述做了什么。",
+                userPromptPlaceholder = "可选：补充任务背景、技术栈、代码规范等",
+            ),
+        ),
         ModeConfig(
             modeId = ModeConfig.CHAT,
             temperature = 0.6f,
@@ -215,6 +233,16 @@ object ChatModes {
 
     /** 繁体中文文案表。 */
     private fun localizedZhTw(modeId: String): ModeStrings? = when (modeId) {
+        ModeConfig.AGENT -> ModeStrings(
+            modeName = "智能體",
+            description = "自主調用工具完成任務：工作區寫代碼、聯網搜尋、讀取網頁",
+            builtinPrompt = "你是智能體模式下的任務執行助手，擅長編程與開發任務。" +
+                "把生成的代碼與檔案寫入工作區（不要只貼在回答裡）；" +
+                "回答中的代碼用帶語言標識的 Markdown 代碼塊展示；" +
+                "需要即時資訊時先聯網搜尋、需要網頁內容時先讀取網頁，禁止編造工具結果；" +
+                "複雜任務先拆解規劃再逐步執行，完成後簡述做了什麼。",
+            userPromptPlaceholder = "可選：補充任務背景、技術棧、代碼規範等",
+        )
         ModeConfig.CHAT -> ModeStrings(
             modeName = "聊天模式",
             description = "日常問答、翻譯、簡單出主意，輕鬆對話",
@@ -286,6 +314,17 @@ object ChatModes {
 
     /** 英文文案表。 */
     private fun localizedEn(modeId: String): ModeStrings? = when (modeId) {
+        ModeConfig.AGENT -> ModeStrings(
+            modeName = "Agent",
+            description = "Autonomous tool use: workspace coding, web search, page reading",
+            builtinPrompt = "You are a task-executing assistant in Agent mode, specialized in " +
+                "programming and development work. Write generated code and files into the " +
+                "workspace (do not just paste them in the reply); show code in Markdown blocks " +
+                "with language tags; search the web first when real-time information is needed " +
+                "and read pages before citing them — never fabricate tool results; break complex " +
+                "tasks into steps, then summarize what was done.",
+            userPromptPlaceholder = "Optional: task background, tech stack, coding standards",
+        )
         ModeConfig.CHAT -> ModeStrings(
             modeName = "Chat",
             description = "Everyday Q&A, translation and quick ideas — easy conversation",

@@ -75,6 +75,8 @@ class SettingsStore(
     // 37 轮：Agent 试点——总开关 + 最大迭代轮次
     private val agentEnabledKey = booleanPreferencesKey("agent_enabled")
     private val agentMaxIterationsKey = intPreferencesKey("agent_max_iterations")
+    // 37 轮：智能体工作区——全局默认 + 会话级绑定（agent_ws_conv_<id>，不新增数据库迁移）
+    private val agentWorkspaceKey = stringPreferencesKey("agent_workspace")
 
     override fun observeSettings(): Flow<AppSettings> = dataStore.data.map { prefs ->
         val language = AppLanguage.fromTag(prefs[languageKey])
@@ -312,6 +314,28 @@ class SettingsStore(
     /** Agent 单次任务最大迭代轮次（1~50）。 */
     override suspend fun setAgentMaxIterations(value: Int) {
         dataStore.edit { it[agentMaxIterationsKey] = value.coerceIn(1, 50) }
+    }
+
+    // ===== 37 轮：智能体工作区 =====
+
+    override fun observeAgentWorkspace(): Flow<String> = dataStore.data.map { prefs ->
+        prefs[agentWorkspaceKey].orEmpty()
+    }
+
+    override suspend fun setAgentWorkspace(name: String) {
+        dataStore.edit { it[agentWorkspaceKey] = name }
+    }
+
+    override fun observeAgentWorkspaceFor(conversationId: String): Flow<String?> =
+        dataStore.data.map { prefs ->
+            prefs[stringPreferencesKey("agent_ws_conv_" + conversationId)]
+        }
+
+    override suspend fun setAgentWorkspaceFor(conversationId: String, name: String?) {
+        dataStore.edit { prefs ->
+            val key = stringPreferencesKey("agent_ws_conv_" + conversationId)
+            if (name.isNullOrBlank()) prefs.remove(key) else prefs[key] = name
+        }
     }
 
     /** 28 轮：会话草稿（空串 = 清除键）。 */

@@ -246,6 +246,18 @@ interface SettingsRepository {
     /** Agent 单次任务最大迭代轮次（1~50）。 */
     suspend fun setAgentMaxIterations(value: Int)
 
+    // ===== 37 轮：智能体工作区 =====
+    /** 全局默认工作区名（空 = 尚未创建，首次使用智能体时自动建「工作区1」）。 */
+    fun observeAgentWorkspace(): kotlinx.coroutines.flow.Flow<String>
+
+    suspend fun setAgentWorkspace(name: String)
+
+    /** 会话绑定的工作区名流（null = 未绑定，回退全局默认）。 */
+    fun observeAgentWorkspaceFor(conversationId: String): kotlinx.coroutines.flow.Flow<String?>
+
+    /** 绑定/改绑会话的工作区；name = null 清除绑定。 */
+    suspend fun setAgentWorkspaceFor(conversationId: String, name: String?)
+
     /** 28 轮：会话草稿（空串清除）。 */
     suspend fun setDraft(conversationId: String, text: String)
 

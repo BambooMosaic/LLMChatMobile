@@ -4,6 +4,17 @@ import com.bamboomosaic.llmchat.core.domain.ChatMessage
 import com.bamboomosaic.llmchat.core.domain.ToolCallInfo
 
 /**
+ * 37 轮：工具执行上下文——工作区根目录（文件工具的唯一可及范围，防越权）+
+ * 会话 id（联网搜索等需要归属 token 用量的工具使用）。
+ */
+data class ToolContext(
+    /** 当前工作区绝对路径；null = 会话未绑定工作区（文件工具返回错误提示）。 */
+    val workspaceRoot: String?,
+    /** 归属会话 id（token 统计用）。 */
+    val sessionId: String,
+)
+
+/**
  * 37 轮（Agent 试点）：工具接口——每个内置工具实现名称/描述/JSON Schema 参数定义与执行体。
  * 描述与参数说明会原样发给模型，直接用中文书写（模型侧提示词，非 UI 文案）。
  */
@@ -14,8 +25,11 @@ interface AgentTool {
     /** OpenAI function parameters 的 JSON Schema 字符串。 */
     val parametersJson: String
 
-    /** 执行工具。必须自身保证不抛异常（失败返回 success=false），结果文本已截断到安全长度。 */
-    suspend fun execute(argsJson: String): ToolExecutionResult
+    /**
+     * 执行工具。必须自身保证不抛异常（失败返回 success=false），结果文本已截断到安全长度。
+     * [context] 提供工作区边界与会话归属。
+     */
+    suspend fun execute(argsJson: String, context: ToolContext): ToolExecutionResult
 }
 
 data class ToolExecutionResult(
@@ -32,7 +46,8 @@ data class AgentRunParams(
     val apiKey: String,
     val model: String,
     val messages: List<ChatMessage>,
-    val thinkingEnabled: Boolean = false,
+    /** 智能体模式强制开启深度思考（37 轮策略：用户不可在该模式关闭）。 */
+    val thinkingEnabled: Boolean = true,
     val maxTokens: Int? = null,
     val temperature: Float? = null,
     val topP: Float? = null,
@@ -40,6 +55,10 @@ data class AgentRunParams(
     val maxIterations: Int = 15,
     /** 整个任务累计 token 预算（prompt + completion），超出自动停止。 */
     val tokenBudget: Long = 150_000,
+    /** 工作区根目录（文件工具边界）；null = 未绑定。 */
+    val workspaceRoot: String? = null,
+    /** 归属会话 id（token 用量统计）。 */
+    val sessionId: String = "",
 )
 
 /** 引擎事件流：VM 据此更新流式气泡/工具卡片/用量，Done/Failed 携带落库所需全部数据。 */

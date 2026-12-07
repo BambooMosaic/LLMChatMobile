@@ -172,7 +172,11 @@ class AgentEngine @Inject constructor(
                 }
 
                 emit(AgentEvent.ToolStarted(ToolCallInfo(call.id, call.name, call.argumentsJson)))
-                val result = toolRegistry.execute(call.name, call.argumentsJson)
+                val result = toolRegistry.execute(
+                    call.name,
+                    call.argumentsJson,
+                    ToolContext(workspaceRoot = params.workspaceRoot, sessionId = params.sessionId),
+                )
                 val info = ToolCallInfo(
                     id = call.id,
                     name = call.name,
@@ -246,10 +250,14 @@ class AgentEngine @Inject constructor(
         const val MAX_TOOL_RESULT_CHARS = 6000
 
         /** Agent 行为说明（追加在 system 提示词末尾；中文与现有提示词体系一致）。 */
-        const val AGENT_PREAMBLE = "\n\n[Agent 模式说明] 你现在处于 Agent 模式，可以使用提供的工具完成任务。" +
-            "需要实时信息、外部内容或计算时，必须调用工具获取真实结果，严禁编造工具返回内容；" +
-            "可以一次声明多个工具调用；拿到结果后继续推理；" +
-            "完成全部工作后用简洁的 Markdown 输出最终回答（工具已获得的信息无需重复罗列全过程）。"
+        const val AGENT_PREAMBLE = "\n\n[智能体模式说明] 你现在处于智能体模式，可使用的工具：" +
+            "web_search（联网搜索，DeepSeek 代理）、web_read（读取网页正文）、" +
+            "create_file / write_file / read_file / list_files / delete_file（工作区文件操作，只能访问当前工作区）。" +
+            "规则：写代码/开发类任务必须把文件真实写入工作区（write_file/create_file），不要只贴在回答里；" +
+            "回答中的代码用带语言标识的 Markdown 代码块展示；" +
+            "需要实时信息先 web_search、需要网页内容先 web_read，严禁编造工具结果；" +
+            "可以一次声明多个相互独立的工具调用；拿到结果后继续推理；" +
+            "全部工作完成后用简洁的 Markdown 输出最终回答并简述改动。"
 
         /** 重复调用时附在复用结果后提醒模型停止循环。 */
         const val DUPLICATE_CALL_NOTICE =

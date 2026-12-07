@@ -27,11 +27,11 @@ class ToolRegistry(private val tools: List<AgentTool>) {
     fun specs(): List<com.bamboomosaic.llmchat.core.network.ToolSpec> = specs
 
     /** 按名执行；未知工具名不抛异常（失败文本回传给模型自行调整）。 */
-    suspend fun execute(name: String, argsJson: String): ToolExecutionResult =
+    suspend fun execute(name: String, argsJson: String, context: ToolContext): ToolExecutionResult =
         withContext(Dispatchers.IO) {
             val tool = byName[name]
                 ?: return@withContext ToolExecutionResult(false, "未知工具：$name（可用工具：${byName.keys.joinToString("、")}）")
-            runCatching { tool.execute(argsJson) }
+            runCatching { tool.execute(argsJson, context) }
                 .getOrElse { ToolExecutionResult(false, "工具执行异常：${it.message ?: it.javaClass.simpleName}") }
         }
 

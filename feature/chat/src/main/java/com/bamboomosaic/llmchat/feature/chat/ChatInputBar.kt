@@ -74,10 +74,15 @@ fun ChatInputBar(
     searchEnabled: Boolean = false,
     searchSupported: Boolean = false,
     onToggleSearch: (Boolean) -> Unit = {},
-    /** 37 轮：Agent 开关（设置总开关开启才显示；生成中不可切换）。 */
-    agentSupported: Boolean = false,
-    agentActive: Boolean = false,
-    onToggleAgent: (Boolean) -> Unit = {},
+    // ===== 37 轮：智能体模式布局 =====
+    /** true = 智能体模式会话：底部功能栏切换为 模型/智能体/技能/工作区/上传（无搜索、思考 chip）。 */
+    isAgentMode: Boolean = false,
+    /** 当前会话绑定的工作区名（智能体模式显示在右下按钮上）。 */
+    workspaceName: String = "",
+    /** 点「技能」按钮：本轮仅预留占位（onOpenModeEditor 复用既有参数，= 打开模式选择弹窗）。 */
+    onSkillPlaceholder: () -> Unit = {},
+    /** 点「工作区」按钮打开选择/新建弹窗。 */
+    onOpenWorkspacePicker: () -> Unit = {},
     currentModel: String,
     currentConfigId: Long = 0,
     modelConfigs: List<ApiConfig>,
@@ -410,6 +415,37 @@ fun ChatInputBar(
                         }
                     }
 
+                    // 2. 智能体模式：智能体（打开模式选择弹窗）+ 技能（占位）按钮在左，替代对话模式按钮
+                    if (isAgentMode) {
+                        TextButton(
+                            onClick = onOpenModeEditor,
+                            colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+                                contentColor = MaterialTheme.colorScheme.primary,
+                            ),
+                            modifier = Modifier.height(24.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) {
+                            Text(
+                                text = s.agentShort,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                            )
+                        }
+                        TextButton(
+                            onClick = onSkillPlaceholder,
+                            colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
+                            modifier = Modifier.height(24.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) {
+                            Text(
+                                text = s.agentSkillLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                            )
+                        }
+                    } else {
                     // 2. 模式按钮（显示当前会话模式名；首条消息后置灰，18 轮起点击改为只读预览）
                     Box {
                         TextButton(
@@ -429,6 +465,7 @@ fun ChatInputBar(
                             )
                         }
                     }
+                    } // !isAgentMode（对话模式按钮）
 
                     Spacer(Modifier.weight(1f))
 
@@ -467,39 +504,49 @@ fun ChatInputBar(
                         Spacer(Modifier.width(6.dp))
                     }
 
-                    // 2.5 Agent 开关（37 轮：设置总开关打开才显示）
-                    if (agentSupported) {
+                    if (isAgentMode) {
+                        // ===== 37 轮：智能体模式右侧——工作区选择（左侧 智能体/技能 已替代模式按钮）=====
+                        TextButton(
+                            onClick = onOpenWorkspacePicker,
+                            colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
+                            modifier = Modifier.height(24.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) {
+                            Text(
+                                text = "${s.agentWorkspaceLabel} ${workspaceName.ifBlank { "1" }}",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        Spacer(Modifier.width(2.dp))
+                    } else {
+                        // ===== 对话模式功能栏（原样：搜索 / 思考 chip）=====
+                        // 3. 联网搜索开关（仅 DeepSeek 支持时可用）
                         FilterChip(
-                            selected = agentActive,
-                            onClick = { onToggleAgent(!agentActive) },
+                            selected = searchEnabled,
+                            onClick = { onToggleSearch(!searchEnabled) },
+                            enabled = searchSupported,
                             modifier = Modifier,
-                            label = { Text(s.agentShort, style = MaterialTheme.typography.labelSmall) },
+                            label = { Text(s.searchShort, style = MaterialTheme.typography.labelSmall) },
+                        )
+
+                        Spacer(Modifier.width(2.dp))
+
+                        // 4. 深度思考开关
+                        FilterChip(
+                            selected = thinkingEnabled,
+                            onClick = { onToggleThinking(!thinkingEnabled) },
+                            enabled = thinkingSupported,
+                            modifier = Modifier,
+                            label = { Text(s.thinkingShort, style = MaterialTheme.typography.labelSmall) },
                         )
 
                         Spacer(Modifier.width(2.dp))
                     }
-
-                    // 3. 联网搜索开关（仅 DeepSeek 支持时可用）
-                    FilterChip(
-                        selected = searchEnabled,
-                        onClick = { onToggleSearch(!searchEnabled) },
-                        enabled = searchSupported,
-                        modifier = Modifier,
-                        label = { Text(s.searchShort, style = MaterialTheme.typography.labelSmall) },
-                    )
-
-                    Spacer(Modifier.width(2.dp))
-
-                    // 4. 深度思考开关
-                    FilterChip(
-                        selected = thinkingEnabled,
-                        onClick = { onToggleThinking(!thinkingEnabled) },
-                        enabled = thinkingSupported,
-                        modifier = Modifier,
-                        label = { Text(s.thinkingShort, style = MaterialTheme.typography.labelSmall) },
-                    )
-
-                    Spacer(Modifier.width(2.dp))
 
                     // 5. 上传按钮（沿用 📎 emoji，点击弹出菜单选图片/文件）
                     Box {

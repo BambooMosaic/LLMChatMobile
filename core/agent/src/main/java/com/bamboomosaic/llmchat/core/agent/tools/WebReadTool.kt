@@ -28,7 +28,7 @@ class WebReadTool : AgentTool {
         .followSslRedirects(true)
         .build()
 
-    override suspend fun execute(argsJson: String): ToolExecutionResult {
+    override suspend fun execute(argsJson: String, context: com.bamboomosaic.llmchat.core.agent.ToolContext): ToolExecutionResult {
         val url = try {
             val obj = Json.parseToJsonElement(argsJson) as? JsonObject
                 ?: return ToolExecutionResult(false, "参数不是 JSON 对象")

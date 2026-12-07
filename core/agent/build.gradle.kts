@@ -34,6 +34,8 @@ dependencies {
     implementation(project(":core:domain"))
     // 引擎直接消费 OpenAiSseClient 的 SseEvent 流（含 tool_calls 拼装结果）
     implementation(project(":core:network"))
+    // 37 轮：web_search 工具复用 ChatRepository.searchProxy（DeepSeek 搜索代理）与 ConfigRepository
+    implementation(project(":core:data"))
     implementation(libs.squareup.okhttp)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)

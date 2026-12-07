@@ -2,11 +2,15 @@ package com.bamboomosaic.llmchat.core.agent.di
 
 import android.content.Context
 import com.bamboomosaic.llmchat.core.agent.ToolRegistry
-import com.bamboomosaic.llmchat.core.agent.tools.ClipboardReadTool
-import com.bamboomosaic.llmchat.core.agent.tools.ClipboardWriteTool
-import com.bamboomosaic.llmchat.core.agent.tools.CalculatorTool
-import com.bamboomosaic.llmchat.core.agent.tools.DateTimeTool
+import com.bamboomosaic.llmchat.core.agent.tools.CreateFileTool
+import com.bamboomosaic.llmchat.core.agent.tools.DeleteFileTool
+import com.bamboomosaic.llmchat.core.agent.tools.ListFilesTool
+import com.bamboomosaic.llmchat.core.agent.tools.ReadFileTool
 import com.bamboomosaic.llmchat.core.agent.tools.WebReadTool
+import com.bamboomosaic.llmchat.core.agent.tools.WebSearchTool
+import com.bamboomosaic.llmchat.core.agent.tools.WriteFileTool
+import com.bamboomosaic.llmchat.core.domain.ChatRepository
+import com.bamboomosaic.llmchat.core.domain.ConfigRepository
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -15,8 +19,9 @@ import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
 
 /**
- * 37 轮（Agent 试点）：Agent 模块装配。AgentEngine 用 @Inject 构造（SseClient 由
- * core:data 的 RepositoryModule 提供）；工具注册表需要 Context（剪贴板），显式 @Provides。
+ * 37 轮：Agent 模块装配。AgentEngine 用 @Inject 构造（SseClient 由 core:data 的
+ * RepositoryModule 提供）；工具注册表显式 @Provides——web_search 需要 ChatRepository
+ * （DeepSeek 搜索代理）与 ConfigRepository（取 DeepSeek 配置）。
  */
 @Module
 @InstallIn(SingletonComponent::class)
@@ -24,13 +29,19 @@ object AgentModule {
 
     @Provides
     @Singleton
-    fun provideToolRegistry(@ApplicationContext context: Context): ToolRegistry = ToolRegistry(
+    fun provideToolRegistry(
+        @ApplicationContext context: Context,
+        chatRepository: ChatRepository,
+        configRepository: ConfigRepository,
+    ): ToolRegistry = ToolRegistry(
         listOf(
+            WebSearchTool(chatRepository, configRepository),
             WebReadTool(),
-            CalculatorTool(),
-            DateTimeTool(),
-            ClipboardReadTool(context),
-            ClipboardWriteTool(context),
+            CreateFileTool(),
+            WriteFileTool(),
+            ReadFileTool(),
+            ListFilesTool(),
+            DeleteFileTool(),
         ),
     )
 }

@@ -121,8 +121,10 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     val isFirstLaunch by viewModel.isFirstLaunch.collectAsState()
     val isGenerating by viewModel.isGenerating.collectAsState()
     val pendingImages by viewModel.pendingImages.collectAsState()
-    // 37 轮：Agent 会话内开关状态
-    val agentActive by viewModel.agentActive.collectAsState()
+    // 37 轮：智能体模式——会话绑定的工作区名（输入栏右下显示）+ 工作区选择弹窗
+    val agentWorkspace by viewModel.agentWorkspaceName.collectAsState()
+    val workspaceSelection by viewModel.workspaceSelection.collectAsState()
+    var showWorkspacePicker by remember { mutableStateOf(false) }
 
     // 34 轮：rememberSaveable——旋转/折叠屏展开重建 Activity 时正在输入的文字不再丢失
     var input by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
@@ -134,6 +136,54 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     var showNewChatModeDialog by remember { mutableStateOf(false) }
     // 会话模式编辑弹窗（工具栏模式按钮）
     var showModeEditor by remember { mutableStateOf(false) }
+
+    // 37 轮：工作区选择弹窗（智能体模式输入栏「工作区」按钮）
+    if (showWorkspacePicker) {
+        val workspaces = workspaceSelection.workspaces
+        GlassAlertDialog(
+            onDismissRequest = { showWorkspacePicker = false },
+            title = { Text(s.agentWorkspacePickerTitle) },
+            text = {
+                Column {
+                    if (workspaces.isEmpty()) {
+                        Text(
+                            text = s.agentWorkspaceNone,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    workspaces.forEach { ws ->
+                        TextButton(
+                            onClick = {
+                                viewModel.selectWorkspace(ws)
+                                showWorkspacePicker = false
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                        Text(
+                            text = (if (ws == workspaceSelection.selected) "✓ " else "") + ws,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    TextButton(
+                        onClick = { viewModel.createAndSelectWorkspace("") },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "+ " + s.agentWorkspaceNew,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showWorkspacePicker = false }) { Text(s.cancel) }
+            },
+        )
+    }
     // 18 轮新增：灰色模式（锁定态）只读预览弹窗
     var showModePreview by remember { mutableStateOf(false) }
     // 截断轻提示
@@ -660,10 +710,13 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                 // 19 轮：搜索对所有模型开放（非 DeepSeek 模型经 DeepSeek-Flash 代理）
                 searchSupported = true,
                 onToggleSearch = viewModel::setSearchEnabled,
-                // 37 轮：Agent 开关（设置总开关打开才显示；生成中禁切）
-                agentSupported = settings.agentEnabled,
-                agentActive = agentActive,
-                onToggleAgent = viewModel::toggleAgent,
+                // 37 轮：智能体模式独立布局（对话模式无任何智能体控件）
+                isAgentMode = effectiveModeId == com.bamboomosaic.llmchat.core.domain.ModeConfig.AGENT,
+                workspaceName = agentWorkspace,
+                onSkillPlaceholder = {
+                    android.widget.Toast.makeText(screenContext, s.agentSkillComingSoon, android.widget.Toast.LENGTH_SHORT).show()
+                },
+                onOpenWorkspacePicker = { showWorkspacePicker = true },
                 currentModel = currentConfig?.model?.ifBlank { currentConfig?.name } ?: "—",
                 currentConfigId = currentConfig?.id ?: 0,
                 modelConfigs = apiConfigs,
@@ -792,6 +845,8 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
 
     // 新建对话：模式选择弹窗
     if (showNewChatModeDialog) {
+        // 37 轮：打开时扫描工作区列表 + 当前选中（弹窗内实时显示）
+        LaunchedEffect(showNewChatModeDialog) { viewModel.refreshWorkspaceSelection() }
         // 35 轮：读取模式缓存回填（上次保存的补充提示词 / 自定义采样参数，加载完才渲染弹窗）
         val newChatMemory = produceState<ChatViewModel.ModeMemory?>(null, showNewChatModeDialog) {
             value = viewModel.modeMemoryOnce(com.bamboomosaic.llmchat.core.domain.ModeConfig.CHAT)
@@ -803,6 +858,11 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             initialTemperature = newChatMemory.temperature,
             initialTopP = newChatMemory.topP,
             createMode = true,
+            // 37 轮：智能体标签页（工作区选择/新建）
+            agentWorkspaces = workspaceSelection.workspaces,
+            agentWorkspace = workspaceSelection.selected,
+            onPickAgentWorkspace = viewModel::selectWorkspace,
+            onCreateAgentWorkspace = { viewModel.createAndSelectWorkspace("") },
             uiLanguage = settings.language,
             roleplayParenRule = settings.roleplayParenRule,
             tokenSavingLevel = settings.tokenSavingLevel,
@@ -830,6 +890,8 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
 
     // 会话模式编辑弹窗（工具栏模式按钮）
     if (showModeEditor) {
+        // 37 轮：打开时刷新工作区快照
+        LaunchedEffect(showModeEditor) { viewModel.refreshWorkspaceSelection() }
         val cur = currentConversation
         ModeEditorDialog(
             initialModeId = effectiveModeId,
@@ -838,6 +900,12 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             initialTemperature = currentConversation?.effectiveTemperature,
             initialTopP = currentConversation?.effectiveTopP,
             createMode = false,
+            // 37 轮：智能体标签页（会话已是智能体模式时直接落在该标签）
+            initialAgentTab = effectiveModeId == com.bamboomosaic.llmchat.core.domain.ModeConfig.AGENT,
+            agentWorkspaces = workspaceSelection.workspaces,
+            agentWorkspace = workspaceSelection.selected,
+            onPickAgentWorkspace = viewModel::selectWorkspace,
+            onCreateAgentWorkspace = { viewModel.createAndSelectWorkspace("") },
             uiLanguage = settings.language,
             roleplayParenRule = settings.roleplayParenRule,
             tokenSavingLevel = settings.tokenSavingLevel,

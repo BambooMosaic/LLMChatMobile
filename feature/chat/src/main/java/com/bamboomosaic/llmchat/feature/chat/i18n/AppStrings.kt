@@ -330,7 +330,7 @@ interface AppStrings {
     val glassHint: String
 
     // ===== 37 轮：Agent 试点（工具调用卡片 / 设置项 / 提示）=====
-    /** 输入栏 Agent 开关（三语同形，英文功能名）。 */
+    /** 智能体按钮 / 模式名（输入栏与标签）。 */
     val agentShort: String
     /** 设置页「偏好设置」Agent 区块。 */
     val agentSectionTitle: String
@@ -354,6 +354,22 @@ interface AppStrings {
     val agentTierDisabledHint: String
     /** 模型不支持工具调用的降级提示（后接原始错误）。 */
     val agentUnsupportedHint: String
+    /** 设置总开关关闭时，智能体模式发送被拒的提示。 */
+    val agentDisabledHint: String
+    // ===== 37 轮：模式弹窗双标签 + 智能体面板 / 工作区 =====
+    /** 模式弹窗顶部标签。 */
+    val agentTabChat: String
+    val agentTabAgent: String
+    /** 智能体面板说明文案。 */
+    val agentModeHint: String
+    /** 输入栏技能按钮（本轮仅占位）与提示。 */
+    val agentSkillLabel: String
+    val agentSkillComingSoon: String
+    /** 工作区：按钮 / 选择弹窗标题 / 新建 / 空列表占位。 */
+    val agentWorkspaceLabel: String
+    val agentWorkspacePickerTitle: String
+    val agentWorkspaceNew: String
+    val agentWorkspaceNone: String
 
     fun thisRound(prompt: Long, completion: Long, total: Long): String =
         String.format(thisRoundFormat, total, prompt, completion)
@@ -637,10 +653,10 @@ private val ZhCN = object : AppStrings {
     override val glassHint = "半透明：弹窗与抽屉半透明。毛玻璃：叠加系统背景实时模糊（需 Android 12+ 且系统动画开启；动画关闭、省电模式或部分 ROM 不支持时自动退化为半透明）"
 
     // ===== 37 轮：Agent 试点 =====
-    override val agentShort = "Agent"
+    override val agentShort = "智能体"
     override val agentSectionTitle = "Agent 功能（实验）"
     override val agentEnableLabel = "启用 Agent"
-    override val agentEnableHint = "开启后输入栏出现 Agent 开关：AI 可循环调用模型并使用工具（网页阅读、计算器、时间日历、剪贴板）自动完成任务。需要模型支持 Function Calling（DeepSeek V3.2+、GLM、GPT 等均支持）。"
+    override val agentEnableHint = "开启后，模式弹窗出现「智能体」标签：AI 循环调用模型并使用工具（联网搜索、网页阅读、工作区文件读写）自动完成任务。需要模型支持 Function Calling（DeepSeek V3.2+、GLM、GPT 等均支持）。"
     override val agentMaxIterationsLabel = "单次任务最大迭代轮次"
     override val agentMaxIterationsHint = "每轮「调用模型 + 执行工具」算一轮，到达上限自动停止（防止循环消耗）"
     override fun agentRoundLabel(round: Int) = "第 $round 轮"
@@ -651,8 +667,19 @@ private val ZhCN = object : AppStrings {
     override val agentToolResult = "结果"
     override val agentToolNoResult = "（未执行）"
     override val agentStoppedNote = "已手动停止"
-    override val agentTierDisabledHint = "省 Token「最大 / 终极」档位下 Agent 不可用，请先调低档位"
-    override val agentUnsupportedHint = "当前模型似乎不支持工具调用（Function Calling）。请更换支持该能力的模型，或关闭输入栏的 Agent 开关。"
+    override val agentTierDisabledHint = "省 Token「最大 / 终极」档位下智能体不可用，请先调低档位或改用对话模式"
+    override val agentUnsupportedHint = "当前模型似乎不支持工具调用（Function Calling），智能体循环已中止。请更换支持的模型，或在模式弹窗切回对话模式继续。"
+    override val agentDisabledHint = "Agent 功能总开关已关闭：请到 设置 → 偏好设置 → 启用 Agent 打开后再使用智能体模式"
+    // ===== 37 轮：模式弹窗双标签 + 智能体面板 / 工作区 =====
+    override val agentTabChat = "对话"
+    override val agentTabAgent = "智能体"
+    override val agentModeHint = "智能体模式：AI 循环调用模型并自主使用工具完成任务——联网搜索（web_search）、网页阅读（web_read）、工作区文件读写（创建/写入/读取/列表/删除）。强制开启深度思考；生成的文件真实写入所选工作区目录。"
+    override val agentSkillLabel = "技能"
+    override val agentSkillComingSoon = "技能功能开发中，敬请期待"
+    override val agentWorkspaceLabel = "工作区"
+    override val agentWorkspacePickerTitle = "选择工作区"
+    override val agentWorkspaceNew = "新建工作区"
+    override val agentWorkspaceNone = "（尚未创建工作区）"
 }
 
 private val ZhTW = object : AppStrings {
@@ -918,10 +945,10 @@ private val ZhTW = object : AppStrings {
     override val glassHint = "半透明：彈窗與抽屜半透明。毛玻璃：疊加系統背景即時模糊（需 Android 12+ 且系統動畫開啟；動畫關閉、省電模式或部分 ROM 不支援時自動退化為半透明）"
 
     // ===== 37 輪：Agent 試點 =====
-    override val agentShort = "Agent"
+    override val agentShort = "智能體"
     override val agentSectionTitle = "Agent 功能（實驗）"
     override val agentEnableLabel = "啟用 Agent"
-    override val agentEnableHint = "開啟後輸入欄出現 Agent 開關：AI 可循環調用模型並使用工具（網頁閱讀、計算器、時間日曆、剪貼簿）自動完成任務。需要模型支援 Function Calling（DeepSeek V3.2+、GLM、GPT 等均支援）。"
+    override val agentEnableHint = "開啟後，模式彈窗出現「智能體」標籤：AI 循環調用模型並使用工具（聯網搜尋、網頁閱讀、工作區檔案讀寫）自動完成任務。需要模型支援 Function Calling（DeepSeek V3.2+、GLM、GPT 等均支援）。"
     override val agentMaxIterationsLabel = "單次任務最大迭代輪次"
     override val agentMaxIterationsHint = "每輪「調用模型 + 執行工具」算一輪，到達上限自動停止（防止循環消耗）"
     override fun agentRoundLabel(round: Int) = "第 $round 輪"
@@ -932,8 +959,19 @@ private val ZhTW = object : AppStrings {
     override val agentToolResult = "結果"
     override val agentToolNoResult = "（未執行）"
     override val agentStoppedNote = "已手動停止"
-    override val agentTierDisabledHint = "省 Token「最大 / 終極」檔位下 Agent 不可用，請先調低檔位"
-    override val agentUnsupportedHint = "當前模型似乎不支援工具調用（Function Calling）。請更換支援該能力的模型，或關閉輸入欄的 Agent 開關。"
+    override val agentTierDisabledHint = "省 Token「最大 / 終極」檔位下智能體不可用，請先調低檔位或改用對話模式"
+    override val agentUnsupportedHint = "當前模型似乎不支援工具調用（Function Calling），智能體循環已中止。請更換支援的模型，或在模式彈窗切回對話模式繼續。"
+    override val agentDisabledHint = "Agent 功能總開關已關閉：請到 設定 → 偏好設定 → 啟用 Agent 開啟後再使用智能體模式"
+    // ===== 37 輪：模式彈窗雙標籤 + 智能體面板 / 工作區 =====
+    override val agentTabChat = "對話"
+    override val agentTabAgent = "智能體"
+    override val agentModeHint = "智能體模式：AI 循環調用模型並自主使用工具完成任務——聯網搜尋（web_search）、網頁閱讀（web_read）、工作區檔案讀寫（建立/寫入/讀取/列表/刪除）。強制開啟深度思考；產生的檔案真實寫入所選工作區目錄。"
+    override val agentSkillLabel = "技能"
+    override val agentSkillComingSoon = "技能功能開發中，敬請期待"
+    override val agentWorkspaceLabel = "工作區"
+    override val agentWorkspacePickerTitle = "選擇工作區"
+    override val agentWorkspaceNew = "新建工作區"
+    override val agentWorkspaceNone = "（尚未建立工作區）"
 }
 
 private val EnUS = object : AppStrings {
@@ -1202,7 +1240,7 @@ private val EnUS = object : AppStrings {
     override val agentShort = "Agent"
     override val agentSectionTitle = "Agent (experimental)"
     override val agentEnableLabel = "Enable Agent"
-    override val agentEnableHint = "When enabled, an Agent switch appears in the input bar: the AI can call the model in a loop and use tools (web reader, calculator, time/calendar, clipboard) to finish tasks automatically. Requires a model with Function Calling (DeepSeek V3.2+, GLM, GPT, etc.)."
+    override val agentEnableHint = "When enabled, an \"Agent\" tab appears in the mode dialog: the AI can call the model in a loop and use tools (web search, page reader, workspace file read/write) to finish tasks automatically. Requires a model with Function Calling (DeepSeek V3.2+, GLM, GPT, etc.)."
     override val agentMaxIterationsLabel = "Max iterations per task"
     override val agentMaxIterationsHint = "One \"model call + tool execution\" counts as one iteration; the task stops automatically at the limit (loop protection)"
     override fun agentRoundLabel(round: Int) = "Round $round"
@@ -1213,8 +1251,19 @@ private val EnUS = object : AppStrings {
     override val agentToolResult = "Result"
     override val agentToolNoResult = "(not executed)"
     override val agentStoppedNote = "Stopped manually"
-    override val agentTierDisabledHint = "Agent is unavailable at Max/Ultimate token-saving tiers — lower the tier first"
-    override val agentUnsupportedHint = "The current model doesn't seem to support tool calls (Function Calling). Switch to a model that supports it, or turn off the Agent switch in the input bar."
+    override val agentTierDisabledHint = "Agent is unavailable at Max/Ultimate token-saving tiers — lower the tier or switch back to Chat mode"
+    override val agentUnsupportedHint = "The current model doesn't seem to support tool calls (Function Calling); the agent loop has stopped. Switch to a supporting model, or switch back to Chat mode in the mode dialog."
+    override val agentDisabledHint = "The Agent master switch is off — enable it in Settings → Preferences → Enable Agent before using Agent mode"
+    // ===== Round 37: mode dialog tabs + agent panel / workspace =====
+    override val agentTabChat = "Chat"
+    override val agentTabAgent = "Agent"
+    override val agentModeHint = "Agent mode: the AI calls the model in a loop and uses tools autonomously — web search (web_search), page reader (web_read), workspace file operations (create/write/read/list/delete). Deep thinking is always on; generated files are written into the selected workspace directory."
+    override val agentSkillLabel = "Skills"
+    override val agentSkillComingSoon = "Skills are under development — stay tuned"
+    override val agentWorkspaceLabel = "Workspace"
+    override val agentWorkspacePickerTitle = "Choose workspace"
+    override val agentWorkspaceNew = "New workspace"
+    override val agentWorkspaceNone = "(no workspace yet)"
 }
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

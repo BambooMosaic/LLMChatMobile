@@ -63,6 +63,17 @@ fun ModeEditorDialog(
     roleplayParenRule: Boolean = true,
     /** 21 轮：省 Token 档位当前值（省钱模式字符区间随终极档锁定）。 */
     tokenSavingLevel: Int = 0,
+    // ===== 37 轮：智能体标签页 =====
+    /** 初始落在「智能体」标签（当前会话已是智能体模式时）。 */
+    initialAgentTab: Boolean = false,
+    /** 现有工作区名列表（智能体面板选择用）。 */
+    agentWorkspaces: List<String> = emptyList(),
+    /** 当前选中的工作区名。 */
+    agentWorkspace: String? = null,
+    /** 选择工作区（绑定当前会话 + 设为全局默认）。 */
+    onPickAgentWorkspace: (String) -> Unit = {},
+    /** 新建工作区（自动命名「工作区N」并选中）。 */
+    onCreateAgentWorkspace: () -> Unit = {},
     /** 括号规则开关变化回调。 */
     onRoleplayParenRuleChange: (Boolean) -> Unit = {},
     onConfirm: (modeId: String, userPrompt: String?, temperature: Float?, topP: Float?, importedMessages: List<ImportedMessage>?) -> Unit,
@@ -71,6 +82,8 @@ fun ModeEditorDialog(
     val s = LocalAppStrings.current
     var selectedId by remember { mutableStateOf(initialModeId) }
     var dropdownOpen by remember { mutableStateOf(false) }
+    // 37 轮：顶部 对话 / 智能体 标签——智能体是独立模式（modeId=agent），不走对话模式列表
+    var agentTab by remember { mutableStateOf(initialAgentTab) }
 
     // 29 轮：模板库浏览状态——showTemplates=开关；templatePreview=非空时为 Markdown 预览页
     var showTemplates by remember { mutableStateOf(false) }
@@ -192,6 +205,121 @@ fun ModeEditorDialog(
         }
     }
 
+    // ===== 37 轮：对话 / 智能体 切换标签（胶囊双选）=====
+    val tabRow: @Composable () -> Unit = {
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (!agentTab) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.clickable { agentTab = false },
+            ) {
+                Text(
+                    text = s.agentTabChat,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (!agentTab) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (agentTab) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.clickable { agentTab = true },
+            ) {
+                Text(
+                    text = s.agentTabAgent,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (agentTab) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
+                )
+            }
+        }
+    }
+
+    // ===== 37 轮：智能体面板（模式说明 + 工作区选择）=====
+    // 注意：保持竖向紧凑——模式弹窗窗口高度有限（~554dp），内容超高会被裁剪且滚动不可靠
+    var agentWsDropdown by remember { mutableStateOf(false) }
+    val agentPanel: @Composable () -> Unit = {
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = s.agentModeHint,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(10.dp))
+        androidx.compose.foundation.layout.BoxWithConstraints {
+            val menuWidth = maxWidth
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { agentWsDropdown = !agentWsDropdown },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = s.agentWorkspaceLabel + "：" + (agentWorkspace ?: s.agentWorkspaceNone),
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = if (agentWsDropdown) "▾" else "▸",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            androidx.compose.material3.DropdownMenu(
+                expanded = agentWsDropdown,
+                onDismissRequest = { agentWsDropdown = false },
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.width(menuWidth),
+            ) {
+                agentWorkspaces.forEach { ws ->
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = (if (ws == agentWorkspace) "✓ " else "") + ws,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        },
+                        onClick = {
+                            onPickAgentWorkspace(ws)
+                            agentWsDropdown = false
+                        },
+                    )
+                }
+                androidx.compose.material3.DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = "+ " + s.agentWorkspaceNew,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    onClick = {
+                        onCreateAgentWorkspace()
+                        agentWsDropdown = false
+                    },
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = freePrompt,
+            onValueChange = { freePrompt = it },
+            label = { Text(s.modeUserPromptLabel) },
+            placeholder = { Text(ChatModes.find(ModeConfig.AGENT, uiLanguage).strings.userPromptPlaceholder) },
+            minLines = 2,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         // 30 轮：禁用全屏窗口——blurBehind 模糊只落在窗口（卡片）矩形内，不再全屏雾化
@@ -201,8 +329,12 @@ fun ModeEditorDialog(
         val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
         GlassDialogShell(
             modifier = Modifier
-                .fillMaxWidth()
-                .wideDialogMax(760.dp),
+                .fillMaxWidth(0.94f)
+                .wideDialogMax(760.dp)
+                // 37 轮：智能体面板内容更高——wrap-content 窗口对内容施加无限高度约束，
+                // 超高内容会被窗口裁剪且内部 verticalScroll 永不触发（实测多轮）；
+                // 改用 SettingsDialog 同款固定高度（0.75f）+ 内部滚动，长内容稳定可达
+                .fillMaxHeight(0.75f),
                 // 30 轮：全屏窗口时代的 padding(16) 已不需要——窗口本身收缩为卡片矩形
         ) {
             // 面板与确认按钮抽成局部 Composable，单列/两列共用同一份实现
@@ -445,6 +577,17 @@ fun ModeEditorDialog(
                 Spacer(Modifier.height(16.dp))
                 Button(
                     onClick = {
+                        // 37 轮：智能体标签页确认 = 创建/切换到智能体模式（modeId=agent）
+                        if (agentTab) {
+                            onConfirm(
+                                ModeConfig.AGENT,
+                                freePrompt.trim().takeIf { it.isNotBlank() },
+                                null,
+                                null,
+                                null,
+                            )
+                            return@Button
+                        }
                         // 35 轮修正：采样参数钳制到合法区间——"9"/"99" 原样发给服务端会吃 400
                         val temp = customTemp.toFloatOrNull()?.coerceIn(0f, 2f)
                         val topp = customTopP.toFloatOrNull()?.coerceIn(0f, 1f)
@@ -474,8 +617,9 @@ fun ModeEditorDialog(
                         templateBrowser()
                     } else {
                     Text(s.modeSelectTitle, style = MaterialTheme.typography.titleMedium)
-                    // 19 轮：导入模式配置（含对话记录），还原为自定义模式；仅新建对话场景显示
-                    if (createMode) {
+                    tabRow()
+                    // 19 轮：导入模式配置（含对话记录），还原为自定义模式；仅新建对话场景显示（智能体标签不显示）
+                    if (createMode && !agentTab) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.End,
@@ -488,6 +632,10 @@ fun ModeEditorDialog(
                         }
                     }
 
+                    if (agentTab) {
+                        // 37 轮：智能体标签——模式说明 + 工作区选择，不走对话模式列表
+                        agentPanel()
+                    } else {
                     Spacer(Modifier.height(12.dp))
                     // 折叠下拉触发框（显示当前选中模式）
                     Surface(
@@ -528,7 +676,8 @@ fun ModeEditorDialog(
                             shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.width(menuWidth),
                         ) {
-                            ChatModes.all.forEach { mode ->
+                            // 37 轮：智能体是独立模式，只经「智能体」标签进入，不出现在对话模式列表
+                            ChatModes.all.filter { it.modeId != ModeConfig.AGENT }.forEach { mode ->
                                 androidx.compose.material3.DropdownMenuItem(
                                     text = {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -562,6 +711,7 @@ fun ModeEditorDialog(
                     }
 
                     panelsContent()
+                    }
                     confirmButton()
                     }
                 }
@@ -577,8 +727,8 @@ fun ModeEditorDialog(
                             style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier.weight(1f),
                         )
-                        // 导入入口仅新建对话场景显示（与窄屏一致）
-                        if (createMode) {
+                        // 导入入口仅新建对话场景显示（与窄屏一致；智能体标签不显示）
+                        if (createMode && !agentTab) {
                             androidx.compose.material3.TextButton(onClick = {
                                 importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                             }) {
@@ -586,7 +736,19 @@ fun ModeEditorDialog(
                             }
                         }
                     }
+                    tabRow()
                     Spacer(Modifier.height(12.dp))
+                    if (agentTab) {
+                        // 37 轮：智能体标签（宽屏同窄屏——面板 + 确认，包可滚动容器防裁剪）
+                        Column(
+                            modifier = Modifier
+                                .heightIn(max = 460.dp)
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            agentPanel()
+                            confirmButton()
+                        }
+                    } else
                     Row(modifier = Modifier.heightIn(max = 440.dp)) {
                         // 左列：全部模式直排（radio + 名称 + 副标题），选中即切换右列面板
                         Column(
@@ -594,7 +756,8 @@ fun ModeEditorDialog(
                                 .width(264.dp)
                                 .verticalScroll(rememberScrollState()),
                         ) {
-                            ChatModes.all.forEach { mode ->
+                            // 37 轮：智能体是独立模式，只经「智能体」标签进入
+                            ChatModes.all.filter { it.modeId != ModeConfig.AGENT }.forEach { mode ->
                                 ModeListRow(
                                     selected = selectedId == mode.modeId,
                                     label = modeNameOf(mode, uiLanguage),

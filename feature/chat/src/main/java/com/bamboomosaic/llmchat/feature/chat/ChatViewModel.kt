@@ -212,23 +212,112 @@ class ChatViewModel @Inject constructor(
     private val _isGenerating = MutableStateFlow(false)
     val isGenerating: StateFlow<Boolean> = _isGenerating.asStateFlow()
 
-    // ===== 37 轮：Agent 试点 =====
+    // ===== 37 轮：智能体模式 =====
 
     /** Agent 引擎任务（与普通 streamJob 并列；同一时刻只会有一个在跑）。 */
     private var agentJob: Job? = null
 
-    /** Agent 会话内开关（设置总开关打开后才可见/可用；内存态，切换/新建会话复位）。 */
-    private val _agentActive = MutableStateFlow(false)
-    val agentActive: StateFlow<Boolean> = _agentActive.asStateFlow()
-
-    fun toggleAgent(enabled: Boolean) {
-        if (_isGenerating.value) return
-        _agentActive.value = enabled && settings.value.agentEnabled
-    }
+    /**
+     * 智能体模式入口：模式弹窗「智能体」标签创建 modeId=agent 的会话，
+     * 输入栏据此切换布局；不再有独立的会话内开关（37 轮起）。
+     */
 
     /** Agent 引擎失败事件载体（collect 内抛出 → 外层统一处理失败落库）。 */
     private class AgentFailure(val event: com.bamboomosaic.llmchat.core.agent.AgentEvent.Failed) :
         RuntimeException(event.message)
+
+    // ===== 37 轮：智能体工作区 =====
+
+    /** 文件工具的活动边界根目录：filesDir/workspaces/<名称>。 */
+    private fun workspacesRoot() = java.io.File(appContext.filesDir, "workspaces")
+
+    /** 现有工作区名列表（目录扫描，按名称排序；选择弹窗用）。 */
+    fun listWorkspaces(): List<String> =
+        workspacesRoot().listFiles { f -> f.isDirectory }
+            ?.map { it.name }?.sorted().orEmpty()
+
+    /** 创建工作区（名称去路径符、重名自动加序号），返回实际名称。 */
+    fun createWorkspace(rawName: String): String {
+        val base = rawName.trim()
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            .take(24)
+            .ifBlank { "工作区" }
+        var name = base
+        var i = 2
+        while (java.io.File(workspacesRoot(), name).exists()) {
+            name = "$base$i"
+            i++
+        }
+        java.io.File(workspacesRoot(), name).mkdirs()
+        return name
+    }
+
+    /**
+     * 输入栏显示的当前会话工作区名：智能体模式 = 会话绑定值回退全局默认；对话模式恒空串。
+     * 三个流任一变化（切会话 / 改绑定 / 改全局默认）自动重算。
+     * by lazy：声明位置早于 effectiveModeId，首次访问（UI 订阅）时才组装，规避初始化顺序 NPE。
+     */
+    val agentWorkspaceName: StateFlow<String> by lazy {
+        combine(
+            effectiveModeId,
+            _currentConversationId.flatMapLatest { settingsRepository.observeAgentWorkspaceFor(it) },
+            settingsRepository.observeAgentWorkspace(),
+        ) { mode, bound, global ->
+            if (mode != ModeConfig.AGENT) "" else bound?.takeIf { it.isNotBlank() } ?: global
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
+    }
+
+    /**
+     * 解析会话绑定的工作区（工具边界目录）：绑定 > 全局默认 > 自动创建「工作区1」，
+     * 并把绑定补写回会话（首发送时落定）。确保目录存在。
+     */
+    private suspend fun resolveAgentWorkspace(conversationId: String): String {
+        val bound = settingsRepository.observeAgentWorkspaceFor(conversationId).first()
+        val global = settingsRepository.observeAgentWorkspace().first()
+        val name = bound?.takeIf { it.isNotBlank() }
+            ?: global.takeIf { it.isNotBlank() }
+            ?: createWorkspace("工作区1").also { settingsRepository.setAgentWorkspace(it) }
+        if (bound != name) settingsRepository.setAgentWorkspaceFor(conversationId, name)
+        java.io.File(workspacesRoot(), name).mkdirs()
+        return name
+    }
+
+    /** 工作区选择弹窗：选中即绑定当前会话并设为全局默认。 */
+    fun selectWorkspace(name: String) {
+        viewModelScope.launch {
+            settingsRepository.setAgentWorkspace(name)
+            settingsRepository.setAgentWorkspaceFor(_currentConversationId.value, name)
+            refreshWorkspaceSelection()
+        }
+    }
+
+    /** 新建工作区并选中（自动命名）。 */
+    fun createAndSelectWorkspace(rawName: String) {
+        viewModelScope.launch {
+            val name = createWorkspace(rawName)
+            settingsRepository.setAgentWorkspace(name)
+            settingsRepository.setAgentWorkspaceFor(_currentConversationId.value, name)
+            refreshWorkspaceSelection()
+        }
+    }
+
+    /**
+     * 模式弹窗/选择弹窗的工作区 UI 快照（列表 + 当前选中）。
+     * 独立于 agentWorkspaceName——草稿会话还是对话模式时弹窗也要能看到实时选中值。
+     */
+    data class WorkspaceSelection(val workspaces: List<String>, val selected: String?)
+
+    private val _workspaceSelection = MutableStateFlow(WorkspaceSelection(emptyList(), null))
+    val workspaceSelection: StateFlow<WorkspaceSelection> = _workspaceSelection.asStateFlow()
+
+    /** 打开弹窗前调用：扫描工作区目录 + 读全局默认选中。 */
+    fun refreshWorkspaceSelection() {
+        viewModelScope.launch {
+            val list = listWorkspaces()
+            val current = settingsRepository.observeAgentWorkspace().first().takeIf { it.isNotBlank() }
+            _workspaceSelection.value = WorkspaceSelection(list, current)
+        }
+    }
 
     init {
         // 首次启动时把升级前的单条 DataStore 配置迁移成第一条默认 API 配置
@@ -348,12 +437,17 @@ class ChatViewModel @Inject constructor(
         _isGenerating.value = true
         _pendingImages.value = emptyList()
 
-        // 37 轮：Agent 开关打开 → 走独立引擎（循环调模型 + 工具调用），不进 launchStream。
-        // 省钱最大/终极档直接拒绝（档位强制的 64-token 输出上限会截断 tool_calls JSON）
-        if (_agentActive.value && currentSettings.agentEnabled) {
+        // 37 轮：智能体模式（modeId=agent）→ 走独立引擎（循环调模型 + 工具调用），不进 launchStream。
+        // 门禁：设置总开关关闭 / 省钱最大·终极档（64-token 输出上限会截断 tool_calls JSON）都拒绝
+        if (effectiveModeId.value == ModeConfig.AGENT) {
+            if (!currentSettings.agentEnabled) {
+                _error.value = ApiError(ApiError.Kind.UNKNOWN, agentDisabledHint(currentSettings))
+                _messages.update { list -> list.dropLast(2) }
+                _isGenerating.value = false
+                return false
+            }
             if (currentSettings.tokenSavingLevel >= 3) {
                 _error.value = ApiError(ApiError.Kind.UNKNOWN, agentTierDisabledHint(currentSettings))
-                // 回滚占位气泡（本次发送未受理）
                 _messages.update { list -> list.dropLast(2) }
                 _isGenerating.value = false
                 return false
@@ -731,18 +825,22 @@ class ChatViewModel @Inject constructor(
             try {
                 val bundle = buildRequestBundle(currentSettings, history)
                 val cfg = currentConfig.value
+                // 37 轮：智能体模式强制深度思考（用户不可关闭）；联网交给模型自主调用 web_search
+                val workspaceName = resolveAgentWorkspace(conversationId)
+                val workspaceRoot = java.io.File(workspacesRoot(), workspaceName).absolutePath
                 agentEngine.run(
                     com.bamboomosaic.llmchat.core.agent.AgentRunParams(
                         baseUrl = cfg?.baseUrl ?: currentSettings.baseUrl,
                         apiKey = cfg?.apiKey ?: currentSettings.apiKey,
                         model = cfg?.model ?: currentSettings.model,
                         messages = bundle.messages,
-                        thinkingEnabled = currentSettings.thinkingEnabled &&
-                            !tierDisablesFeatures(currentSettings, effectiveModeId.value),
+                        thinkingEnabled = true,
                         maxTokens = currentSettings.maxOutputTokens.takeIf { it > 0 },
                         temperature = bundle.temperature,
                         topP = bundle.topP,
                         maxIterations = currentSettings.agentMaxIterations,
+                        workspaceRoot = workspaceRoot,
+                        sessionId = conversationId,
                     ),
                 ).collect { event ->
                     when (event) {
@@ -908,6 +1006,9 @@ class ChatViewModel @Inject constructor(
 
     private fun agentStoppedNote(settings: AppSettings): String =
         com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.language).agentStoppedNote
+
+    private fun agentDisabledHint(settings: AppSettings): String =
+        com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.language).agentDisabledHint
 
     private fun agentTierDisabledHint(settings: AppSettings): String =
         com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.language).agentTierDisabledHint
@@ -1295,7 +1396,6 @@ class ChatViewModel @Inject constructor(
     fun newConversation() {
         streamJob?.cancel()
         agentJob?.cancel()
-        _agentActive.value = false
         _error.value = null
         _currentConversationId.value = UUID.randomUUID().toString()
         _messages.value = emptyList()
@@ -1471,7 +1571,6 @@ class ChatViewModel @Inject constructor(
         if (conversationId == _currentConversationId.value) return
         streamJob?.cancel()
         agentJob?.cancel()
-        _agentActive.value = false
         _error.value = null
         // 切走临时会话：草稿直接丢弃（未转正的不留任何数据）
         _draftModeId.value = ModeConfig.CHAT
@@ -1870,11 +1969,7 @@ class ChatViewModel @Inject constructor(
     // ===== 37 轮：Agent 设置 =====
 
     fun setAgentEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            settingsRepository.setAgentEnabled(enabled)
-            // 总开关关闭时同步熄灭会话内开关（避免"设置关了、输入栏还亮着"的幽灵态）
-            if (!enabled) _agentActive.value = false
-        }
+        viewModelScope.launch { settingsRepository.setAgentEnabled(enabled) }
     }
 
     fun setAgentMaxIterations(value: Int) {
