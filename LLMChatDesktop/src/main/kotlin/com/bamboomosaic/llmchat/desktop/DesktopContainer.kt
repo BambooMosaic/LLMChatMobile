@@ -54,7 +54,8 @@ object DesktopContainer {
             sseClient = OpenAiSseClient(),
             tokenUsageDao = database.tokenUsageDao(),
             configRepository = configRepository,
-            // 桌面端本轮不需要「检查更新」的 APK 直链查询
+            // 41 轮（桌面）：「下载最新安装包」直链查询——扫 Releases 列表取桌面 exe zip（含 prerelease）
+            latestReleaseUrlFetcher = { DesktopReleaseFetcher.fetch() },
         )
     }
 

@@ -72,6 +72,10 @@ import com.bamboomosaic.llmchat.feature.chat.i18n.LocalAppStrings
 
 private enum class SettingsPage { HOME, API, PREFERENCES, APPEARANCE, LANGUAGE, OTHER, TTS, ARCHIVED, TUTORIAL, ABOUT }
 
+/** 41 轮（桌面）：桌面端品牌名——桌面发布与移动端不同仓（LLMChatDesktop vs LLMChatMobile），
+ *  展示值就地用本常量替换 i18n 的 appName（i18n 文件保持与移动端一致，不改）。 */
+internal const val DESKTOP_APP_NAME = "LLMChatDesktop"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsDialog(
@@ -1407,7 +1411,7 @@ private fun AboutContent(versionName: String) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(8.dp))
-        Text(s.appName, style = MaterialTheme.typography.titleLarge)
+        Text(DESKTOP_APP_NAME, style = MaterialTheme.typography.titleLarge)
         Spacer(Modifier.height(8.dp))
         Text(
             text = "${s.versionLabel}: $versionName",
@@ -1416,7 +1420,8 @@ private fun AboutContent(versionName: String) {
         )
         Spacer(Modifier.height(16.dp))
         Text(
-            text = s.testNotice,
+            // 41 轮（桌面）：beta 注意行里的品牌就地替换为桌面名（i18n 文案本身不动）
+            text = s.testNotice.replace("LLMChatMobile", DESKTOP_APP_NAME),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.fillMaxWidth(),

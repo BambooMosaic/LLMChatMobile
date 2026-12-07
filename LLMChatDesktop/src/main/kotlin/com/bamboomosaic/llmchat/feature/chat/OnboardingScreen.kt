@@ -126,7 +126,7 @@ fun OnboardingScreen(
                 .padding(horizontal = 20.dp, vertical = 48.dp),
         ) {
             Text(
-                text = "LLMChatMobile",
+                text = DESKTOP_APP_NAME,
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.primary,
             )
@@ -278,7 +278,8 @@ private fun WelcomePage(s: com.bamboomosaic.llmchat.feature.chat.i18n.AppStrings
     ) {
         AppIconCircular(modifier = Modifier.size(96.dp))
         Spacer(Modifier.height(32.dp))
-        Text(s.welcomeTitle, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground, textAlign = TextAlign.Center)
+        // 41 轮（桌面）：欢迎语里的品牌就地替换为桌面名（i18n 文案本身不动）
+        Text(s.welcomeTitle.replace("LLMChatMobile", DESKTOP_APP_NAME), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground, textAlign = TextAlign.Center)
         Spacer(Modifier.height(12.dp))
         Text(s.welcomeSubtitle, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
     }
@@ -292,7 +293,8 @@ private fun TestNoticePage(s: com.bamboomosaic.llmchat.feature.chat.i18n.AppStri
         Spacer(Modifier.height(24.dp))
         Text(s.about, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground)
         Spacer(Modifier.height(20.dp))
-        Text(s.testNotice, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // 41 轮（桌面）：beta 注意行里的品牌就地替换为桌面名（i18n 文案本身不动）
+        Text(s.testNotice.replace("LLMChatMobile", DESKTOP_APP_NAME), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(24.dp))
         Text("${s.developer}: BambooMosaic", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         TextButton(onClick = {

@@ -1965,7 +1965,7 @@ class ChatViewModel constructor(
             val url = runCatching { chatRepository.latestApkDownloadUrl() }.getOrNull()
             openInBrowser(
                 url?.takeIf { it.isNotBlank() }
-                    ?: "https://github.com/BambooMosaic/LLMChatMobile/releases/latest",
+                    ?: "https://github.com/BambooMosaic/LLMChatMobile/releases",
             )
         }
     }

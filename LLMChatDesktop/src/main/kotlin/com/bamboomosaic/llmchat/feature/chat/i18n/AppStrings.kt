@@ -947,7 +947,8 @@ internal object EnUSStrings : AppStrings {
     override val modeExport = "Export"
     override val modeImport = "Import"
     override val modeImportFailed = "Import failed: not a valid mode config file"
-    override val aboutDownload = "Download latest APK"
+    // 41 轮（桌面）：桌面下载的是 exe zip 安装包，不再写「APK」
+    override val aboutDownload = "Download latest installer"
     override val preferencesSetting = "Preferences"
     override val tokenSavingUltimate = "Ultimate"
     override val tokenSavingUltimateWarning = "⚠ Ultimate tier: extreme output and context compression, web search and thinking disabled; messages are only allowed in Economy mode chats. Not recommended unless your balance is nearly empty."

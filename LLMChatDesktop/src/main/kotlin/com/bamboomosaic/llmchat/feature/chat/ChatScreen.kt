@@ -1057,7 +1057,7 @@ private fun FirstLaunchDialog(onConfirm: () -> Unit) {
         confirmButton = {
             TextButton(onClick = onConfirm) { Text(s.iKnow) }
         },
-        title = { Text(s.appName, textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
+        title = { Text(DESKTOP_APP_NAME, textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -1070,7 +1070,8 @@ private fun FirstLaunchDialog(onConfirm: () -> Unit) {
                 )
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    text = s.testNotice,
+                    // 41 轮（桌面）：beta 注意行里的品牌就地替换为桌面名（i18n 文案本身不动）
+                    text = s.testNotice.replace("LLMChatMobile", DESKTOP_APP_NAME),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
