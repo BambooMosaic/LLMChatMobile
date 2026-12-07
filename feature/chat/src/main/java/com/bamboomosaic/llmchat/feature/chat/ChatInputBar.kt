@@ -415,14 +415,15 @@ fun ChatInputBar(
                         }
                     }
 
-                    // 2. 智能体模式：智能体（打开模式选择弹窗）+ 技能（占位）按钮在左，替代对话模式按钮
+                    // 2. 智能体模式：智能体（打开模式选择弹窗）+ 技能（占位）按钮在左，替代对话模式按钮。
+                    // 高度 32dp 与对话模式 FilterChip 同高——整条功能栏不再比对话模式矮（38 轮反馈）
                     if (isAgentMode) {
                         TextButton(
                             onClick = onOpenModeEditor,
                             colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
                                 contentColor = MaterialTheme.colorScheme.primary,
                             ),
-                            modifier = Modifier.height(24.dp),
+                            modifier = Modifier.height(32.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                         ) {
                             Text(
@@ -436,7 +437,7 @@ fun ChatInputBar(
                             colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
                                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             ),
-                            modifier = Modifier.height(24.dp),
+                            modifier = Modifier.height(32.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                         ) {
                             Text(
@@ -505,17 +506,17 @@ fun ChatInputBar(
                     }
 
                     if (isAgentMode) {
-                        // ===== 37 轮：智能体模式右侧——工作区选择（左侧 智能体/技能 已替代模式按钮）=====
+                        // ===== 37 轮：智能体模式右侧——工作区选择（按钮只显示工作区名，不重复前缀）=====
                         TextButton(
                             onClick = onOpenWorkspacePicker,
                             colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
                                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             ),
-                            modifier = Modifier.height(24.dp),
+                            modifier = Modifier.height(32.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                         ) {
                             Text(
-                                text = "${s.agentWorkspaceLabel} ${workspaceName.ifBlank { "1" }}",
+                                text = workspaceName.ifBlank { s.agentWorkspaceLabel },
                                 style = MaterialTheme.typography.labelMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

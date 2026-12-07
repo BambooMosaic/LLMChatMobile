@@ -667,7 +667,7 @@ private val ZhCN = object : AppStrings {
     override val agentToolResult = "结果"
     override val agentToolNoResult = "（未执行）"
     override val agentStoppedNote = "已手动停止"
-    override val agentTierDisabledHint = "省 Token「最大 / 终极」档位下智能体不可用，请先调低档位或改用对话模式"
+    override val agentTierDisabledHint = "省 Token 档位开启期间智能体不可用：请先到 设置 → 其他设置 关闭省钱档位，或改用对话模式"
     override val agentUnsupportedHint = "当前模型似乎不支持工具调用（Function Calling），智能体循环已中止。请更换支持的模型，或在模式弹窗切回对话模式继续。"
     override val agentDisabledHint = "Agent 功能总开关已关闭：请到 设置 → 偏好设置 → 启用 Agent 打开后再使用智能体模式"
     // ===== 37 轮：模式弹窗双标签 + 智能体面板 / 工作区 =====
@@ -959,7 +959,7 @@ private val ZhTW = object : AppStrings {
     override val agentToolResult = "結果"
     override val agentToolNoResult = "（未執行）"
     override val agentStoppedNote = "已手動停止"
-    override val agentTierDisabledHint = "省 Token「最大 / 終極」檔位下智能體不可用，請先調低檔位或改用對話模式"
+    override val agentTierDisabledHint = "省 Token 檔位開啟期間智能體不可用：請先到 設定 → 其他設定 關閉省錢檔位，或改用對話模式"
     override val agentUnsupportedHint = "當前模型似乎不支援工具調用（Function Calling），智能體循環已中止。請更換支援的模型，或在模式彈窗切回對話模式繼續。"
     override val agentDisabledHint = "Agent 功能總開關已關閉：請到 設定 → 偏好設定 → 啟用 Agent 開啟後再使用智能體模式"
     // ===== 37 輪：模式彈窗雙標籤 + 智能體面板 / 工作區 =====
@@ -1251,7 +1251,7 @@ private val EnUS = object : AppStrings {
     override val agentToolResult = "Result"
     override val agentToolNoResult = "(not executed)"
     override val agentStoppedNote = "Stopped manually"
-    override val agentTierDisabledHint = "Agent is unavailable at Max/Ultimate token-saving tiers — lower the tier or switch back to Chat mode"
+    override val agentTierDisabledHint = "Agent is unavailable while any token-saving tier is on — turn it off in Settings → Other, or switch back to Chat mode"
     override val agentUnsupportedHint = "The current model doesn't seem to support tool calls (Function Calling); the agent loop has stopped. Switch to a supporting model, or switch back to Chat mode in the mode dialog."
     override val agentDisabledHint = "The Agent master switch is off — enable it in Settings → Preferences → Enable Agent before using Agent mode"
     // ===== Round 37: mode dialog tabs + agent panel / workspace =====

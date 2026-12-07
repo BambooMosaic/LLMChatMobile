@@ -438,7 +438,7 @@ class ChatViewModel @Inject constructor(
         _pendingImages.value = emptyList()
 
         // 37 轮：智能体模式（modeId=agent）→ 走独立引擎（循环调模型 + 工具调用），不进 launchStream。
-        // 门禁：设置总开关关闭 / 省钱最大·终极档（64-token 输出上限会截断 tool_calls JSON）都拒绝
+        // 门禁：设置总开关关闭 / 任意省 Token 档位（38 轮起 1~4 档全禁，Agent 是高消耗功能）都拒绝
         if (effectiveModeId.value == ModeConfig.AGENT) {
             if (!currentSettings.agentEnabled) {
                 _error.value = ApiError(ApiError.Kind.UNKNOWN, agentDisabledHint(currentSettings))
@@ -446,7 +446,7 @@ class ChatViewModel @Inject constructor(
                 _isGenerating.value = false
                 return false
             }
-            if (currentSettings.tokenSavingLevel >= 3) {
+            if (currentSettings.tokenSavingLevel >= 1) {
                 _error.value = ApiError(ApiError.Kind.UNKNOWN, agentTierDisabledHint(currentSettings))
                 _messages.update { list -> list.dropLast(2) }
                 _isGenerating.value = false
