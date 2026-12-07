@@ -6,6 +6,7 @@ import com.bamboomosaic.llmchat.core.agent.tools.CreateFileTool
 import com.bamboomosaic.llmchat.core.agent.tools.DeleteFileTool
 import com.bamboomosaic.llmchat.core.agent.tools.ListFilesTool
 import com.bamboomosaic.llmchat.core.agent.tools.ReadFileTool
+import com.bamboomosaic.llmchat.core.agent.tools.RunCodeTool
 import com.bamboomosaic.llmchat.core.agent.tools.WebReadTool
 import com.bamboomosaic.llmchat.core.agent.tools.WebSearchTool
 import com.bamboomosaic.llmchat.core.agent.tools.WriteFileTool
@@ -37,6 +38,8 @@ object AgentModule {
         listOf(
             WebSearchTool(chatRepository, configRepository),
             WebReadTool(),
+            // 38 轮：JS 沙箱执行——构造注入 Application Context（WebView 运行时载体）
+            RunCodeTool(context),
             CreateFileTool(),
             WriteFileTool(),
             ReadFileTool(),

@@ -76,8 +76,15 @@ sealed interface AgentEvent {
     /** 工具执行完成（result/success 已回填）。 */
     data class ToolFinished(val call: ToolCallInfo) : AgentEvent
 
-    /** 累计用量更新（整个任务累加，含每轮 prompt/completion）。 */
-    data class UsageUpdate(val promptTokens: Long, val completionTokens: Long) : AgentEvent
+    /** 累计用量更新（整个任务累加，含每轮 prompt/completion/缓存命中/深度思考明细）。 */
+    data class UsageUpdate(
+        val promptTokens: Long,
+        val completionTokens: Long,
+        /** 38 轮：prompt 中命中缓存的部分（聚合落库用，否则三色柱状图把缓存全算进输入）。 */
+        val cacheHitTokens: Long = 0,
+        /** 38 轮：深度思考消耗（completion_tokens_details.reasoning_tokens 累计）。 */
+        val reasoningTokens: Long = 0,
+    ) : AgentEvent
 
     /** 正常结束（模型给出最终回答，或熔断停止）。 [note] 非空 = 因熔断停止的说明。 */
     data class Done(
@@ -87,6 +94,9 @@ sealed interface AgentEvent {
         val note: String?,
         val promptTokens: Long,
         val completionTokens: Long,
+        /** 38 轮：缓存命中 / 深度思考明细，聚合落库用（丢掉会导致 Agent 运行全算进输入段）。 */
+        val cacheHitTokens: Long = 0,
+        val reasoningTokens: Long = 0,
     ) : AgentEvent
 
     /** 模型调用失败（重试耗尽）。携带全部中间产物供 VM 落库。 */
@@ -97,5 +107,8 @@ sealed interface AgentEvent {
         val calls: List<ToolCallInfo>,
         val promptTokens: Long,
         val completionTokens: Long,
+        /** 38 轮：同 Done，失败路径的明细也落库。 */
+        val cacheHitTokens: Long = 0,
+        val reasoningTokens: Long = 0,
     ) : AgentEvent
 }

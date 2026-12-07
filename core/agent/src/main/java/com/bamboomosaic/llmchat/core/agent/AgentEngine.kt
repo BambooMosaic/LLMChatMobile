@@ -41,6 +41,10 @@ class AgentEngine @Inject constructor(
         val reasonings = mutableListOf<String>()
         var promptTokens = 0L
         var completionTokens = 0L
+        // 38 轮：缓存命中 / 深度思考明细同步累加——聚合落库丢掉这两项会导致
+        // 每日三色柱状图把 Agent 运行的缓存命中全部并进「输入」段（命中=0 的假象）
+        var cacheHitTokens = 0L
+        var reasoningTokens = 0L
         var note: String? = null
         var failure: AgentEvent.Failed? = null
         var round = 0
@@ -58,6 +62,12 @@ class AgentEngine @Inject constructor(
             val roundReasoning = StringBuilder()
             var roundCalls: List<com.bamboomosaic.llmchat.core.network.AssembledToolCall> = emptyList()
             var roundError: Throwable? = null
+            // 38 轮：usage 改为「按 attempt 暂存、流成功才并入总账」——原先直接累加，
+            // 失败轮（中途断流）已收到的 usage 在重试成功后会被重复计一次
+            var roundPrompt = 0L
+            var roundCompletion = 0L
+            var roundCacheHit = 0L
+            var roundReasoningTokens = 0L
 
             // 单轮模型调用：网络/限流/超时自动重试（与普通聊天同口径），最多 3 次
             var attempt = 0
@@ -66,6 +76,10 @@ class AgentEngine @Inject constructor(
                 roundText.setLength(0)
                 roundReasoning.setLength(0)
                 roundCalls = emptyList()
+                roundPrompt = 0L
+                roundCompletion = 0L
+                roundCacheHit = 0L
+                roundReasoningTokens = 0L
                 try {
                     sseClient.stream(
                         baseUrl = params.baseUrl,
@@ -89,13 +103,27 @@ class AgentEngine @Inject constructor(
                             }
                             is SseEvent.ToolCallsReady -> roundCalls = event.calls
                             is SseEvent.Usage -> {
-                                promptTokens += event.promptTokens
-                                completionTokens += event.completionTokens
-                                emit(AgentEvent.UsageUpdate(promptTokens, completionTokens))
+                                roundPrompt += event.promptTokens
+                                roundCompletion += event.completionTokens
+                                roundCacheHit += event.cacheHitTokens
+                                roundReasoningTokens += event.reasoningTokens
+                                emit(
+                                    AgentEvent.UsageUpdate(
+                                        promptTokens = promptTokens + roundPrompt,
+                                        completionTokens = completionTokens + roundCompletion,
+                                        cacheHitTokens = cacheHitTokens + roundCacheHit,
+                                        reasoningTokens = reasoningTokens + roundReasoningTokens,
+                                    ),
+                                )
                             }
                             else -> Unit
                         }
                     }
+                    // 本轮流式成功：attempt 内累计并入总账（失败 attempt 的残缺 usage 随重试被丢弃，不重复计）
+                    promptTokens += roundPrompt
+                    completionTokens += roundCompletion
+                    cacheHitTokens += roundCacheHit
+                    reasoningTokens += roundReasoningTokens
                     break
                 } catch (ce: CancellationException) {
                     throw ce
@@ -121,6 +149,11 @@ class AgentEngine @Inject constructor(
 
             roundError?.let { e ->
                 val apiErr = ApiError.from(e.message)
+                // 最终失败的这一 attempt 若已收到 usage，同样并入总账（服务端实际已计费）
+                promptTokens += roundPrompt
+                completionTokens += roundCompletion
+                cacheHitTokens += roundCacheHit
+                reasoningTokens += roundReasoningTokens
                 failure = AgentEvent.Failed(
                     message = apiErr.raw?.ifBlank { null } ?: e.message ?: e.javaClass.simpleName,
                     text = texts.joinToString("\n\n"),
@@ -128,6 +161,8 @@ class AgentEngine @Inject constructor(
                     calls = calls.toList(),
                     promptTokens = promptTokens,
                     completionTokens = completionTokens,
+                    cacheHitTokens = cacheHitTokens,
+                    reasoningTokens = reasoningTokens,
                 )
                 break
             }
@@ -219,6 +254,8 @@ class AgentEngine @Inject constructor(
                 note = note,
                 promptTokens = promptTokens,
                 completionTokens = completionTokens,
+                cacheHitTokens = cacheHitTokens,
+                reasoningTokens = reasoningTokens,
             ),
         )
     }
@@ -252,8 +289,11 @@ class AgentEngine @Inject constructor(
         /** Agent 行为说明（追加在 system 提示词末尾；中文与现有提示词体系一致）。 */
         const val AGENT_PREAMBLE = "\n\n[智能体模式说明] 你现在处于智能体模式，可使用的工具：" +
             "web_search（联网搜索，DeepSeek 代理）、web_read（读取网页正文）、" +
+            "run_code（在工作区 JavaScript 沙箱中执行代码，返回 console 输出）、" +
             "create_file / write_file / read_file / list_files / delete_file（工作区文件操作，只能访问当前工作区）。" +
             "规则：写代码/开发类任务必须把文件真实写入工作区（write_file/create_file），不要只贴在回答里；" +
+            "写完代码后必须用 run_code 验证核心逻辑（非 JavaScript 语言先翻译成等价 JS 验证算法），" +
+            "根据运行输出修正，直到验证通过再交付；交付时说明验证方式与结果；" +
             "回答中的代码用带语言标识的 Markdown 代码块展示；" +
             "需要实时信息先 web_search、需要网页内容先 web_read，严禁编造工具结果；" +
             "可以一次声明多个相互独立的工具调用；拿到结果后继续推理；" +

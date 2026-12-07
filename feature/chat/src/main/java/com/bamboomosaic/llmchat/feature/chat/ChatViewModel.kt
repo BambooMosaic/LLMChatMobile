@@ -803,6 +803,9 @@ class ChatViewModel @Inject constructor(
             var note: String? = null
             var promptTokens = 0L
             var completionTokens = 0L
+            // 38 轮：Agent 聚合记录带上缓存命中 / 深度思考明细（丢掉会让统计页把缓存全算进输入）
+            var cacheHitTokens = 0L
+            var reasoningTokens = 0L
             var lastRenderAt = 0L
 
             fun render(force: Boolean) {
@@ -869,6 +872,8 @@ class ChatViewModel @Inject constructor(
                         is com.bamboomosaic.llmchat.core.agent.AgentEvent.UsageUpdate -> {
                             promptTokens = event.promptTokens
                             completionTokens = event.completionTokens
+                            cacheHitTokens = event.cacheHitTokens
+                            reasoningTokens = event.reasoningTokens
                         }
                         is com.bamboomosaic.llmchat.core.agent.AgentEvent.Done -> {
                             if (event.text.isNotBlank()) text = event.text
@@ -878,6 +883,8 @@ class ChatViewModel @Inject constructor(
                             note = event.note
                             promptTokens = event.promptTokens
                             completionTokens = event.completionTokens
+                            cacheHitTokens = event.cacheHitTokens
+                            reasoningTokens = event.reasoningTokens
                         }
                         is com.bamboomosaic.llmchat.core.agent.AgentEvent.Failed -> {
                             throw AgentFailure(event)
@@ -886,7 +893,8 @@ class ChatViewModel @Inject constructor(
                 }
                 finalizeAgentRun(
                     conversationId, currentSettings, userTextForTitle,
-                    text, reasoning, calls.toList(), note, promptTokens, completionTokens,
+                    text, reasoning, calls.toList(), note,
+                    promptTokens, completionTokens, cacheHitTokens, reasoningTokens,
                 )
             } catch (failure: AgentFailure) {
                 // 模型调用失败：错误横幅 + 已产出的部分照常落库（工具轨迹可回看）
@@ -895,6 +903,7 @@ class ChatViewModel @Inject constructor(
                     conversationId, currentSettings, userTextForTitle,
                     failure.event.text, failure.event.reasoning, failure.event.calls, null,
                     failure.event.promptTokens, failure.event.completionTokens,
+                    failure.event.cacheHitTokens, failure.event.reasoningTokens,
                 )
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 // 停止按钮 / 切会话 / 新建：固化已生成的部分（在不可取消上下文里落库）
@@ -902,7 +911,8 @@ class ChatViewModel @Inject constructor(
                 kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                     finalizeAgentRun(
                         conversationId, currentSettings, userTextForTitle,
-                        text, reasoning, calls.toList(), stoppedNote, promptTokens, completionTokens,
+                        text, reasoning, calls.toList(), stoppedNote,
+                        promptTokens, completionTokens, cacheHitTokens, reasoningTokens,
                     )
                 }
                 throw ce
@@ -927,8 +937,12 @@ class ChatViewModel @Inject constructor(
         note: String?,
         promptTokens: Long,
         completionTokens: Long,
+        cacheHitTokens: Long = 0L,
+        reasoningTokens: Long = 0L,
     ) {
-        // 聚合用量先落一条（appendVersionedReply 的 usageId 自动关联"最近一条"）
+        // 聚合用量先落一条（appendVersionedReply 的 usageId 自动关联"最近一条"）；
+        // 38 轮：缓存命中/深度思考明细一并落库——缺了它们，三色柱状图与会话面板会把
+        // Agent 运行的缓存命中全部并进「输入」段（命中恒 0），表现为"全部被算作输入"
         if (promptTokens + completionTokens > 0) {
             tokenUsageRepository.recordUsage(
                 com.bamboomosaic.llmchat.core.domain.TokenUsageRecord(
@@ -937,6 +951,8 @@ class ChatViewModel @Inject constructor(
                     promptTokens = promptTokens,
                     completionTokens = completionTokens,
                     timestamp = System.currentTimeMillis(),
+                    cacheHitTokens = cacheHitTokens,
+                    reasoningTokens = reasoningTokens,
                 ),
             )
         }
