@@ -25,9 +25,9 @@ android {
         applicationId = "com.bamboomosaic.llmchat"
         minSdk = 24
         targetSdk = 35
-        // 38 轮：智能体快照 2（token 命中统计修复 + run_code 验证闭环 + 内置 Skill）
-        versionCode = 39
-        versionName = "1.1.0-snapshot.2"
+        // 40 轮：工作区位置可设置（应用私有 / 根目录 workspace/）+ 导出工作区
+        versionCode = 40
+        versionName = "1.1.0-snapshot.3"
     }
 
     compileOptions {
