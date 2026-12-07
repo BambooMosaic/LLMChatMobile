@@ -25,9 +25,9 @@ android {
         applicationId = "com.bamboomosaic.llmchat"
         minSdk = 24
         targetSdk = 35
-        // 40 轮：工作区位置可设置（应用私有 / 根目录 workspace/）+ 导出工作区
-        versionCode = 40
-        versionName = "1.1.0-snapshot.3"
+        // 39 轮：智能体步骤时间线 + 通用 Skill 导入
+        versionCode = 42
+        versionName = "1.1.0-snapshot.4"
     }
 
     compileOptions {

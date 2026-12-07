@@ -104,6 +104,10 @@ sealed interface AgentEvent {
         /** 38 轮：缓存命中 / 深度思考明细，聚合落库用（丢掉会导致 Agent 运行全算进输入段）。 */
         val cacheHitTokens: Long = 0,
         val reasoningTokens: Long = 0,
+        /** 41 轮：最后一轮的正文（最终回答；空轮取空串）——VM 区分「中间汇报」与「最终回答」用。 */
+        val finalText: String = "",
+        /** 41 轮：最后一轮的思考。 */
+        val finalReasoning: String = "",
     ) : AgentEvent
 
     /** 模型调用失败（重试耗尽）。携带全部中间产物供 VM 落库。 */
@@ -117,5 +121,8 @@ sealed interface AgentEvent {
         /** 38 轮：同 Done，失败路径的明细也落库。 */
         val cacheHitTokens: Long = 0,
         val reasoningTokens: Long = 0,
+        /** 41 轮：最后一个成功轮的正文 / 思考（失败轮的残缺内容不并入）。 */
+        val finalText: String = "",
+        val finalReasoning: String = "",
     ) : AgentEvent
 }

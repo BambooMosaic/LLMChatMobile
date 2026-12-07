@@ -57,6 +57,10 @@ class AgentEngine @Inject constructor(
         var note: String? = null
         var failure: AgentEvent.Failed? = null
         var round = 0
+        // 41 轮：最后一轮的正文/思考（每轮成功后更新）——Done/Failed 带出，
+        // VM 据此区分「中间汇报」（时间线步骤）与「最终回答」（消息正文）
+        var lastRoundText = ""
+        var lastRoundReasoning = ""
 
         while (true) {
             currentCoroutineContext().ensureActive()
@@ -172,6 +176,8 @@ class AgentEngine @Inject constructor(
                     completionTokens = completionTokens,
                     cacheHitTokens = cacheHitTokens,
                     reasoningTokens = reasoningTokens,
+                    finalText = lastRoundText,
+                    finalReasoning = lastRoundReasoning,
                 )
                 break
             }
@@ -179,6 +185,9 @@ class AgentEngine @Inject constructor(
             val roundTextStr = roundText.toString()
             if (roundTextStr.isNotBlank()) texts += roundTextStr
             if (roundReasoning.isNotBlank()) reasonings += roundReasoning.toString()
+            // 41 轮：本轮成功，记为「最后一轮」产物（失败轮残缺内容不更新）
+            lastRoundText = roundTextStr
+            lastRoundReasoning = roundReasoning.toString()
 
             // 模型没有请求工具 → 最终回答，任务结束
             if (roundCalls.isEmpty()) break
@@ -261,6 +270,8 @@ class AgentEngine @Inject constructor(
                     calls = calls.toList(),
                     promptTokens = it.promptTokens,
                     completionTokens = it.completionTokens,
+                    finalText = it.finalText,
+                    finalReasoning = it.finalReasoning,
                 ),
             )
             return@flow
@@ -275,6 +286,8 @@ class AgentEngine @Inject constructor(
                 completionTokens = completionTokens,
                 cacheHitTokens = cacheHitTokens,
                 reasoningTokens = reasoningTokens,
+                finalText = lastRoundText,
+                finalReasoning = lastRoundReasoning,
             ),
         )
     }

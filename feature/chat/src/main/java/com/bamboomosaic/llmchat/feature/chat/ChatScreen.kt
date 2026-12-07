@@ -61,6 +61,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -87,6 +88,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.bamboomosaic.llmchat.core.domain.AgentStep
 import com.bamboomosaic.llmchat.core.domain.ApiConfig
 import com.bamboomosaic.llmchat.core.domain.ChatMessage
 import com.bamboomosaic.llmchat.core.domain.MessageRole
@@ -1407,7 +1409,8 @@ private fun MessageBubble(
                     }
 
                     // 思考内容：小一号半透明字，放在正文前面，可点击折叠
-                    if (message.reasoning.isNotBlank()) {
+                    // 41 轮：带步骤时间线的智能体消息，思考已按轮并入时间线，不再重复显示整体思考区
+                    if (message.reasoning.isNotBlank() && message.steps.isEmpty()) {
                         ReasoningSection(
                             text = message.reasoning,
                             collapsed = message.reasoningCollapsed,
@@ -1416,9 +1419,22 @@ private fun MessageBubble(
                         Spacer(Modifier.height(8.dp))
                     }
 
-                    // 37 轮：Agent 工具调用卡片（每张可折叠：工具名/状态；展开看参数与结果）
-                    // + 流式中的轮次指示；结束后轨迹随消息持久化回显
-                    if (message.toolCalls.isNotEmpty()) {
+                    // 41 轮：智能体步骤时间线（思考→工具→汇报 按轮交错，可整体折叠）；
+                    // 正文（最终汇报）照常渲染在时间线之后。旧消息（steps 空）走原平铺渲染，完全不动
+                    if (message.steps.isNotEmpty()) {
+                        AgentStepsTimeline(message = message)
+                        message.agentNote?.let { note ->
+                            Text(
+                                text = note,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            )
+                            Spacer(Modifier.height(4.dp))
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    } else if (message.toolCalls.isNotEmpty()) {
+                        // 37 轮：Agent 工具调用卡片（每张可折叠：工具名/状态；展开看参数与结果）
+                        // + 流式中的轮次指示；结束后轨迹随消息持久化回显
                         if (message.isStreaming && message.agentRound > 0) {
                             Text(
                                 text = s.agentRoundLabel(message.agentRound),
@@ -1441,7 +1457,7 @@ private fun MessageBubble(
                         }
                     }
 
-                    if (message.isStreaming && message.text.isEmpty() && message.toolCalls.isEmpty()) {
+                    if (message.isStreaming && message.text.isEmpty() && message.toolCalls.isEmpty() && message.steps.isEmpty()) {
                         SkeletonBubble()
                     } else if (isUser) {
                         // 29 轮：多图水平一行（上限 4 张）均分气泡宽度，点击放大不变
@@ -1670,6 +1686,114 @@ private fun AgentToolCallCard(call: com.bamboomosaic.llmchat.core.domain.ToolCal
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * 41 轮：智能体步骤时间线——折叠头「已执行 N 步」+ ▸/▾，整条任务默认折叠
+ * （流式中自动展开，完成后折叠；用户手动切换按消息 dbId 记忆）。展开后按序渲染每步：
+ * Thinking（「思考」单步收起可展开）/ Tool（按 callId 回查 toolCalls 渲染卡片，查不到跳过）/
+ * Report（「汇报」单步收起可展开）；流式中最后一步自动展开实时显示内容。
+ */
+@Composable
+private fun AgentStepsTimeline(message: UiMessage) {
+    val s = LocalAppStrings.current
+    // 折叠态按 dbId 记忆：流式中（dbId=0）强制展开；落库后 dbId 变化 → 状态重置为默认折叠
+    var collapsedByUser by rememberSaveable(message.dbId) { mutableStateOf(true) }
+    val expanded = message.isStreaming || !collapsedByUser
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(4.dp))
+                .clickable { collapsedByUser = !collapsedByUser }
+                .padding(vertical = 2.dp),
+        ) {
+            Text(
+                text = if (expanded) "▾" else "▸",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = s.agentStepsHeader(message.steps.size),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        if (expanded) {
+            Spacer(Modifier.height(4.dp))
+            message.steps.forEachIndexed { idx, step ->
+                // 流式中的最后一步 = 正在产生的步骤，自动展开实时显示文本/状态
+                val isLiveStep = message.isStreaming && idx == message.steps.lastIndex
+                when (step) {
+                    is AgentStep.Thinking -> AgentStepTextBlock(
+                        label = s.agentStepThinking,
+                        text = step.text,
+                        defaultExpanded = isLiveStep,
+                    )
+                    is AgentStep.Tool -> {
+                        // 详情回查消息的 toolCalls（持久化解码时已丢过一次查不到的步，此处再兜底跳过）
+                        message.toolCalls.firstOrNull { it.id == step.callId }?.let { call ->
+                            AgentToolCallCard(call = call, running = message.isStreaming && call.success == null)
+                            Spacer(Modifier.height(6.dp))
+                        }
+                    }
+                    is AgentStep.Report -> AgentStepTextBlock(
+                        label = s.agentStepReport,
+                        text = step.text,
+                        defaultExpanded = isLiveStep,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 41 轮：时间线单步文本（思考/汇报）——标签行可点击展开；正文半透明小字 + 左侧竖线（样式仿 ReasoningSection）。 */
+@Composable
+private fun AgentStepTextBlock(label: String, text: String, defaultExpanded: Boolean) {
+    var expanded by rememberSaveable { mutableStateOf(defaultExpanded) }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .clip(RoundedCornerShape(4.dp))
+                .clickable { expanded = !expanded }
+                .padding(vertical = 2.dp),
+        ) {
+            Text(
+                text = if (expanded) "▾" else "▸",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+            )
+        }
+        if (expanded) {
+            Spacer(Modifier.height(4.dp))
+            // 左侧竖线 + 半透明小字（与 ReasoningSection 同款视觉）
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .width(2.dp)
+                        .heightIn(min = 16.dp)
+                        .background(MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(1.dp)),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
     }

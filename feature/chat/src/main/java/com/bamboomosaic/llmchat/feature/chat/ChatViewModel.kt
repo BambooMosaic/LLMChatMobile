@@ -4,6 +4,7 @@ import android.content.Context
 import android.widget.Toast
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.bamboomosaic.llmchat.core.domain.AgentStep
 import com.bamboomosaic.llmchat.core.domain.ApiConfig
 import com.bamboomosaic.llmchat.core.domain.AppLanguage
 import com.bamboomosaic.llmchat.core.domain.AppSettings
@@ -75,6 +76,11 @@ data class UiMessage(
     val agentNote: String? = null,
     /** Agent 当前轮次（仅流式中 >0，显示「第 N 轮」）。 */
     val agentRound: Int = 0,
+    /**
+     * 41 轮：智能体步骤时间线（按轮交错：思考→工具→汇报）。非空 = 走时间线渲染，
+     * Tool 步详情运行时从 [toolCalls] 按 callId 回查；空 = 旧消息，走旧平铺渲染。
+     */
+    val steps: List<AgentStep> = emptyList(),
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -979,6 +985,40 @@ class ChatViewModel @Inject constructor(
             var reasoningTokens = 0L
             var lastRenderAt = 0L
 
+            // ===== 41 轮：步骤时间线（按轮交错：思考→工具→汇报）=====
+            val steps = mutableListOf<AgentStep>()
+            var curReasoning = StringBuilder() // 当前轮思考缓冲
+            var curText = StringBuilder() // 当前轮文本缓冲
+            val roundCallIds = mutableListOf<String>() // 当前轮已出现的工具调用 id（保序）
+            var lastRoundText = "" // 最后一次冲刷的轮文本（取消路径的「最终回答」兜底）
+            var lastRoundReasoning = "" // 最后一次冲刷的轮思考
+
+            /**
+             * 冲刷当前轮缓冲为 steps（顺序 = Thinking → Tool* → Report），并清空缓冲。
+             * [reportOverride] 非空时用其修正本轮 Report 步文本（Done.finalText）。
+             */
+            fun flushRound(reportOverride: String? = null) {
+                val thinking = curReasoning.toString()
+                val report = reportOverride ?: curText.toString()
+                if (thinking.isNotBlank()) steps += AgentStep.Thinking(thinking)
+                roundCallIds.forEach { steps += AgentStep.Tool(it) }
+                if (report.isNotBlank()) steps += AgentStep.Report(report)
+                lastRoundText = report
+                lastRoundReasoning = thinking
+                curReasoning = StringBuilder()
+                curText = StringBuilder()
+                roundCallIds.clear()
+            }
+
+            /** steps 快照 = 已完成步骤 + 当前轮缓冲的实时步骤（流式中最新步骤可见）。 */
+            fun snapshotSteps(): List<AgentStep> {
+                val live = mutableListOf<AgentStep>()
+                if (curReasoning.isNotEmpty()) live += AgentStep.Thinking(curReasoning.toString())
+                roundCallIds.forEach { live += AgentStep.Tool(it) }
+                if (curText.isNotEmpty()) live += AgentStep.Report(curText.toString())
+                return if (live.isEmpty()) steps.toList() else steps + live
+            }
+
             fun render(force: Boolean) {
                 val now = System.currentTimeMillis()
                 if (!force && now - lastRenderAt < RENDER_INTERVAL_MS) return
@@ -991,6 +1031,7 @@ class ChatViewModel @Inject constructor(
                         toolCalls = calls.toList(),
                         agentRound = round,
                         agentNote = note,
+                        steps = snapshotSteps(),
                         isStreaming = true,
                     )
                 }
@@ -1024,20 +1065,25 @@ class ChatViewModel @Inject constructor(
                 ).collect { event ->
                     when (event) {
                         is com.bamboomosaic.llmchat.core.agent.AgentEvent.IterationStart -> {
+                            // 新一轮开始：先冲刷上一轮缓冲（Thinking→Tool*→Report），再开新一轮
+                            flushRound()
                             round = event.round
                             render(force = true)
                         }
                         is com.bamboomosaic.llmchat.core.agent.AgentEvent.TextDelta -> {
                             text += event.chunk
+                            curText.append(event.chunk)
                             render(force = false)
                         }
                         is com.bamboomosaic.llmchat.core.agent.AgentEvent.ReasoningDelta -> {
                             reasoning += event.chunk
+                            curReasoning.append(event.chunk)
                             render(force = false)
                         }
                         is com.bamboomosaic.llmchat.core.agent.AgentEvent.ToolStarted -> {
                             val idx = calls.indexOfFirst { it.id == event.call.id }
                             if (idx >= 0) calls[idx] = event.call else calls += event.call
+                            if (roundCallIds.none { it == event.call.id }) roundCallIds += event.call.id
                             render(force = true)
                         }
                         is com.bamboomosaic.llmchat.core.agent.AgentEvent.ToolFinished -> {
@@ -1052,6 +1098,8 @@ class ChatViewModel @Inject constructor(
                             reasoningTokens = event.reasoningTokens
                         }
                         is com.bamboomosaic.llmchat.core.agent.AgentEvent.Done -> {
+                            // 冲刷最后一轮缓冲：Report 步文本用 Done.finalText 修正（=最终回答）
+                            flushRound(reportOverride = event.finalText)
                             if (event.text.isNotBlank()) text = event.text
                             if (event.reasoning.isNotBlank()) reasoning = event.reasoning
                             calls.clear()
@@ -1071,24 +1119,36 @@ class ChatViewModel @Inject constructor(
                     conversationId, currentSettings, userTextForTitle,
                     text, reasoning, calls.toList(), note,
                     promptTokens, completionTokens, cacheHitTokens, reasoningTokens,
+                    finalText = lastRoundText,
+                    finalReasoning = lastRoundReasoning,
+                    steps = steps.toList(),
                 )
             } catch (failure: AgentFailure) {
                 // 模型调用失败：错误横幅 + 已产出的部分照常落库（工具轨迹可回看）
+                // 失败轮的残缺缓冲不冲刷（与旧路径丢弃残缺文本同口径），时间线止于最后一个成功轮
                 _error.value = classifyAgentError(failure.event.message, currentSettings)
                 finalizeAgentRun(
                     conversationId, currentSettings, userTextForTitle,
                     failure.event.text, failure.event.reasoning, failure.event.calls, null,
                     failure.event.promptTokens, failure.event.completionTokens,
                     failure.event.cacheHitTokens, failure.event.reasoningTokens,
+                    finalText = failure.event.finalText,
+                    finalReasoning = failure.event.finalReasoning,
+                    steps = steps.toList(),
                 )
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 // 停止按钮 / 切会话 / 新建：固化已生成的部分（在不可取消上下文里落库）
+                // 手动停止时把进行中的一轮也冲刷成步骤（已生成的部分不丢）
+                flushRound()
                 val stoppedNote = agentStoppedNote(currentSettings)
                 kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                     finalizeAgentRun(
                         conversationId, currentSettings, userTextForTitle,
                         text, reasoning, calls.toList(), stoppedNote,
                         promptTokens, completionTokens, cacheHitTokens, reasoningTokens,
+                        finalText = lastRoundText,
+                        finalReasoning = lastRoundReasoning,
+                        steps = steps.toList(),
                     )
                 }
                 throw ce
@@ -1102,6 +1162,8 @@ class ChatViewModel @Inject constructor(
     /**
      * Agent 任务收尾：聚合用量落一条 → 助手回复落库（含工具轨迹与运行说明）→
      * 气泡转完成态 → 自动标题。取消（停止）路径也走这里（NonCancellable）。
+     * 41 轮：[finalText]/[finalReasoning] = 最后一轮产物（正文只存最终回答，中间汇报进时间线）；
+     * [steps] = 步骤时间线快照，随消息持久化；空 finalText 时回退拼接 text（旧行为兜底）。
      */
     private suspend fun finalizeAgentRun(
         conversationId: String,
@@ -1115,7 +1177,12 @@ class ChatViewModel @Inject constructor(
         completionTokens: Long,
         cacheHitTokens: Long = 0L,
         reasoningTokens: Long = 0L,
+        finalText: String = "",
+        finalReasoning: String = "",
+        steps: List<AgentStep> = emptyList(),
     ) {
+        val persistText = finalText.ifBlank { text }
+        val persistReasoning = finalReasoning.ifBlank { reasoning }
         // 聚合用量先落一条（appendVersionedReply 的 usageId 自动关联"最近一条"）；
         // 38 轮：缓存命中/深度思考明细一并落库——缺了它们，三色柱状图与会话面板会把
         // Agent 运行的缓存命中全部并进「输入」段（命中恒 0），表现为"全部被算作输入"
@@ -1134,17 +1201,19 @@ class ChatViewModel @Inject constructor(
         }
         var savedId = 0L
         var savedVersion = 1
-        if (text.isNotBlank() || calls.isNotEmpty() || reasoning.isNotBlank()) {
+        if (persistText.isNotBlank() || calls.isNotEmpty() || persistReasoning.isNotBlank() || steps.isNotEmpty()) {
             val vk = conversationRepository.getMessages(conversationId)
                 .lastOrNull { it.role == MessageRole.USER }?.id ?: 0L
             val saved = conversationRepository.appendVersionedReply(
                 conversationId,
                 ChatMessage(
                     role = MessageRole.ASSISTANT,
-                    content = text,
-                    reasoning = reasoning.takeIf { it.isNotBlank() },
+                    // 41 轮：正文 = 最终回答（finalText），中间汇报在 agentSteps 时间线里
+                    content = persistText,
+                    reasoning = persistReasoning.takeIf { it.isNotBlank() },
                     toolCalls = calls,
                     agentNote = note,
+                    agentSteps = steps,
                     parentId = vk.takeIf { it > 0 },
                 ),
                 versionKey = vk,
@@ -1156,14 +1225,15 @@ class ChatViewModel @Inject constructor(
             val last = list.lastOrNull() ?: return@update list
             if (!last.isStreaming) return@update list
             // 一字未生成且无工具调用就停止：直接移除空气泡（与普通流同规则）
-            if (text.isBlank() && reasoning.isBlank() && calls.isEmpty()) {
+            if (persistText.isBlank() && persistReasoning.isBlank() && calls.isEmpty() && steps.isEmpty()) {
                 return@update list.dropLast(1)
             }
             list.dropLast(1) + last.copy(
-                text = text,
-                reasoning = reasoning,
+                text = persistText,
+                reasoning = persistReasoning,
                 toolCalls = calls,
                 agentNote = note,
+                steps = steps,
                 isStreaming = false,
                 agentRound = 0,
                 promptTokens = promptTokens.takeIf { it > 0 },
@@ -1175,14 +1245,14 @@ class ChatViewModel @Inject constructor(
         }
         _isGenerating.value = false
         // 正常结束但模型什么都没产出：给明确原因（对齐普通路径 emptyResponseHint 的意图）
-        if (text.isBlank() && calls.isEmpty() && _error.value == null) {
+        if (persistText.isBlank() && calls.isEmpty() && _error.value == null) {
             _error.value = ApiError(ApiError.Kind.UNKNOWN, emptyResponseHint(currentSettings))
         }
         // 自动标题（沿用普通流规则：手动改名跳过、省钱 3/4 档禁用）
         if (savedId > 0 && currentSettings.tokenSavingLevel < 3 &&
             conversations.value.firstOrNull { it.id == conversationId }?.titleAuto == true
         ) {
-            generateAutoTitle(conversationId, userTextForTitle, text.ifBlank { calls.lastOrNull()?.name ?: "" })
+            generateAutoTitle(conversationId, userTextForTitle, persistText.ifBlank { calls.lastOrNull()?.name ?: "" })
         }
         agentJob = null
     }
@@ -1931,6 +2001,8 @@ class ChatViewModel @Inject constructor(
         // 37 轮：Agent 工具调用轨迹随消息回显（重开 App 可回看完整执行过程）
         toolCalls = toolCalls,
         agentNote = agentNote,
+        // 41 轮：步骤时间线随消息回显（旧消息 agentSteps 为空 → steps 空 → UI 走旧渲染）
+        steps = agentSteps,
     )
 
     fun renameConversation(conversationId: String, title: String) {

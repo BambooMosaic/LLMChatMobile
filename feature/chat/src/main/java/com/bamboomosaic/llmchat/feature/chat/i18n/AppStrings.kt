@@ -356,6 +356,12 @@ interface AppStrings {
     val agentUnsupportedHint: String
     /** 设置总开关关闭时，智能体模式发送被拒的提示。 */
     val agentDisabledHint: String
+    // ===== 41 轮：智能体步骤时间线 =====
+    /** 时间线折叠头：已执行 N 步。 */
+    fun agentStepsHeader(count: Int): String
+    /** 时间线单步标签。 */
+    val agentStepThinking: String
+    val agentStepReport: String
     // ===== 37 轮：模式弹窗双标签 + 智能体面板 / 工作区 =====
     /** 模式弹窗顶部标签。 */
     val agentTabChat: String
@@ -690,6 +696,10 @@ private val ZhCN = object : AppStrings {
     override val agentTierDisabledHint = "省 Token 档位开启期间智能体不可用：请先到 设置 → 其他设置 关闭省钱档位，或改用对话模式"
     override val agentUnsupportedHint = "当前模型似乎不支持工具调用（Function Calling），智能体循环已中止。请更换支持的模型，或在模式弹窗切回对话模式继续。"
     override val agentDisabledHint = "Agent 功能总开关已关闭：请到 设置 → 偏好设置 → 启用 Agent 打开后再使用智能体模式"
+    // ===== 41 轮：智能体步骤时间线 =====
+    override fun agentStepsHeader(count: Int) = "已执行 $count 步"
+    override val agentStepThinking = "思考"
+    override val agentStepReport = "汇报"
     // ===== 37 轮：模式弹窗双标签 + 智能体面板 / 工作区 =====
     override val agentTabChat = "对话"
     override val agentTabAgent = "智能体"
@@ -995,6 +1005,10 @@ private val ZhTW = object : AppStrings {
     override val agentTierDisabledHint = "省 Token 檔位開啟期間智能體不可用：請先到 設定 → 其他設定 關閉省錢檔位，或改用對話模式"
     override val agentUnsupportedHint = "當前模型似乎不支援工具調用（Function Calling），智能體循環已中止。請更換支援的模型，或在模式彈窗切回對話模式繼續。"
     override val agentDisabledHint = "Agent 功能總開關已關閉：請到 設定 → 偏好設定 → 啟用 Agent 開啟後再使用智能體模式"
+    // ===== 41 輪：智能體步驟時間線 =====
+    override fun agentStepsHeader(count: Int) = "已執行 $count 步"
+    override val agentStepThinking = "思考"
+    override val agentStepReport = "匯報"
     // ===== 37 輪：模式彈窗雙標籤 + 智能體面板 / 工作區 =====
     override val agentTabChat = "對話"
     override val agentTabAgent = "智能體"
@@ -1300,6 +1314,10 @@ private val EnUS = object : AppStrings {
     override val agentTierDisabledHint = "Agent is unavailable while any token-saving tier is on — turn it off in Settings → Other, or switch back to Chat mode"
     override val agentUnsupportedHint = "The current model doesn't seem to support tool calls (Function Calling); the agent loop has stopped. Switch to a supporting model, or switch back to Chat mode in the mode dialog."
     override val agentDisabledHint = "The Agent master switch is off — enable it in Settings → Preferences → Enable Agent before using Agent mode"
+    // ===== Round 41: agent steps timeline =====
+    override fun agentStepsHeader(count: Int) = "$count steps executed"
+    override val agentStepThinking = "Thinking"
+    override val agentStepReport = "Report"
     // ===== Round 37: mode dialog tabs + agent panel / workspace =====
     override val agentTabChat = "Chat"
     override val agentTabAgent = "Agent"

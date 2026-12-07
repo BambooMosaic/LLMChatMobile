@@ -21,7 +21,7 @@ private fun SQLiteConnection.execSQL(sql: String) {
         ApiConfigEntity::class,
     ],
     views = [ModelStatsView::class],
-    version = 14,
+    version = 15,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -174,6 +174,16 @@ abstract class AppDatabase : RoomDatabase() {
         }
 
         /**
+         * 41 轮：智能体步骤时间线——messages 加 agent_steps（JSON，按轮交错的思考/工具/汇报）。
+         * 旧数据该列为 null，UI 回退旧渲染。
+         */
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SQLiteConnection) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN agentSteps TEXT")
+            }
+        }
+
+        /**
          * 全量迁移集：Android / Desktop 两侧 builder 共用（桌面端第 2 轮抽出）。
          * 顺序即版本序；22 轮曾漏注册 v9_10 导致升级清库，勿再漏。
          */
@@ -190,6 +200,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_11_12,
             MIGRATION_12_13,
             MIGRATION_13_14,
+            MIGRATION_14_15,
         )
     }
 }

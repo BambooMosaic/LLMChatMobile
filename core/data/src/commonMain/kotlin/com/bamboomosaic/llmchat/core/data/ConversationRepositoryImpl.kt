@@ -3,6 +3,7 @@ package com.bamboomosaic.llmchat.core.data
 import com.bamboomosaic.llmchat.core.data.db.ConversationDao
 import com.bamboomosaic.llmchat.core.data.db.ConversationEntity
 import com.bamboomosaic.llmchat.core.data.db.MessageEntity
+import com.bamboomosaic.llmchat.core.domain.AgentStep
 import com.bamboomosaic.llmchat.core.domain.ChatMessage
 import com.bamboomosaic.llmchat.core.domain.Conversation
 import com.bamboomosaic.llmchat.core.domain.ConversationRepository
@@ -74,6 +75,8 @@ class ConversationRepositoryImpl @Inject constructor(
                 // 37 轮：工具调用记录序列化为 JSON（空列表存 null，历史行零差异）
                 toolCalls = message.toolCalls.takeIf { it.isNotEmpty() }?.let { toolCallCodec.encode(it) },
                 agentNote = message.agentNote,
+                // 41 轮：步骤时间线序列化为 JSON（空列表存 null，旧消息行零差异）
+                agentSteps = message.agentSteps.takeIf { it.isNotEmpty() }?.let { agentStepCodec.encode(it) },
             ),
         )
         dao.touch(conversationId, now)
@@ -208,21 +211,28 @@ class ConversationRepositoryImpl @Inject constructor(
         titleAuto = titleAuto == 1,
     )
 
-    private fun MessageEntity.toDomain() = ChatMessage(
-        role = runCatching { MessageRole.valueOf(role) }.getOrDefault(MessageRole.USER),
-        content = content,
-        reasoning = reasoning,
-        images = images?.split(IMAGE_SEPARATOR)?.filter { it.isNotBlank() } ?: emptyList(),
-        searchPages = searchPages,
-        id = id,
-        version = version,
-        versionKey = versionKey,
-        usageId = usageId,
-        parentId = parentId,
+    private fun MessageEntity.toDomain(): ChatMessage {
         // 37 轮：工具调用记录反序列化（解析失败退化为普通助手消息，不影响会话展示）
-        toolCalls = toolCalls?.let { runCatching { toolCallCodec.decode(it) }.getOrNull() } ?: emptyList(),
-        agentNote = agentNote,
-    )
+        val calls = toolCalls?.let { runCatching { toolCallCodec.decode(it) }.getOrNull() } ?: emptyList()
+        return ChatMessage(
+            role = runCatching { MessageRole.valueOf(role) }.getOrDefault(MessageRole.USER),
+            content = content,
+            reasoning = reasoning,
+            images = images?.split(IMAGE_SEPARATOR)?.filter { it.isNotBlank() } ?: emptyList(),
+            searchPages = searchPages,
+            id = id,
+            version = version,
+            versionKey = versionKey,
+            usageId = usageId,
+            parentId = parentId,
+            toolCalls = calls,
+            // 41 轮：步骤时间线反序列化（tool 步按 callId 回查 toolCalls，查不到丢掉该步；
+            // 解析失败退化为空 = 旧渲染）
+            agentSteps = agentSteps?.let { runCatching { agentStepCodec.decode(it, calls) }.getOrNull() }
+                ?: emptyList(),
+            agentNote = agentNote,
+        )
+    }
 
     /** 37 轮：ToolCallInfo 的 JSON 编解码（core/domain 是纯 Kotlin 无序列化插件，DTO 收敛在此）。 */
     @Serializable
@@ -232,6 +242,14 @@ class ConversationRepositoryImpl @Inject constructor(
         val argumentsJson: String,
         val result: String? = null,
         val success: Boolean? = null,
+    )
+
+    /** 41 轮：AgentStep 的 JSON DTO（t=类型标记；v=文本步内容；id=tool 步的 callId 引用）。 */
+    @Serializable
+    private data class AgentStepDto(
+        val t: String,
+        val v: String? = null,
+        val id: String? = null,
     )
 
     companion object {
@@ -252,6 +270,39 @@ class ConversationRepositoryImpl @Inject constructor(
                     kotlinx.serialization.builtins.ListSerializer(ToolCallDto.serializer()),
                     text,
                 ).map { ToolCallInfo(it.id, it.name, it.argumentsJson, it.result, it.success) }
+        }
+
+        /**
+         * 41 轮：AgentStep 的 JSON 编解码（模式照抄 toolCallCodec）。
+         * 格式：[{"t":"think","v":".."},{"t":"tool","id":"call_xx"},{"t":"report","v":".."}]；
+         * tool 步只存 callId 引用——[decode] 时按 id 回查消息的 toolCalls，查不到丢掉该步。
+         */
+        private val agentStepCodec = object {
+            private val serializer = kotlinx.serialization.builtins.ListSerializer(AgentStepDto.serializer())
+
+            fun encode(list: List<AgentStep>): String =
+                toolCallJson.encodeToString(
+                    serializer,
+                    list.map {
+                        when (it) {
+                            is AgentStep.Thinking -> AgentStepDto(t = "think", v = it.text)
+                            is AgentStep.Tool -> AgentStepDto(t = "tool", id = it.callId)
+                            is AgentStep.Report -> AgentStepDto(t = "report", v = it.text)
+                        }
+                    },
+                )
+
+            fun decode(text: String, calls: List<ToolCallInfo>): List<AgentStep> =
+                toolCallJson.decodeFromString(serializer, text).mapNotNull { dto ->
+                    when (dto.t) {
+                        "think" -> dto.v?.let { AgentStep.Thinking(it) }
+                        "report" -> dto.v?.let { AgentStep.Report(it) }
+                        "tool" -> dto.id
+                            ?.takeIf { id -> calls.any { it.id == id } }
+                            ?.let { AgentStep.Tool(it) }
+                        else -> null
+                    }
+                }
         }
     }
 }

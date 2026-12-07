@@ -42,4 +42,9 @@ data class MessageEntity(
     val toolCalls: String? = null,
     /** Agent 运行说明（迭代上限/Token 预算/手动停止），仅展示不入请求。 */
     val agentNote: String? = null,
+    /**
+     * 41 轮：智能体步骤时间线 JSON（[{"t":"think","v":".."},{"t":"tool","id":"call_xx"},{"t":"report","v":".."}]）；
+     * tool 步只存 callId 引用（详情回查 toolCalls）；null = 旧数据，UI 走旧渲染。
+     */
+    val agentSteps: String? = null,
 )

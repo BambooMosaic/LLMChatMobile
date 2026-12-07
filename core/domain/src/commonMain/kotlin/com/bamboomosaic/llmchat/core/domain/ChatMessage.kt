@@ -31,4 +31,6 @@ data class ChatMessage(
     val toolCallId: String? = null,
     /** Agent 运行说明（达到迭代上限/Token 预算/手动停止），仅展示不入请求。 */
     val agentNote: String? = null,
+    /** 41 轮：智能体步骤时间线（思考→工具→汇报 按轮交错）；空 = 旧消息/非智能体消息，UI 走旧渲染。 */
+    val agentSteps: List<AgentStep> = emptyList(),
 )
