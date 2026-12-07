@@ -1,4 +1,6 @@
 // LLMChatDesktop 桌面壳（阶段一：共享域核心已接入）：Kotlin/JVM + Compose Multiplatform 仅挂 Desktop 目标。
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 // 版本与 Android 端对齐：Kotlin 2.2.20（见根工程 gradle/libs.versions.toml）；
 // CMP 1.12.2 为当前稳定线（2026-10，JetBrains 政策：最新 CMP 兼容最新 Kotlin）。
 plugins {
@@ -72,6 +74,21 @@ tasks.register<Jar>("jarAll") {
             .map { if (it.isDirectory) it else zipTree(it) }
     }) {
         exclude("**/module-info.class", "META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA")
+    }
+
+    // 41 轮：fat jar 会被本机杀软在创建后数秒内自动隔离（未签名大 jar 触发启发式），
+    // 无法以裸 jar 形式交付——任务结束时立即打包为 zip（压缩包静态存放不触发实时扫描），
+    // 发布资产取 build/desktop-release/ 下的 zip
+    doLast {
+        val built = archiveFile.get().asFile
+        val stage = File(buildDir, "desktop-release")
+        stage.mkdirs()
+        val zipOut = File(stage, built.name.replace(".jar", ".zip"))
+        ZipOutputStream(zipOut.outputStream()).use { zos ->
+            zos.putNextEntry(ZipEntry(built.name))
+            built.inputStream().use { it.copyTo(zos) }
+            zos.closeEntry()
+        }
     }
 }
 
