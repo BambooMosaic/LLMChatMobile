@@ -1582,7 +1582,7 @@ class ChatViewModel constructor(
             "qwen" -> {
                 val cfg = apiConfigs.value.firstOrNull { isQwenConfig(it) && it.apiKey.isNotBlank() }
                 if (cfg == null) {
-                    return notifyTtsMissing("请先在设置中添加通义千问 API 配置并填写 Key，才能使用千问朗读")
+                    return notifyTtsMissing(qwenTtsMissingHint())
                 }
                 client = qwenTtsClient
                 key = cfg.apiKey
@@ -1592,7 +1592,7 @@ class ChatViewModel constructor(
             "glm" -> {
                 val cfg = apiConfigs.value.firstOrNull { isGlmConfig(it) && it.apiKey.isNotBlank() }
                 if (cfg == null) {
-                    return notifyTtsMissing("请先在设置中添加智谱 GLM API 配置并填写 Key，才能使用 GLM 朗读")
+                    return notifyTtsMissing(glmTtsMissingHint())
                 }
                 client = glmTtsClient
                 key = cfg.apiKey
@@ -1602,7 +1602,7 @@ class ChatViewModel constructor(
             else -> {
                 val cfg = currentConfig.value
                 if (cfg == null || !isDeepSeekConfig(cfg)) {
-                    return notifyTtsMissing("请先在设置中选择 DeepSeek API 配置，才能使用 DeepSeek 朗读")
+                    return notifyTtsMissing(deepSeekTtsMissingHint())
                 }
                 client = ttsClient
                 key = cfg.apiKey
@@ -1768,8 +1768,8 @@ class ChatViewModel constructor(
                 }
             }
             _backupEvent.value = result.fold(
-                onSuccess = { "备份已导出" },
-                onFailure = { "导出失败：${it.message}" },
+                onSuccess = { backupExportedHint() },
+                onFailure = { backupExportFailedHint(it.message) },
             )
         }
     }
@@ -1786,7 +1786,7 @@ class ChatViewModel constructor(
             result.fold(
                 onSuccess = { _importDone.value = true },
                 onFailure = {
-                    _backupEvent.value = "导入失败：${it.message}"
+                    _backupEvent.value = backupImportFailedHint(it.message)
                     _importDone.value = false
                 },
             )
@@ -2053,6 +2053,50 @@ class ChatViewModel constructor(
         AppLanguage.TRADITIONAL_CHINESE -> "终极档已开启：只能在省钱模式对话中发送消息"
         AppLanguage.ENGLISH -> "Ultimate tier is on — messages are only allowed in Economy mode chats"
         else -> "终极档已开启：只能在省钱模式对话中发送消息"
+    }
+
+    // ===== TTS 缺配置 / 备份导入导出 toast 三语化（when (settings.value.language) 私有辅助模式）=====
+
+    /** TTS：千问引擎缺配置提示（三语）。 */
+    private fun qwenTtsMissingHint(): String = when (settings.value.language) {
+        AppLanguage.TRADITIONAL_CHINESE -> "請先在設定中新增通義千問 API 配置並填寫 Key，才能使用千問朗讀"
+        AppLanguage.ENGLISH -> "Add a Qwen API config with its Key in Settings first to use Qwen text-to-speech"
+        else -> "请先在设置中添加通义千问 API 配置并填写 Key，才能使用千问朗读"
+    }
+
+    /** TTS：智谱 GLM 引擎缺配置提示（三语）。 */
+    private fun glmTtsMissingHint(): String = when (settings.value.language) {
+        AppLanguage.TRADITIONAL_CHINESE -> "請先在設定中新增智譜 GLM API 配置並填寫 Key，才能使用 GLM 朗讀"
+        AppLanguage.ENGLISH -> "Add a Zhipu GLM API config with its Key in Settings first to use GLM text-to-speech"
+        else -> "请先在设置中添加智谱 GLM API 配置并填写 Key，才能使用 GLM 朗读"
+    }
+
+    /** TTS：DeepSeek 引擎缺配置提示（三语）。 */
+    private fun deepSeekTtsMissingHint(): String = when (settings.value.language) {
+        AppLanguage.TRADITIONAL_CHINESE -> "請先在設定中選擇 DeepSeek API 配置，才能使用 DeepSeek 朗讀"
+        AppLanguage.ENGLISH -> "Select a DeepSeek API config in Settings first to use DeepSeek text-to-speech"
+        else -> "请先在设置中选择 DeepSeek API 配置，才能使用 DeepSeek 朗读"
+    }
+
+    /** 备份导出成功 toast（三语）。 */
+    private fun backupExportedHint(): String = when (settings.value.language) {
+        AppLanguage.TRADITIONAL_CHINESE -> "備份已匯出"
+        AppLanguage.ENGLISH -> "Backup exported"
+        else -> "备份已导出"
+    }
+
+    /** 备份导出失败 toast（三语，携带失败原因）。 */
+    private fun backupExportFailedHint(reason: String?): String = when (settings.value.language) {
+        AppLanguage.TRADITIONAL_CHINESE -> "匯出失敗：$reason"
+        AppLanguage.ENGLISH -> "Export failed: $reason"
+        else -> "导出失败：$reason"
+    }
+
+    /** 备份导入失败 toast（三语，携带失败原因）。 */
+    private fun backupImportFailedHint(reason: String?): String = when (settings.value.language) {
+        AppLanguage.TRADITIONAL_CHINESE -> "匯入失敗：$reason"
+        AppLanguage.ENGLISH -> "Import failed: $reason"
+        else -> "导入失败：$reason"
     }
 
     /** 21 轮：终极档（所有模式）与 3/最大档（DS 网页版、Legacy 除外）强制关闭联网搜索与深度思考。 */

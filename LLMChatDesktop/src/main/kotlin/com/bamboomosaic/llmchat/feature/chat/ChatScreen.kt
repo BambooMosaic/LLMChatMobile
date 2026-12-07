@@ -1434,7 +1434,8 @@ private fun ImageMessageContent(base64: String, modifier: Modifier = Modifier) {
     var showFull by remember { mutableStateOf(false) }
     val bitmap = remember(base64) {
         runCatching {
-            decodeImageBitmap(java.util.Base64.getDecoder().decode(base64))
+            // 历史缩略图按最长边 ~720px 分档降采样解码，避免长会话多图滚动时全尺寸解码开销
+            decodeImageBitmap(java.util.Base64.getDecoder().decode(base64), targetMax = 720)
         }.getOrNull()
     }
     // 解码期间显示同尺寸占位，避免 item 高度从 0 跳变造成列表二次测量抖动
@@ -1550,9 +1551,19 @@ private fun buildHighlightedText(text: String, query: String): androidx.compose.
     }
 }
 
-/** 桌面端字节图解码：ImageIO（JPEG/PNG/WebP）→ toComposeImageBitmap（CMP 公开 AWT 互操作）。 */
-private fun decodeImageBitmap(bytes: ByteArray): androidx.compose.ui.graphics.ImageBitmap? =
-    runCatching { bytes.decodeToImageBitmap() }.getOrNull()
+/** 桌面端字节图解码：ImageIO（JPEG/PNG/WebP）→ toComposeImageBitmap（CMP 公开 AWT 互操作）。
+ *  targetMax>0 时按最长边 2 的幂分档降采样解码（复用 decodeImageBitmapDownsampled：
+ *  ImageReader 只读维度不双解码），失败回退原全尺寸路径；targetMax<=0 走原路径。
+ *  历史缩略图默认 720；背景图走 decodeImageBitmapDownsampled 的 2048，发送侧在 ChatInputBar 不变。 */
+private fun decodeImageBitmap(
+    bytes: ByteArray,
+    targetMax: Int = 720,
+): androidx.compose.ui.graphics.ImageBitmap? {
+    if (targetMax > 0) {
+        decodeImageBitmapDownsampled(bytes, targetMax)?.let { return it }
+    }
+    return runCatching { bytes.decodeToImageBitmap() }.getOrNull()
+}
 
 /** 35 轮：按最长边降采样解码（ImageIO setSourceSubsampling，2 的幂取档）——用户任选的
  *  聊天背景照片此前全尺寸解码（一张 48MP 照片 ≈ 200MB Bitmap），且在 UI 线程同步执行。 */

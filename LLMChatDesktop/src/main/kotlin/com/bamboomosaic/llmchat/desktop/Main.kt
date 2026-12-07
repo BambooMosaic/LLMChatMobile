@@ -25,7 +25,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.rememberWindowState
 import com.bamboomosaic.llmchat.core.domain.AppSettings
-import com.bamboomosaic.llmchat.core.domain.ThemeMode
 import com.bamboomosaic.llmchat.feature.chat.ChatScreen
 import com.bamboomosaic.llmchat.feature.chat.ChatViewModel
 import com.bamboomosaic.llmchat.feature.chat.i18n.LocalAppStrings
@@ -36,6 +35,7 @@ import com.bamboomosaic.llmchat.feature.chat.SplashScreen
 import com.bamboomosaic.llmchat.feature.chat.UpdateNoticeDialog
 import com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor
 import com.bamboomosaic.llmchat.feature.chat.theme.LLMChatTheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -123,17 +123,29 @@ private fun DesktopAppRoot(
         onDispose { }
     }
 
-    // 桌面端主题：深色/浅色跟随设置，SYSTEM 暂按深色处理（TODO 跟随系统）
-    val isDark = when (settings.themeMode) {
-        ThemeMode.LIGHT -> false
-        else -> true
+    // 桌面端主题（对齐手机端 34 轮）：明暗由配色预设的 light_/dark_ 前缀决定；
+    // 跟随系统开启时按系统深浅把当前预设映射到配对组（light 选项 i ↔ dark 选项 i）。
+    // 系统深浅检测：Windows 注册表 reg query（零依赖），跟随系统时低频轮询感知切换
+    var systemDark by remember { mutableStateOf(isSystemDarkModeDesktop()) }
+    LaunchedEffect(settings.followSystemTheme) {
+        if (!settings.followSystemTheme) return@LaunchedEffect
+        while (true) {
+            systemDark = isSystemDarkModeDesktop()
+            delay(3_000)
+        }
     }
+    val effectivePreset = resolveEffectivePreset(
+        preset = settings.colorPreset,
+        followSystem = settings.followSystemTheme,
+        systemDark = systemDark,
+    )
+    val isDark = effectivePreset.startsWith("dark_")
 
     com.bamboomosaic.llmchat.feature.chat.i18n.ProvideAppStrings(
         language = settings.language,
         glassLevel = settings.glassLevel,
     ) {
-        LLMChatTheme(darkTheme = isDark, colorPreset = settings.colorPreset) {
+        LLMChatTheme(darkTheme = isDark, colorPreset = effectivePreset) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -163,6 +175,7 @@ private fun DesktopAppRoot(
                 if (majorVersionChanged) {
                     UpdateNoticeDialog(
                         versionName = com.bamboomosaic.llmchat.core.data.settings.appVersionName(),
+                        language = settings.language,
                         onDismiss = {
                             DesktopContainer.appScope.launch {
                                 DesktopContainer.settingsRepository.markMajorVersionNoticeSeen()

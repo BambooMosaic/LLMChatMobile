@@ -8,7 +8,7 @@ plugins {
 }
 
 group = "com.bamboomosaic.llmchat"
-version = "alpha0.0.3"
+version = "beta0.1.0"
 
 kotlin {
     // 与 Android 端同款 JDK，避免再下载 toolchain
@@ -61,7 +61,7 @@ compose.desktop.application {
     mainClass = "com.bamboomosaic.llmchat.desktop.MainKt"
     nativeDistributions {
         packageName = "LLMChatDesktop"
-        packageVersion = "0.0.3"
+        packageVersion = "0.1.0"
         vendor = "BambooMosaic"
         // Room KMP 的 gencode 路径使用 sun.misc.Unsafe（位于 jdk.unsupported 模块）——
         // jlink 裁剪默认不含该模块，补上（修复启动弹窗 Lite gencode 报错）
