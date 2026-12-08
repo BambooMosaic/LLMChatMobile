@@ -277,6 +277,19 @@ interface SettingsRepository {
     /** 绑定/改绑会话的技能；id = null 清除绑定。 */
     suspend fun setAgentSkillFor(conversationId: String, id: String?)
 
+    // ===== 40 轮：智能体技能多选（双键模式同工作区，值为逗号连接的技能 id 列表）=====
+    /** 全局默认多选技能 id 列表（空 = 未启用任何技能）。 */
+    fun observeAgentSkills(): kotlinx.coroutines.flow.Flow<List<String>>
+
+    /** 写全局默认多选技能列表（空列表 = 未启用；写入一律走新键）。 */
+    suspend fun setAgentSkills(ids: List<String>)
+
+    /** 会话绑定的多选技能 id 列表流（空 = 未绑定，回退全局默认）。 */
+    fun observeAgentSkillsFor(conversationId: String): kotlinx.coroutines.flow.Flow<List<String>>
+
+    /** 写会话绑定的多选技能列表（空列表 = 清除该会话技能选择）。 */
+    suspend fun setAgentSkillsFor(conversationId: String, ids: List<String>)
+
     /** 28 轮：会话草稿（空串清除）。 */
     suspend fun setDraft(conversationId: String, text: String)
 

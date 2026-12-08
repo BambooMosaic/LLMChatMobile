@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 import javax.inject.Inject
 
@@ -417,6 +418,7 @@ class ChatViewModel @Inject constructor(
     }
 
     // ===== 39 轮：智能体内置技能（模式同工作区：会话绑定 > 全局默认 > default）=====
+    // ===== 40 轮：技能多选（agent_skills 双键，值为逗号连接 id 列表）=====
     // ===== 43 轮：导入通用 Skill（SKILL.md）——内置 + 导入合并注册表 =====
 
     /**
@@ -430,18 +432,18 @@ class ChatViewModel @Inject constructor(
         val deletable: Boolean,
     )
 
-    /** 技能选择弹窗的 UI 快照：内置 + 导入技能条目 + 当前选中 id。 */
+    /** 技能超级菜单的 UI 快照：内置 + 导入技能条目 + 当前多选 id 集合。 */
     data class SkillSelection(
         val all: List<SkillEntry>,
-        val selectedId: String,
+        val selectedIds: Set<String>,
     )
 
     private val _skillSelection = MutableStateFlow(
-        SkillSelection(emptyList(), com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.DEFAULT_ID),
+        SkillSelection(emptyList(), emptySet()),
     )
     val skillSelection: StateFlow<SkillSelection> = _skillSelection.asStateFlow()
 
-    /** 打开技能选择弹窗前调用：扫描导入目录 + 读当前会话绑定 → 全局默认 → default。 */
+    /** 打开模式弹窗技能菜单前调用：扫描导入目录 + 读当前多选集合（会话绑定 > 全局默认 > 空）。 */
     fun refreshSkillSelection() {
         viewModelScope.launch {
             val language = settings.value.language
@@ -453,25 +455,41 @@ class ChatViewModel @Inject constructor(
                     add(SkillEntry(it.id, it.nameZhCN, it.descZhCN, deletable = true))
                 }
             }
-            val bound = runCatching {
-                settingsRepository.observeAgentSkillFor(_currentConversationId.value).first()
-            }.getOrNull()
-            val global = runCatching {
-                settingsRepository.observeAgentSkill().first()
-            }.getOrNull()
-            val selected = bound?.takeIf { it.isNotBlank() }
-                ?: global?.takeIf { it.isNotBlank() }
-                ?: com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.DEFAULT_ID
-            _skillSelection.value = SkillSelection(entries, selected)
+            _skillSelection.value = SkillSelection(entries, resolveSelectedSkillIds())
         }
     }
 
-    /** 选中技能：绑定当前会话 + 设为全局默认（后续新会话默认沿用），并刷新弹窗快照。 */
-    fun selectSkill(id: String) {
+    /**
+     * 多选 id 解析：会话绑定 > 全局默认 > 空集合（异常静默回退，口径同工作区）。
+     * 每次写都同时落两键，正常不会出现「会话已清空但全局仍有值」的分叉。
+     */
+    private suspend fun resolveSelectedSkillIds(): Set<String> {
+        val bound = runCatching {
+            settingsRepository.observeAgentSkillsFor(_currentConversationId.value).first()
+        }.getOrNull().orEmpty()
+        val ids = bound.filter { it.isNotBlank() }.takeIf { it.isNotEmpty() }
+            ?: runCatching { settingsRepository.observeAgentSkills().first() }
+                .getOrNull().orEmpty()
+                .filter { it.isNotBlank() }
+        return ids.toSet()
+    }
+
+    /**
+     * 技能写串行锁：勾选/取消/清空可能并发触发「读集合→改→写回」，Mutex 保证
+     * 相邻写入不互相覆盖（清空选择 = 逐项 toggle，靠它收敛到最终空集）。
+     */
+    private val agentSkillWriteMutex = kotlinx.coroutines.sync.Mutex()
+
+    /** 勾选/取消勾选一个技能：即时持久化（绑定当前会话 + 设为全局默认，与工作区同模式）。 */
+    fun toggleAgentSkill(id: String, selected: Boolean) {
         viewModelScope.launch {
-            runCatching {
-                settingsRepository.setAgentSkill(id)
-                settingsRepository.setAgentSkillFor(_currentConversationId.value, id)
+            agentSkillWriteMutex.withLock {
+                val current = resolveSelectedSkillIds()
+                val next = (if (selected) current + id else current - id).toList()
+                runCatching {
+                    settingsRepository.setAgentSkills(next)
+                    settingsRepository.setAgentSkillsFor(_currentConversationId.value, next)
+                }
             }
             refreshSkillSelection()
         }
@@ -540,7 +558,7 @@ class ChatViewModel @Inject constructor(
 
     /**
      * 删除导入技能文件（导入文件不可恢复，UI 直接删 + toast「已删除」）；
-     * 当前会话绑定或全局默认指向该 id 时重置为 default，并刷新弹窗快照。
+     * 多选集合里含该 id 时同步从全局默认 + 当前会话绑定列表移除，并刷新弹窗快照。
      */
     fun deleteImportedSkill(id: String) {
         viewModelScope.launch {
@@ -552,15 +570,16 @@ class ChatViewModel @Inject constructor(
                     runCatching { java.io.File(skillsDir(), "$id.md").delete() }
                 }
             }
-            runCatching {
-                if (settingsRepository.observeAgentSkillFor(_currentConversationId.value).first() == id) {
-                    settingsRepository.setAgentSkillFor(
-                        _currentConversationId.value,
-                        com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.DEFAULT_ID,
-                    )
-                }
-                if (settingsRepository.observeAgentSkill().first() == id) {
-                    settingsRepository.setAgentSkill(com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.DEFAULT_ID)
+            agentSkillWriteMutex.withLock {
+                val conv = runCatching {
+                    settingsRepository.observeAgentSkillsFor(_currentConversationId.value).first()
+                }.getOrNull().orEmpty()
+                val global = runCatching {
+                    settingsRepository.observeAgentSkills().first()
+                }.getOrNull().orEmpty()
+                runCatching {
+                    settingsRepository.setAgentSkills(global - id)
+                    settingsRepository.setAgentSkillsFor(_currentConversationId.value, conv - id)
                 }
             }
             refreshSkillSelection()
@@ -576,42 +595,36 @@ class ChatViewModel @Inject constructor(
     }
 
     /**
-     * 输入栏技能按钮显示的当前会话生效技能名：非默认技能显示按界面语言的技能名，
-     * 默认技能显示空串（按钮回退「技能」文案）。对话模式恒空串。
+     * 当前会话生效技能名（多选摘要）：按存储顺序顿号连接（如「代码助手、网页研究员」）；
+     * 无选中 = 空串；非 AGENT 模式恒空串。
      * by lazy：声明位置早于 effectiveModeId（同 agentWorkspaceName 的规避初始化顺序原因）。
      */
     val agentSkillName: StateFlow<String> by lazy {
         combine(
             effectiveModeId,
-            _currentConversationId.flatMapLatest { settingsRepository.observeAgentSkillFor(it) },
-            settingsRepository.observeAgentSkill(),
+            _currentConversationId.flatMapLatest { settingsRepository.observeAgentSkillsFor(it) },
+            settingsRepository.observeAgentSkills(),
             settings,
         ) { mode, bound, global, currentSettings ->
             if (mode != ModeConfig.AGENT) return@combine ""
-            val id = bound?.takeIf { it.isNotBlank() }
-                ?: global.takeIf { it.isNotBlank() }
-                ?: com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.DEFAULT_ID
-            // 43 轮：合并注册表（内置 + 导入）查找，与 resolveAgentSkill 同口径
-            val skill = findSkill(id)
-            if (skill.id == com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.DEFAULT_ID) ""
-            else skill.label(currentSettings.language)
+            // 43 轮：合并注册表（内置 + 导入）查找，与 resolveAgentSkills 同口径；
+            // 脏 id（技能已删但仍在列表）不匹配时跳过
+            val names = (bound.filter { it.isNotBlank() }.takeIf { it.isNotEmpty() }
+                ?: global.filter { it.isNotBlank() })
+                .mapNotNull { id -> findSkill(id).takeIf { it.id == id } }
+                .map { it.label(currentSettings.language) }
+            names.joinToString("、")
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
     }
 
-    /** 解析当前会话生效技能（绑定 > 全局默认 > default）；43 轮起走合并注册表（内置+导入），异常回退 default。 */
-    private suspend fun resolveAgentSkill(): com.bamboomosaic.llmchat.core.agent.skill.AgentSkill {
-        val bound = runCatching {
-            settingsRepository.observeAgentSkillFor(_currentConversationId.value).first()
-        }.getOrNull()
-        val global = runCatching {
-            settingsRepository.observeAgentSkill().first()
-        }.getOrNull()
-        val id = bound?.takeIf { it.isNotBlank() }
-            ?: global?.takeIf { it.isNotBlank() }
-            ?: com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.DEFAULT_ID
-        return runCatching { findSkill(id) }
-            .getOrDefault(com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.DEFAULT)
-    }
+    /**
+     * 解析当前会话生效技能列表（多选，绑定 > 全局默认 > 空）；40 轮起走合并注册表（内置+导入）
+     * 按 id 逐个查找，未知/脏 id（findSkill 回退 default 但请求 id 并非 default）直接跳过。
+     */
+    private suspend fun resolveAgentSkills(): List<com.bamboomosaic.llmchat.core.agent.skill.AgentSkill> =
+        resolveSelectedSkillIds().mapNotNull { id ->
+            findSkill(id).takeIf { it.id == id }
+        }
 
     init {
         // 首次启动时把升级前的单条 DataStore 配置迁移成第一条默认 API 配置
@@ -1160,8 +1173,20 @@ class ChatViewModel @Inject constructor(
                 // 37 轮：智能体模式强制深度思考（用户不可关闭）；联网交给模型自主调用 web_search
                 val workspaceName = resolveAgentWorkspace(conversationId)
                 val workspaceRoot = java.io.File(resolveWorkspacesRoot(), workspaceName).absolutePath
-                // 39 轮：解析当前会话生效技能（绑定 > 全局默认 > default），注入提示词与工具白名单
-                val skill = resolveAgentSkill()
+                // 40 轮：多选技能解析（会话绑定 > 全局默认 > 空），按合并注册表逐个查找
+                val skills = resolveAgentSkills()
+                // 同序双列表：skillNames = 各技能 label（界面语言），skillPrompts = 各 skill.systemPrompt；
+                // 跳过空白提示词的技能（内置 default 无提示词，不注入）
+                val namedSkills = skills.filter { it.systemPrompt.isNotBlank() }
+                val skillNames = namedSkills.map { it.label(currentSettings.language) }
+                val skillPrompts = namedSkills.map { it.systemPrompt }
+                // 工具白名单：任一选中技能无白名单 → null（全部工具）；
+                // 全部有白名单 → 取并集（多技能叠加能力）；未选中任何技能 → null
+                val allowedTools: Set<String>? = when {
+                    skills.isEmpty() -> null
+                    skills.any { it.allowedTools == null } -> null
+                    else -> skills.mapNotNull { it.allowedTools }.flatten().toSet()
+                }
                 agentEngine.run(
                     com.bamboomosaic.llmchat.core.agent.AgentRunParams(
                         baseUrl = cfg?.baseUrl ?: currentSettings.baseUrl,
@@ -1175,9 +1200,9 @@ class ChatViewModel @Inject constructor(
                         maxIterations = currentSettings.agentMaxIterations,
                         workspaceRoot = workspaceRoot,
                         sessionId = conversationId,
-                        skillName = skill.id,
-                        skillPrompt = skill.systemPrompt.takeIf { it.isNotBlank() },
-                        allowedTools = skill.allowedTools,
+                        skillNames = skillNames,
+                        skillPrompts = skillPrompts,
+                        allowedTools = allowedTools,
                     ),
                 ).collect { event ->
                     when (event) {

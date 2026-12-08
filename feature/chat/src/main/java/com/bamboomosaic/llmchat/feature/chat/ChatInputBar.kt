@@ -75,14 +75,10 @@ fun ChatInputBar(
     searchSupported: Boolean = false,
     onToggleSearch: (Boolean) -> Unit = {},
     // ===== 37 轮：智能体模式布局 =====
-    /** true = 智能体模式会话：底部功能栏切换为 模型/智能体/技能/工作区/上传（无搜索、思考 chip）。 */
+    /** true = 智能体模式会话：底部功能栏切换为 模型/智能体(FilterChip)/工作区/上传（无搜索、思考 chip）。 */
     isAgentMode: Boolean = false,
     /** 当前会话绑定的工作区名（智能体模式显示在右下按钮上）。 */
     workspaceName: String = "",
-    /** 当前会话生效的技能名（非默认技能时按钮显示技能名；空串 = 显示「技能」）。 */
-    skillName: String = "",
-    /** 点「技能」按钮：打开技能选择弹窗。 */
-    onOpenSkillPicker: () -> Unit = {},
     /** 点「工作区」按钮打开选择/新建弹窗。 */
     onOpenWorkspacePicker: () -> Unit = {},
     currentModel: String,
@@ -417,38 +413,17 @@ fun ChatInputBar(
                         }
                     }
 
-                    // 2. 智能体模式：智能体（打开模式选择弹窗）+ 技能（占位）按钮在左，替代对话模式按钮。
-                    // 高度 32dp 与对话模式 FilterChip 同高——整条功能栏不再比对话模式矮（38 轮反馈）
+                    // 2. 智能体模式：「智能体」FilterChip（视觉与对话模式搜索/思考 chip 一致）
+                    // 替代对话模式按钮。技能选择已并入模式弹窗超级菜单（40 轮），输入栏不再有技能按钮。
                     if (isAgentMode) {
-                        TextButton(
+                        // 40 轮：FilterChip——selected 恒为 true（当前会话必是智能体模式才走到这里）；
+                        // 不是开关：点击永远打开模式弹窗（超级菜单里改工作区/技能）
+                        FilterChip(
+                            selected = true,
                             onClick = onOpenModeEditor,
-                            colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
-                                contentColor = MaterialTheme.colorScheme.primary,
-                            ),
-                            modifier = Modifier.height(32.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                        ) {
-                            Text(
-                                text = s.agentShort,
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                            )
-                        }
-                        TextButton(
-                            onClick = onOpenSkillPicker,
-                            colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
-                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            ),
-                            modifier = Modifier.height(32.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                        ) {
-                            Text(
-                                // 39 轮：非默认技能显示技能名，默认显示「技能」
-                                text = skillName.ifBlank { s.agentSkillLabel },
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                            )
-                        }
+                            label = { Text(s.agentShort, style = MaterialTheme.typography.labelSmall) },
+                        )
+                        Spacer(Modifier.width(2.dp))
                     } else {
                     // 2. 模式按钮（显示当前会话模式名；首条消息后置灰，18 轮起点击改为只读预览）
                     Box {

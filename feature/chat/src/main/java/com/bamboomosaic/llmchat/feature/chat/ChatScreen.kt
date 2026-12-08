@@ -127,10 +127,8 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     val agentWorkspace by viewModel.agentWorkspaceName.collectAsState()
     val workspaceSelection by viewModel.workspaceSelection.collectAsState()
     var showWorkspacePicker by remember { mutableStateOf(false) }
-    // 39 轮：智能体内置技能——当前生效技能名（输入栏按钮）+ 技能选择弹窗
-    val agentSkillName by viewModel.agentSkillName.collectAsState()
+    // 40 轮：智能体技能多选——超级菜单（模式弹窗内）数据源；技能选择弹窗已移除
     val skillSelection by viewModel.skillSelection.collectAsState()
-    var showSkillPicker by remember { mutableStateOf(false) }
 
     // 34 轮：rememberSaveable——旋转/折叠屏展开重建 Activity 时正在输入的文字不再丢失
     var input by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
@@ -191,97 +189,7 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
         )
     }
 
-    // 39 轮：技能选择弹窗（智能体模式输入栏「技能」按钮）——内置 + 导入条目，✓ 选中 + 描述，
-    // 导入条目（deletable）带「删除」文字按钮；底部固定「导入技能（.md）」入口（SAF OpenDocument）
-    val skillUiScope = rememberCoroutineScope()
-    val importSkillLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null) skillUiScope.launch {
-            val ok = viewModel.importSkill(uri)
-            android.widget.Toast.makeText(
-                screenContext,
-                if (ok) s.skillImported else s.skillImportFailed,
-                android.widget.Toast.LENGTH_SHORT,
-            ).show()
-        }
-    }
-    if (showSkillPicker) {
-        val entries = skillSelection.all
-        GlassAlertDialog(
-            onDismissRequest = { showSkillPicker = false },
-            title = { Text(s.skillPickerTitle) },
-            text = {
-                Column {
-                    entries.forEach { entry ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            TextButton(
-                                onClick = {
-                                    viewModel.selectSkill(entry.id)
-                                    showSkillPicker = false
-                                },
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Column(modifier = Modifier.fillMaxWidth()) {
-                                    Text(
-                                        text = (if (entry.id == skillSelection.selectedId) "✓ " else "") +
-                                            entry.label,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    Text(
-                                        text = entry.description,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            // 43 轮：导入技能可删（文件不可恢复，直接删 + toast「已删除」）
-                            if (entry.deletable) {
-                                TextButton(onClick = {
-                                    viewModel.deleteImportedSkill(entry.id)
-                                    android.widget.Toast.makeText(
-                                        screenContext,
-                                        s.skillDeleted,
-                                        android.widget.Toast.LENGTH_SHORT,
-                                    ).show()
-                                }) {
-                                    Text(
-                                        text = s.skillDelete,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.error,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    TextButton(
-                        onClick = {
-                            importSkillLauncher.launch(arrayOf("text/markdown", "text/plain"))
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = "+ " + s.skillImportButton,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { showSkillPicker = false }) { Text(s.cancel) }
-            },
-        )
-    }
-    // 打开技能弹窗时刷新快照（内置+导入条目；当前选中 = 会话绑定 > 全局默认 > default）
-    LaunchedEffect(showSkillPicker) {
-        if (showSkillPicker) viewModel.refreshSkillSelection()
-    }
+    // 39 轮技能选择弹窗已移除（40 轮：导入/删除/多选全部并入模式弹窗的技能超级菜单）
     // 18 轮新增：灰色模式（锁定态）只读预览弹窗
     var showModePreview by remember { mutableStateOf(false) }
     // 截断轻提示
@@ -842,8 +750,6 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                 // 37 轮：智能体模式独立布局（对话模式无任何智能体控件）
                 isAgentMode = effectiveModeId == com.bamboomosaic.llmchat.core.domain.ModeConfig.AGENT,
                 workspaceName = agentWorkspace,
-                skillName = agentSkillName,
-                onOpenSkillPicker = { showSkillPicker = true },
                 onOpenWorkspacePicker = { showWorkspacePicker = true },
                 currentModel = currentConfig?.model?.ifBlank { currentConfig?.name } ?: "—",
                 currentConfigId = currentConfig?.id ?: 0,
@@ -980,7 +886,11 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     // 新建对话：模式选择弹窗
     if (showNewChatModeDialog) {
         // 37 轮：打开时扫描工作区列表 + 当前选中（弹窗内实时显示）
-        LaunchedEffect(showNewChatModeDialog) { viewModel.refreshWorkspaceSelection() }
+        // 40 轮：同步刷新技能多选快照（内置+导入条目 + 当前选中集合）
+        LaunchedEffect(showNewChatModeDialog) {
+            viewModel.refreshWorkspaceSelection()
+            viewModel.refreshSkillSelection()
+        }
         // 35 轮：读取模式缓存回填（上次保存的补充提示词 / 自定义采样参数，加载完才渲染弹窗）
         val newChatMemory = produceState<ChatViewModel.ModeMemory?>(null, showNewChatModeDialog) {
             value = viewModel.modeMemoryOnce(com.bamboomosaic.llmchat.core.domain.ModeConfig.CHAT)
@@ -997,6 +907,12 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             agentWorkspace = workspaceSelection.selected,
             onPickAgentWorkspace = viewModel::selectWorkspace,
             onCreateAgentWorkspace = { viewModel.createAndSelectWorkspace("") },
+            // 40 轮：技能超级菜单（多选 + 导入 + 删除）
+            agentSkillsAll = skillSelection.all,
+            agentSelectedIds = skillSelection.selectedIds,
+            onToggleAgentSkill = viewModel::toggleAgentSkill,
+            onImportAgentSkill = viewModel::importSkill,
+            onDeleteAgentSkill = viewModel::deleteImportedSkill,
             uiLanguage = settings.language,
             roleplayParenRule = settings.roleplayParenRule,
             tokenSavingLevel = settings.tokenSavingLevel,
@@ -1024,8 +940,11 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
 
     // 会话模式编辑弹窗（工具栏模式按钮）
     if (showModeEditor) {
-        // 37 轮：打开时刷新工作区快照
-        LaunchedEffect(showModeEditor) { viewModel.refreshWorkspaceSelection() }
+        // 37 轮：打开时刷新工作区快照；40 轮：同步刷新技能多选快照
+        LaunchedEffect(showModeEditor) {
+            viewModel.refreshWorkspaceSelection()
+            viewModel.refreshSkillSelection()
+        }
         val cur = currentConversation
         ModeEditorDialog(
             initialModeId = effectiveModeId,
@@ -1040,6 +959,12 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             agentWorkspace = workspaceSelection.selected,
             onPickAgentWorkspace = viewModel::selectWorkspace,
             onCreateAgentWorkspace = { viewModel.createAndSelectWorkspace("") },
+            // 40 轮：技能超级菜单（多选 + 导入 + 删除）
+            agentSkillsAll = skillSelection.all,
+            agentSelectedIds = skillSelection.selectedIds,
+            onToggleAgentSkill = viewModel::toggleAgentSkill,
+            onImportAgentSkill = viewModel::importSkill,
+            onDeleteAgentSkill = viewModel::deleteImportedSkill,
             uiLanguage = settings.language,
             roleplayParenRule = settings.roleplayParenRule,
             tokenSavingLevel = settings.tokenSavingLevel,

@@ -81,6 +81,8 @@ class SettingsStore(
     private val workspaceLocationKey = stringPreferencesKey("workspace_location")
     // 39 轮：智能体内置技能——全局默认 + 会话级绑定（agent_skill_conv_<id>，命名模式同工作区）
     private val agentSkillKey = stringPreferencesKey("agent_skill")
+    // 40 轮：智能体技能多选——agent_skills / agent_skills_conv_<id>，值为逗号连接的技能 id 列表
+    private val agentSkillsKey = stringPreferencesKey("agent_skills")
 
     override fun observeSettings(): Flow<AppSettings> = dataStore.data.map { prefs ->
         val language = AppLanguage.fromTag(prefs[languageKey])
@@ -372,6 +374,46 @@ class SettingsStore(
         dataStore.edit { prefs ->
             val key = stringPreferencesKey("agent_skill_conv_" + conversationId)
             if (id.isNullOrBlank()) prefs.remove(key) else prefs[key] = id
+        }
+    }
+
+    // ===== 40 轮：智能体技能多选（照抄工作区双键模式；值为逗号连接的技能 id 列表）=====
+    //
+    // 升级兼容：读取时新键（agent_skills / agent_skills_conv_<id>）缺失而旧单选键
+    // （agent_skill / agent_skill_conv_<id>）有值 → 当作单元素列表返回（ss4 旧数据无损升级）。
+    // 写入一律只写新键；且空列表也写空串而不是删键——删键会让旧键值重新“复活”成选中项，
+    // 无法表达「用户已显式清空选择」。
+
+    /** 解析多选列表：新键缺失时回退旧单选键（单元素）；按逗号拆分并丢弃空片段。 */
+    private fun parseAgentSkillIds(new: String?, legacy: String?): List<String> =
+        (new ?: legacy)
+            ?.split(',')
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?: emptyList()
+
+    override fun observeAgentSkills(): Flow<List<String>> = dataStore.data.map { prefs ->
+        parseAgentSkillIds(prefs[agentSkillsKey], prefs[agentSkillKey])
+    }
+
+    override suspend fun setAgentSkills(ids: List<String>) {
+        dataStore.edit { prefs ->
+            prefs[agentSkillsKey] = ids.filter { it.isNotBlank() }.joinToString(",")
+        }
+    }
+
+    override fun observeAgentSkillsFor(conversationId: String): Flow<List<String>> =
+        dataStore.data.map { prefs ->
+            parseAgentSkillIds(
+                prefs[stringPreferencesKey("agent_skills_conv_" + conversationId)],
+                prefs[stringPreferencesKey("agent_skill_conv_" + conversationId)],
+            )
+        }
+
+    override suspend fun setAgentSkillsFor(conversationId: String, ids: List<String>) {
+        dataStore.edit { prefs ->
+            val key = stringPreferencesKey("agent_skills_conv_" + conversationId)
+            prefs[key] = ids.filter { it.isNotBlank() }.joinToString(",")
         }
     }
 

@@ -25,9 +25,9 @@ android {
         applicationId = "com.bamboomosaic.llmchat"
         minSdk = 24
         targetSdk = 35
-        // 39 轮：智能体步骤时间线 + 通用 Skill 导入
-        versionCode = 42
-        versionName = "1.1.0-snapshot.4"
+        // 40 轮：超级菜单 + 多选 Skill + browser_read 浏览器阅读工具
+        versionCode = 43
+        versionName = "1.1.0-snapshot.5"
     }
 
     compileOptions {
