@@ -125,9 +125,9 @@ class SettingsStore(
                 ?: "deepseek",
             ttsVoiceQwen = prefs[ttsVoiceQwenKey]?.takeIf { it.isNotBlank() } ?: "Cherry",
             ttsVoiceGlm = prefs[ttsVoiceGlmKey]?.takeIf { it.isNotBlank() } ?: "tongtong",
-            // 37 轮：Agent 试点（默认关；迭代轮次钳制 1~50）
+            // 37 轮：Agent 试点（默认关；迭代轮次钳制 1~100）
             agentEnabled = prefs[agentEnabledKey] ?: false,
-            agentMaxIterations = (prefs[agentMaxIterationsKey] ?: 15).coerceIn(1, 50),
+            agentMaxIterations = (prefs[agentMaxIterationsKey] ?: 25).coerceIn(1, 100),
         )
     }
 
@@ -317,9 +317,9 @@ class SettingsStore(
         dataStore.edit { it[agentEnabledKey] = enabled }
     }
 
-    /** Agent 单次任务最大迭代轮次（1~50）。 */
+    /** Agent 单次任务最大迭代轮次（1~100）。 */
     override suspend fun setAgentMaxIterations(value: Int) {
-        dataStore.edit { it[agentMaxIterationsKey] = value.coerceIn(1, 50) }
+        dataStore.edit { it[agentMaxIterationsKey] = value.coerceIn(1, 100) }
     }
 
     // ===== 37 轮：智能体工作区 =====

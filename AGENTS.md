@@ -9,17 +9,17 @@
 - 子 Agent 规格里的行号可能有偏移——按内容定位而非盲跟行号（多次实测）。
 - 模拟器 e2e 也派子 Agent 做（费上下文）：规格里写清 adb 命令、坐标技巧、截图路径。
 
-## 当前版本线（42 轮完成后）
-- **移动端**：1.1.0-snapshot.6（versionCode 44）已发布 prerelease；稳定通道仍 1.0.0
+## 当前版本线（43/44 轮完成后）
+- **移动端**：1.1.0-snapshot.7（versionCode 45）已发布 prerelease；稳定通道仍 1.0.0
 - **桌面端**：Desktop beta0.1.0 已发布 prerelease（tag desktop-beta0.1.0，首个桌面 GH release）
-- 手机 f5673eee（22021211RC / munch）已通过无线调试覆盖安装 snapshot.6（versionCode 44）
+- 手机 f5673eee（22021211RC / munch）已通过无线调试覆盖安装 snapshot.7（versionCode 45）
 
 ## 架构关键决策（防止遗忘）
-- 31 轮起 release 启用 R8 + 资源收缩，正式包 ~2.1MB 正常（1.0.0 = 2.13MB）
+- 31 轮起 release 启用 R8 + 资源收缩，正式包 ~2.1~2.3MB 正常（1.0.0 = 2.13MB，ss7 = 2.3MB）
 - 37 轮起：智能体 = 第 9 种独立模式（modeId=agent），入口在模式弹窗「对话/智能体」标签
-- 智能体工具集（9 个）：web_search（DeepSeek 代理）/ web_read（静态抓取）/
+- 智能体工具集（10 个）：web_search（DeepSeek 代理）/ web_read（静态抓取）/
   browser_read（无头 WebView 真实渲染，SPA 支持）/ run_code（JS 沙箱，无网络）/
-  create_file / write_file / read_file / list_files / delete_file（工作区文件五件套）
+  create_file / write_file / edit_file（精准局部替换，保留缩进）/ read_file / list_files / delete_file（工作区文件六件套）
 - 代码执行（Python/Kotlin）明确不做；截图转视觉模型不做（工具结果纯文本）；技能按钮已并入超级菜单
 - 省 Token 档位 1~4 任意档 → 智能体发送被拒（发送时门禁 + 三语横幅）
 - 数据库迁移链 v15（39 轮：messages.agentSteps JSON 步骤时间线；37 轮：toolCalls/agentNote）
@@ -37,9 +37,11 @@
 - 42 轮：技能二级菜单接入与 SettingsDialog 一致的 AnimatedContent 切页动画（窄屏/宽屏同步）；
   已开始对话或首轮生成中的智能体锁定「对话」标签不可切回（视觉置灰+禁用+confirmButton 兜底）；
   TokenStatsScreen 顶部四卡改为 IntrinsicSize.Max + fillMaxHeight() 等高居中与单行紧凑数值
+- 43 轮：自动化 Agent 断链根治——AgentEngine 接住 `SseEvent.Finished(length)` 截断与过渡预告空承诺自动续推（最多连续 3 次，调工具即清零）+ `AGENT_PREAMBLE` 未完成一步绝不输出最终结果硬规则；`regenerateLast`/`editAndResend` 补齐 Agent 路由；解除普通聊天默认 4096 `maxTokens` 限制；新增 `edit_file`（CODER/ORGANIZER 白名单同步开放）；写/删操作清空只读去重缓存；默认轮次 15→25（上限 100）、Token 预算 15 万→50 万；上下文/Token 统计 UI 输入项扣除 `cacheHitTokens` 对齐账单
+- 44 轮：Agent 切对话/切后台/锁屏持续运行（`AgentRunCoordinator` 应用级按会话隔离 + `AgentForegroundService` `dataSync` 前台保活 + 30min `PARTIAL_WAKE_LOCK` + 侧边栏运行中主色圆点）；新增「设置 → 偏好设置 → 工作区管理」三级菜单（`WorkspaceFileManager` + `WorkspaceManagePage`：全文件列表/只读预览+复制/克隆/导出 zip/导入 zip 含 Zip Slip & Zip Bomb 防护与单顶层去壳/二次确认删除）；共 28 个 JVM 单元测试（`AgentEngineTest` 16 + `WorkspaceFileManagerTest` 12）
 
 ## 发布约定
-- 移动端：tag=裸版本号（如 1.1.0-snapshot.6）；资产 LLMChat_<版本>_android_release.apk
+- 移动端：tag=裸版本号（如 1.1.0-snapshot.7）；资产 LLMChat_<版本>_android_release.apk
   + LLMChat_<版本>_source.zip（git archive --prefix=LLMChatMobile-<tag>/，排除 screenshots/指令文件/outputs）；
   正式版标题纯版本号不用中文；prerelease 标 prerelease 不打 Latest
 - 桌面端：tag=desktop-beta0.1.0 格式；资产 exe.zip + jar.zip（jar 以 zip 包裹防杀软隔离）；
@@ -61,7 +63,10 @@
   `adb mdns services` 发现 `_adb-tls-connect._tcp` 端口再 `adb connect <ip>:<port>`
   即可免插线推送 `app-release.apk`（已配对设备免重配）。
 - 模拟器测试包签名：模拟器里已装 debug 签名包（保留用户 API Key/历史），验证用
-  `assembleDebug` 覆盖安装，切勿卸载清数据；真机与发布用 `assembleRelease`（~2.2MB）。
+  `assembleDebug` 覆盖安装，切勿卸载清数据；真机与发布用 `assembleRelease`（~2.2~2.3MB）。
+- `EditFileTool` 解析 `old_text`/`new_text` 绝不可 `.trim()`（会破坏代码缩进导致无法匹配）；
+  `AgentForegroundService` 已运行时原地用 `NotificationManager.notify` 刷新通知，勿在后台重复调用
+  `startForegroundService`（防 Android 12+ 后台启动异常）；`promptTokens` 含缓存命中，UI 展示未命中输入须扣减 `cacheHitTokens`（`ModelPricing` 内部已自行扣减，不要重复扣）。
 
 ## 下一轮计划（用户指定）
 - **常见供应商视觉 + 联网搜索已完成（41 轮）**：visionModels 10 模型 + GLM web search 直连

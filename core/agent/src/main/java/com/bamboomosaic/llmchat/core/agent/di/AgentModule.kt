@@ -5,6 +5,7 @@ import com.bamboomosaic.llmchat.core.agent.ToolRegistry
 import com.bamboomosaic.llmchat.core.agent.tools.BrowserTool
 import com.bamboomosaic.llmchat.core.agent.tools.CreateFileTool
 import com.bamboomosaic.llmchat.core.agent.tools.DeleteFileTool
+import com.bamboomosaic.llmchat.core.agent.tools.EditFileTool
 import com.bamboomosaic.llmchat.core.agent.tools.ListFilesTool
 import com.bamboomosaic.llmchat.core.agent.tools.ReadFileTool
 import com.bamboomosaic.llmchat.core.agent.tools.RunCodeTool
@@ -45,6 +46,7 @@ object AgentModule {
             RunCodeTool(context),
             CreateFileTool(),
             WriteFileTool(),
+            EditFileTool(),
             ReadFileTool(),
             ListFilesTool(),
             DeleteFileTool(),

@@ -127,8 +127,9 @@ fun ContextPanelDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(4.dp))
+                val uncachedInput = (sessionTotals.promptTokens - sessionTotals.cacheHitTokens).coerceAtLeast(0L)
                 Text(
-                    text = "${formatCount(sessionTotals.cacheHitTokens)} / ${formatCount(sessionTotals.promptTokens)} / " +
+                    text = "${formatCount(sessionTotals.cacheHitTokens)} / ${formatCount(uncachedInput)} / " +
                         "${formatCount(sessionTotals.completionTokens)} / ${formatCount(sessionTotals.reasoningTokens)}",
                     style = MaterialTheme.typography.bodyMedium,
                 )

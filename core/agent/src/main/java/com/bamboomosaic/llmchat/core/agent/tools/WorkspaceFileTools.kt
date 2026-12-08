@@ -4,12 +4,15 @@ import com.bamboomosaic.llmchat.core.agent.AgentTool
 import com.bamboomosaic.llmchat.core.agent.ToolContext
 import com.bamboomosaic.llmchat.core.agent.ToolExecutionResult
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 
 /**
- * 37 轮：工作区文件五件套——create_file / write_file / read_file / list_files / delete_file。
+ * 37 轮：工作区文件工具集——create_file / write_file / edit_file / read_file / list_files / delete_file。
  * 全部限制在会话绑定的工作区目录内（路径规整 + canonical 校验双保险，防越权读写外部文件）；
  * 所有失败都以 success=false + 原因文本回传给模型，不抛异常不崩溃。
  * 代码执行工具按第 37 轮约定不做（Android 环境无法稳定安全实现，不占位假实现）。
@@ -95,6 +98,101 @@ class WriteFileTool : AgentTool {
             ToolExecutionResult(true, "已写入 ${a["path"]}（${content.length} 字符）")
         } catch (e: Exception) {
             ToolExecutionResult(false, "写入失败：${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+}
+
+/** 精准局部替换工作区内已有文本文件（避免大文件反复 write_file 全量覆写导致截断和高 Token 消耗）。 */
+class EditFileTool : AgentTool {
+    override val name = "edit_file"
+    override val description =
+        "对工作区内已有文本文件执行精准局部替换（修改大文件时优先使用，避免 write_file 全量覆写导致长度截断）。" +
+            "old_text 必须与文件内容完全一致（含缩进与换行）；new_text 可为空串表示删除该片段；" +
+            "若 old_text 在文件中出现多处，默认拒绝并提示补充上下文，除非传 replace_all=true。"
+    override val parametersJson =
+        """{"type":"object","properties":{"path":{"type":"string","description":"工作区内相对路径"},"old_text":{"type":"string","description":"要替换的原文本片段（必须与文件中完全一致，包含缩进和换行）"},"new_text":{"type":"string","description":"替换后的新文本（可为空串表示删除该片段）"},"replace_all":{"type":"boolean","description":"是否替换所有匹配项（可选，默认 false）"}},"required":["path","old_text","new_text"]}"""
+
+    override suspend fun execute(argsJson: String, context: ToolContext): ToolExecutionResult {
+        val obj = try {
+            Json.parseToJsonElement(argsJson) as? JsonObject
+        } catch (e: Exception) {
+            null
+        } ?: return ToolExecutionResult(false, "参数解析失败，需要 path、old_text 与 new_text")
+
+        val pathElem = obj["path"] as? JsonPrimitive
+        if (pathElem == null || pathElem is JsonNull || !pathElem.isString) {
+            return ToolExecutionResult(false, "参数解析失败，缺少字符串参数 path")
+        }
+        val path = pathElem.content.trim()
+
+        // 绝不对 old_text / new_text 调用 trim()，必须完整保留缩进、前导/尾随空格与换行
+        val oldElem = obj["old_text"] as? JsonPrimitive
+        if (oldElem == null || oldElem is JsonNull || !oldElem.isString) {
+            return ToolExecutionResult(false, "参数解析失败，缺少字符串参数 old_text")
+        }
+        val oldText = oldElem.content
+
+        val newElem = obj["new_text"] as? JsonPrimitive
+        if (newElem == null || newElem is JsonNull || !newElem.isString) {
+            return ToolExecutionResult(false, "参数解析失败，缺少字符串参数 new_text")
+        }
+        val newText = newElem.content
+
+        val replaceAll = (obj["replace_all"] as? JsonPrimitive)?.booleanOrNull ?: false
+
+        val (file, err) = resolveInWorkspace(context, path)
+        if (err != null) return ToolExecutionResult(false, err)
+        if (!file.exists()) return ToolExecutionResult(false, "文件不存在：$path")
+        if (file.isDirectory) return ToolExecutionResult(false, "$path 是目录，无法使用 edit_file 编辑。")
+        if (oldText.isEmpty()) {
+            return ToolExecutionResult(false, "old_text 不能为空，请提供要替换的原文本片段。")
+        }
+
+        return try {
+            if (file.length() > MAX_WRITE_CHARS * 4L) {
+                return ToolExecutionResult(false, "原文件过大（超过 $MAX_WRITE_CHARS 字符上限），拒绝 edit_file 编辑。")
+            }
+            val original = file.readText(Charsets.UTF_8)
+            if (original.length > MAX_WRITE_CHARS) {
+                return ToolExecutionResult(
+                    false,
+                    "原文件过长（${original.length} 字符，上限 $MAX_WRITE_CHARS），拒绝 edit_file 编辑。",
+                )
+            }
+
+            var count = 0
+            var searchFrom = 0
+            while (true) {
+                val idx = original.indexOf(oldText, searchFrom)
+                if (idx < 0) break
+                count++
+                searchFrom = idx + oldText.length
+            }
+
+            if (count == 0) {
+                return ToolExecutionResult(false, "未找到匹配的 old_text，请先 read_file 核对精确文本与缩进")
+            }
+            if (count > 1 && !replaceAll) {
+                return ToolExecutionResult(false, "匹配到 $count 处，请提供更多上下文使其唯一，或传 replace_all=true")
+            }
+
+            val updated = original.replace(oldText, newText)
+            if (updated.length > MAX_WRITE_CHARS) {
+                return ToolExecutionResult(
+                    false,
+                    "替换后内容过长（${updated.length} 字符，上限 $MAX_WRITE_CHARS），请拆分修改。",
+                )
+            }
+
+            file.writeText(updated, Charsets.UTF_8)
+            val delta = updated.length - original.length
+            val deltaText = if (delta >= 0) "+$delta" else "$delta"
+            ToolExecutionResult(
+                true,
+                "已编辑 $path：替换 $count 处（字符数 ${original.length} -> ${updated.length}，$deltaText）",
+            )
+        } catch (e: Exception) {
+            ToolExecutionResult(false, "编辑失败：${e.message ?: e.javaClass.simpleName}")
         }
     }
 }

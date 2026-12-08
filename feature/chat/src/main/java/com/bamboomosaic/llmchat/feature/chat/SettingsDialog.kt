@@ -73,7 +73,18 @@ import com.bamboomosaic.llmchat.core.domain.Conversation
 import com.bamboomosaic.llmchat.core.domain.Providers
 import com.bamboomosaic.llmchat.feature.chat.i18n.LocalAppStrings
 
-private enum class SettingsPage { HOME, API, PREFERENCES, APPEARANCE, LANGUAGE, OTHER, TTS, ARCHIVED, TUTORIAL, ABOUT }
+private enum class SettingsPage { HOME, API, PREFERENCES, WORKSPACES, APPEARANCE, LANGUAGE, OTHER, TTS, ARCHIVED, TUTORIAL, ABOUT }
+
+private fun SettingsPage.parentPage(): SettingsPage = when (this) {
+    SettingsPage.WORKSPACES -> SettingsPage.PREFERENCES
+    SettingsPage.TTS -> SettingsPage.OTHER
+    else -> SettingsPage.HOME
+}
+
+private fun isForwardSettingsTransition(from: SettingsPage, to: SettingsPage): Boolean =
+    (from == SettingsPage.HOME && to != SettingsPage.HOME) ||
+        (from == SettingsPage.PREFERENCES && to == SettingsPage.WORKSPACES) ||
+        (from == SettingsPage.OTHER && to == SettingsPage.TTS)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -108,6 +119,16 @@ fun SettingsDialog(
     onExportWorkspace: () -> Unit,
     /** 拉起系统「所有文件访问」授权页（ChatScreen 实现）。 */
     onRequestPublicStorage: () -> Unit,
+    // ===== 45 轮：工作区管理三级页 =====
+    workspaceSummaries: List<WorkspaceSummary> = emptyList(),
+    currentWorkspaceName: String = "",
+    onRefreshWorkspaces: () -> Unit = {},
+    onLoadWorkspaceFiles: suspend (String) -> List<WorkspaceFileEntry> = { emptyList() },
+    onReadWorkspaceFilePreview: suspend (String, String) -> WorkspaceFilePreview? = { _, _ -> null },
+    onCloneWorkspace: (String, String) -> Unit = { _, _ -> },
+    onDeleteWorkspace: (String) -> Unit = {},
+    onExportNamedWorkspace: (String) -> Unit = {},
+    onImportWorkspace: () -> Unit = {},
     onSetCompressSummaryLimit: (Int) -> Unit,
     onSetGlassLevel: (Int) -> Unit,
     onSetTtsEnabled: (Boolean) -> Unit,
@@ -159,6 +180,7 @@ fun SettingsDialog(
         SettingsPage.APPEARANCE -> s.appearance
         SettingsPage.LANGUAGE -> s.languageSetting
         SettingsPage.PREFERENCES -> s.preferencesSetting
+        SettingsPage.WORKSPACES -> s.workspaceManageTitle
         SettingsPage.OTHER -> s.otherSettings
         SettingsPage.TTS -> s.ttsSection
         SettingsPage.ARCHIVED -> s.archivedConversations
@@ -202,7 +224,25 @@ fun SettingsDialog(
                 onSetWorkspaceLocationAndMigrate = onSetWorkspaceLocationAndMigrate,
                 onExportWorkspace = onExportWorkspace,
                 onRequestPublicStorage = onRequestPublicStorage,
+                onOpenWorkspaceManage = {
+                    onRefreshWorkspaces()
+                    go(SettingsPage.WORKSPACES)
+                },
             )
+
+            SettingsPage.WORKSPACES -> {
+                LaunchedEffect(Unit) { onRefreshWorkspaces() }
+                WorkspaceManagePage(
+                    workspaces = workspaceSummaries,
+                    currentWorkspaceName = currentWorkspaceName,
+                    onImportWorkspace = onImportWorkspace,
+                    onCloneWorkspace = onCloneWorkspace,
+                    onExportWorkspace = onExportNamedWorkspace,
+                    onDeleteWorkspace = onDeleteWorkspace,
+                    onLoadFiles = onLoadWorkspaceFiles,
+                    onReadFilePreview = onReadWorkspaceFilePreview,
+                )
+            }
 
                         SettingsPage.APPEARANCE -> AppearancePage(
                             colorPreset = settings.colorPreset,
@@ -294,9 +334,15 @@ fun SettingsDialog(
                                 .verticalScroll(rememberScrollState())
                                 .padding(vertical = 8.dp),
                         ) {
+                            val sidebarSelected = when (page) {
+                                SettingsPage.HOME -> null
+                                SettingsPage.WORKSPACES -> SettingsPage.PREFERENCES
+                                SettingsPage.TTS -> SettingsPage.OTHER
+                                else -> page
+                            }
                             HomePage(
                                 s = s,
-                                selected = page.takeIf { it != SettingsPage.HOME },
+                                selected = sidebarSelected,
                                 onApi = { go(SettingsPage.API) },
                                 onAppearance = { go(SettingsPage.APPEARANCE) },
                                 onLanguage = { go(SettingsPage.LANGUAGE) },
@@ -319,7 +365,7 @@ fun SettingsDialog(
                             modifier = Modifier.weight(1f),
                             targetState = page,
                             transitionSpec = {
-                                val forward = targetState != SettingsPage.HOME && initialState == SettingsPage.HOME
+                                val forward = isForwardSettingsTransition(initialState, targetState)
                                 val fade = androidx.compose.animation.core.tween<Float>(durationMillis = 120)
                                 if (forward) {
                                     (slideInHorizontally { it / 4 } + fadeIn(fade)) togetherWith fadeOut(fade)
@@ -335,6 +381,21 @@ fun SettingsDialog(
                                     .verticalScroll(rememberScrollState())
                                     .padding(16.dp),
                             ) {
+                                if (target == SettingsPage.WORKSPACES || target == SettingsPage.TTS) {
+                                    val parent = target.parentPage()
+                                    val parentLabel = if (parent == SettingsPage.PREFERENCES) {
+                                        s.preferencesSetting
+                                    } else {
+                                        s.otherSettings
+                                    }
+                                    TextButton(
+                                        onClick = { go(parent) },
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                                    ) {
+                                        Text("← $parentLabel")
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                }
                                 pageContent(target)
                             }
                         }
@@ -349,7 +410,7 @@ fun SettingsDialog(
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                     ) {
                         if (page != SettingsPage.HOME) {
-                            TextButton(onClick = { go(SettingsPage.HOME) }) { Text("←") }
+                            TextButton(onClick = { go(page.parentPage()) }) { Text("←") }
                         } else {
                             Spacer(Modifier.width(8.dp))
                         }
@@ -372,7 +433,7 @@ fun SettingsDialog(
                     AnimatedContent(
                         targetState = page,
                         transitionSpec = {
-                            val forward = targetState != SettingsPage.HOME && initialState == SettingsPage.HOME
+                            val forward = isForwardSettingsTransition(initialState, targetState)
                             val fade = androidx.compose.animation.core.tween<Float>(durationMillis = 120)
                             if (forward) {
                                 (slideInHorizontally { it / 4 } + fadeIn(fade)) togetherWith fadeOut(fade)
@@ -1052,6 +1113,7 @@ private fun PreferencesPage(
     onSetWorkspaceLocationAndMigrate: (String) -> Unit,
     onExportWorkspace: () -> Unit,
     onRequestPublicStorage: () -> Unit,
+    onOpenWorkspaceManage: () -> Unit = {},
 ) {
     val s = LocalAppStrings.current
 
@@ -1202,7 +1264,7 @@ private fun PreferencesPage(
     Spacer(Modifier.height(4.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
         TextButton(
-            onClick = { onSetAgentMaxIterations((settings.agentMaxIterations - 1).coerceIn(1, 50)) },
+            onClick = { onSetAgentMaxIterations((settings.agentMaxIterations - 1).coerceIn(1, 100)) },
             enabled = settings.agentMaxIterations > 1,
             contentPadding = PaddingValues(horizontal = 12.dp),
             modifier = Modifier.width(40.dp),
@@ -1214,8 +1276,8 @@ private fun PreferencesPage(
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
         TextButton(
-            onClick = { onSetAgentMaxIterations((settings.agentMaxIterations + 1).coerceIn(1, 50)) },
-            enabled = settings.agentMaxIterations < 50,
+            onClick = { onSetAgentMaxIterations((settings.agentMaxIterations + 1).coerceIn(1, 100)) },
+            enabled = settings.agentMaxIterations < 100,
             contentPadding = PaddingValues(horizontal = 12.dp),
             modifier = Modifier.width(40.dp),
         ) { Text("+") }
@@ -1299,6 +1361,18 @@ private fun PreferencesPage(
     TextButton(onClick = onExportWorkspace) {
         Text(s.workspaceExportCurrent, style = MaterialTheme.typography.bodyMedium)
     }
+    // 45 轮：工作区管理三级页入口（浏览全部工作区与文件 / 克隆 / 导出 / 导入 / 删除）
+    Spacer(Modifier.height(8.dp))
+    MenuRow(
+        label = s.workspaceManageTitle,
+        onClick = onOpenWorkspaceManage,
+    )
+    Text(
+        text = s.workspaceManageEntryHint,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 10.dp),
+    )
 }
 
 @Composable

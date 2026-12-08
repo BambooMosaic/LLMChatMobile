@@ -53,6 +53,7 @@ class AgentEngine @Inject constructor(
         } ?: toolRegistry.specs()
 
         val calls = mutableListOf<ToolCallInfo>()
+        val recentCache = mutableMapOf<Pair<String, String>, ToolCallInfo>()
         val texts = mutableListOf<String>()
         val reasonings = mutableListOf<String>()
         var promptTokens = 0L
@@ -64,6 +65,7 @@ class AgentEngine @Inject constructor(
         var note: String? = null
         var failure: AgentEvent.Failed? = null
         var round = 0
+        var autoContinueCount = 0
         // 41 轮：最后一轮的正文/思考（每轮成功后更新）——Done/Failed 带出，
         // VM 据此区分「中间汇报」（时间线步骤）与「最终回答」（消息正文）
         var lastRoundText = ""
@@ -81,6 +83,7 @@ class AgentEngine @Inject constructor(
             val roundText = StringBuilder()
             val roundReasoning = StringBuilder()
             var roundCalls: List<com.bamboomosaic.llmchat.core.network.AssembledToolCall> = emptyList()
+            var roundFinishReason: String? = null
             var roundError: Throwable? = null
             // 38 轮：usage 改为「按 attempt 暂存、流成功才并入总账」——原先直接累加，
             // 失败轮（中途断流）已收到的 usage 在重试成功后会被重复计一次
@@ -96,6 +99,7 @@ class AgentEngine @Inject constructor(
                 roundText.setLength(0)
                 roundReasoning.setLength(0)
                 roundCalls = emptyList()
+                roundFinishReason = null
                 roundPrompt = 0L
                 roundCompletion = 0L
                 roundCacheHit = 0L
@@ -122,6 +126,7 @@ class AgentEngine @Inject constructor(
                                 emit(AgentEvent.ReasoningDelta(event.chunk))
                             }
                             is SseEvent.ToolCallsReady -> roundCalls = event.calls
+                            is SseEvent.Finished -> roundFinishReason = event.reason
                             is SseEvent.Usage -> {
                                 roundPrompt += event.promptTokens
                                 roundCompletion += event.completionTokens
@@ -196,8 +201,38 @@ class AgentEngine @Inject constructor(
             lastRoundText = roundTextStr
             lastRoundReasoning = roundReasoning.toString()
 
-            // 模型没有请求工具 → 最终回答，任务结束
-            if (roundCalls.isEmpty()) break
+            // 模型没有请求工具：检查是否为长度截断或过渡预告假结束，否则正常结束
+            if (roundCalls.isEmpty()) {
+                val continuePrompt = when {
+                    roundFinishReason.equals("length", ignoreCase = true) &&
+                        autoContinueCount < MAX_AUTO_CONTINUES -> AUTO_CONTINUE_LENGTH_PROMPT
+                    looksLikeUnfinishedNarration(roundTextStr, allowedSpecs.isNotEmpty()) &&
+                        autoContinueCount < MAX_AUTO_CONTINUES -> AUTO_CONTINUE_NARRATION_PROMPT
+                    else -> null
+                }
+                if (continuePrompt != null) {
+                    if (promptTokens + completionTokens > params.tokenBudget) {
+                        note = "已达到 Token 预算上限（${params.tokenBudget}），自动停止"
+                        break
+                    }
+                    autoContinueCount++
+                    working += ChatMessage(
+                        role = MessageRole.ASSISTANT,
+                        content = roundTextStr,
+                        reasoning = roundReasoning.toString().takeIf { it.isNotBlank() },
+                    )
+                    working += ChatMessage(
+                        role = MessageRole.USER,
+                        content = continuePrompt,
+                    )
+                    continue
+                }
+                break
+            }
+
+            // 本轮正常发起了工具调用，重置连续自动续推计数
+            autoContinueCount = 0
+            val wasLengthTruncated = roundFinishReason.equals("length", ignoreCase = true)
 
             // 工具轮：assistant(tool_calls + 结果) 入上下文——wire 层会把 toolCalls 展开为
             // assistant + 每个调用的 tool 消息，因此不要再追加独立 TOOL 行（否则 tool 消息翻倍，
@@ -212,9 +247,11 @@ class AgentEngine @Inject constructor(
                 currentCoroutineContext().ensureActive()
                 if (call.name.isBlank()) {
                     // 极端兜底：分片拼装出空工具名（厂商异常流）——作为失败结果回传，不中断循环
-                    val info = ToolCallInfo(call.id, call.name, call.argumentsJson, result = "工具名为空，无法执行", success = false)
+                    val errText = "工具名为空，无法执行"
+                    val info = ToolCallInfo(call.id, call.name, call.argumentsJson, result = errText, success = false)
                     calls += info
-                    appendToolResult(working, info, "工具名为空，无法执行")
+                    val wireText = if (wasLengthTruncated) errText + TRUNCATED_TOOL_CALL_NOTICE else errText
+                    appendToolResult(working, info, wireText)
                     emit(AgentEvent.ToolFinished(info))
                     continue
                 }
@@ -228,10 +265,9 @@ class AgentEngine @Inject constructor(
                     emit(AgentEvent.ToolFinished(info))
                     continue
                 }
-                // 重复调用检测：与上一次调用同名且参数一致 → 直接复用结果并提醒模型（杀死循环）
-                val duplicate = calls.lastOrNull {
-                    it.name == call.name && it.argumentsJson == call.argumentsJson && it.success == true
-                }
+                // 重复调用检测：自上次工作区写变更以来，同名且参数完全一致的只读调用直接复用结果（杀死循环）
+                val cacheKey = call.name to call.argumentsJson
+                val duplicate = recentCache[cacheKey]
                 if (duplicate != null) {
                     val info = ToolCallInfo(call.id, call.name, call.argumentsJson, duplicate.result, true)
                     calls += info
@@ -247,15 +283,29 @@ class AgentEngine @Inject constructor(
                     call.argumentsJson,
                     ToolContext(workspaceRoot = params.workspaceRoot, sessionId = params.sessionId),
                 )
+                val trimmedResult = result.output.take(MAX_TOOL_RESULT_CHARS)
                 val info = ToolCallInfo(
                     id = call.id,
                     name = call.name,
                     argumentsJson = call.argumentsJson,
-                    result = result.output.take(MAX_TOOL_RESULT_CHARS),
+                    result = trimmedResult,
                     success = result.success,
                 )
                 calls += info
-                appendToolResult(working, info, info.result ?: "")
+                if (result.success) {
+                    if (call.name in MUTATING_TOOLS) {
+                        // 工作区内容已变，之前的 read_file / list_files / run_code 缓存失效，不得复用
+                        recentCache.clear()
+                    } else {
+                        recentCache[cacheKey] = info
+                    }
+                }
+                val wireText = if (!result.success && wasLengthTruncated) {
+                    trimmedResult + TRUNCATED_TOOL_CALL_NOTICE
+                } else {
+                    trimmedResult
+                }
+                appendToolResult(working, info, wireText)
                 emit(AgentEvent.ToolFinished(info))
             }
 
@@ -318,33 +368,108 @@ class AgentEngine @Inject constructor(
         )
     }
 
-    private companion object {
+    companion object {
         /** 单轮模型调用最大重试次数（同普通聊天 netRetryCount=3）。 */
-        const val MAX_MODEL_RETRIES = 3
+        private const val MAX_MODEL_RETRIES = 3
+
+        /** 连续自动续推上限（防长度截断 / 过渡预告无限循环；一旦成功调用工具即归零）。 */
+        private const val MAX_AUTO_CONTINUES = 3
 
         /** 单条工具结果回传给模型的长度上限（防超长网页撑爆上下文）。 */
-        const val MAX_TOOL_RESULT_CHARS = 6000
+        private const val MAX_TOOL_RESULT_CHARS = 6000
+
+        /** 会修改工作区文件的工具集合：执行成功后清空重复调用缓存，保证后续重读/重测看到最新内容。 */
+        private val MUTATING_TOOLS = setOf("create_file", "write_file", "edit_file", "delete_file")
+
+        /** 明显完结信号：命中时视为正常最终回答，不触发过渡预告自动续推。 */
+        private val COMPLETION_SIGNALS = listOf(
+            "已完成",
+            "做完了",
+            "全部完成",
+            "验证通过",
+            "测试通过",
+            "已交付",
+            "总结如下",
+            "All done",
+            "Completed",
+        )
+
+        /** 过渡话术 / 步骤预告词：短文本未发工具调用且命中时视为假结束，触发自动续推。 */
+        private val NARRATION_CUES = listOf(
+            "第 1 步",
+            "第1步",
+            "第一步",
+            "第 2 步",
+            "第2步",
+            "第二步",
+            "下一步",
+            "接下来我",
+            "现在我来",
+            "现在开始",
+            "开始写入",
+            "正在写入",
+            "准备写入",
+            "先创建",
+            "先写入",
+            "先读取",
+            "立即创建",
+            "立即写入",
+            "Step 1",
+            "Let me ",
+            "I will now",
+            "Next, I",
+        )
+
+        /**
+         * 判断模型在未发起 tool_calls 时输出的文本是否像「空承诺 / 过渡预告」而非真正最终交付。
+         */
+        internal fun looksLikeUnfinishedNarration(text: String, hasTools: Boolean): Boolean {
+            if (!hasTools) return false
+            val t = text.trim()
+            if (t.isEmpty()) return true
+            if (t.length > 500) return false
+            if (COMPLETION_SIGNALS.any { t.contains(it, ignoreCase = true) }) return false
+            if (t.endsWith(':') || t.endsWith('：')) return true
+            return NARRATION_CUES.any { t.contains(it, ignoreCase = true) }
+        }
 
         /** Agent 行为说明（追加在 system 提示词末尾；中文与现有提示词体系一致）。 */
-        const val AGENT_PREAMBLE = "\n\n[智能体模式说明] 你现在处于智能体模式，可使用的工具：" +
+        private const val AGENT_PREAMBLE = "\n\n[智能体模式说明] 你现在处于智能体模式，可使用的工具：" +
             "web_search（联网搜索，DeepSeek 代理）、" +
             "web_read（静态抓取，速度快）/ browser_read（真实浏览器渲染，SPA/动态页面用这个）、" +
             "run_code（在工作区 JavaScript 沙箱中执行代码，返回 console 输出）、" +
-            "create_file / write_file / read_file / list_files / delete_file（工作区文件操作，只能访问当前工作区）。" +
-            "规则：写代码/开发类任务必须把文件真实写入工作区（write_file/create_file），不要只贴在回答里；" +
+            "create_file / write_file / edit_file（精准局部替换已有文件，修改大文件优先使用） / read_file / list_files / delete_file（工作区文件操作，只能访问当前工作区）。" +
+            "规则：写代码/开发类任务必须把文件真实写入工作区（write_file/create_file/edit_file），不要只贴在回答里；" +
             "写完代码后必须用 run_code 验证核心逻辑（非 JavaScript 语言先翻译成等价 JS 验证算法），" +
             "根据运行输出修正，直到验证通过再交付；交付时说明验证方式与结果；" +
+            "核心自动化原则：只要任务还有任何一步未完成（文件未写完、未执行验证、验证失败未修复等），绝对不要输出最终结果、也绝对不要在不调用工具的情况下结束本轮或停下来等用户说「继续」；" +
+            "禁止只输出「第 1 步：写入文件」「接下来我来测试」等过渡预告就结束本轮——凡是要执行的操作必须在同一轮直接发出 tool_calls；" +
+            "只有全部步骤真实执行完毕且验证通过后，才停止调用工具并输出最终交付总结；" +
             "回答中的代码用带语言标识的 Markdown 代码块展示；" +
             "需要实时信息先 web_search、需要网页内容先 web_read，严禁编造工具结果；" +
             "可以一次声明多个相互独立的工具调用；拿到结果后继续推理；" +
             "全部工作完成后用简洁的 Markdown 输出最终回答并简述改动。"
 
+        /** 长度截断且无工具调用时的内部续推提示。 */
+        private const val AUTO_CONTINUE_LENGTH_PROMPT =
+            "[系统提示] 你上一轮输出因长度上限被截断，尚未完成任务。请直接继续调用工具完成未尽工作；" +
+                "对于较长文件，请先写入主体骨架，再用 edit_file 分步补充。"
+
+        /** 只输出计划/预告话术而未发工具调用时的内部续推提示。 */
+        private const val AUTO_CONTINUE_NARRATION_PROMPT =
+            "[系统提示] 你上一轮只输出了计划或过渡预告，未发出任何工具调用。请不要停在预告文字上，" +
+                "立即在本轮直接发出 tool_calls 执行下一步操作；如果任务确实已经全部完成并验证通过，请给出完整的最终交付总结。"
+
+        /** 长度截断导致工具参数 JSON 不完整并执行失败时，附在回传结果末尾的提醒。 */
+        private const val TRUNCATED_TOOL_CALL_NOTICE =
+            "\n（提示：上一轮输出因长度被截断，可能导致工具参数 JSON 不完整，请拆分写入或先写主体再用 edit_file 分步修改）"
+
         /** 重复调用时附在复用结果后提醒模型停止循环。 */
-        const val DUPLICATE_CALL_NOTICE =
+        private const val DUPLICATE_CALL_NOTICE =
             "\n\n[系统提示] 这是与上一次完全相同的调用（同名工具、相同参数），已直接复用上次结果。" +
                 "请基于已有结果继续推进任务，不要再重复这个调用。"
 
         /** 39 轮：模型调用不在当前技能白名单内的工具时，回传给模型的拒绝文本。 */
-        const val TOOL_NOT_IN_SKILL_NOTICE = "该工具不在当前技能白名单内，请改用其他工具"
+        private const val TOOL_NOT_IN_SKILL_NOTICE = "该工具不在当前技能白名单内，请改用其他工具"
     }
 }

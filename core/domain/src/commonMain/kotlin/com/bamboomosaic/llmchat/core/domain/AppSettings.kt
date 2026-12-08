@@ -155,8 +155,8 @@ data class AppSettings(
     // ===== 37 轮（Agent 试点）=====
     /** Agent 功能总开关（默认关——试点功能，打开后输入栏才出现 Agent 开关）。 */
     val agentEnabled: Boolean = false,
-    /** Agent 单次任务最大迭代轮次（1~50，默认 15）。 */
-    val agentMaxIterations: Int = 15,
+    /** Agent 单次任务最大迭代轮次（1~100，默认 25）。 */
+    val agentMaxIterations: Int = 25,
 ) {
     companion object {
         const val DEFAULT_MODEL = "deepseek-flash"
@@ -257,7 +257,7 @@ interface SettingsRepository {
     /** Agent 功能总开关。 */
     suspend fun setAgentEnabled(enabled: Boolean)
 
-    /** Agent 单次任务最大迭代轮次（1~50）。 */
+    /** Agent 单次任务最大迭代轮次（1~100）。 */
     suspend fun setAgentMaxIterations(value: Int)
 
     // ===== 37 轮：智能体工作区 =====

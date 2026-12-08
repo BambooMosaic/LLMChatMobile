@@ -5,8 +5,8 @@ import com.bamboomosaic.llmchat.core.domain.AppLanguage
 /**
  * 智能体内置技能：一条技能 = 附加系统提示词 + 工具白名单。
  * [systemPrompt] 为空且 [allowedTools] 为 null 的「默认」技能 = 无附加约束（等同原智能体行为）。
- * 工具名必须与 tools/ 目录下各 AgentTool 的 name 一致（38 轮实名录）：
- * web_search / web_read / run_code / create_file / write_file / read_file / list_files / delete_file。
+ * 工具名必须与 tools/ 目录下各 AgentTool 的 name 一致：
+ * web_search / web_read / browser_read / run_code / create_file / write_file / edit_file / read_file / list_files / delete_file。
  */
 data class AgentSkill(
     val id: String,
@@ -64,7 +64,7 @@ object BuiltInSkills {
             "然后用 run_code 验证核心逻辑（非 JavaScript 语言先翻译成等价 JS 验证算法）；" +
             "根据运行输出修正代码，直到验证通过；" +
             "只有验证通过后才交付，交付时说明验证方式与运行结果。",
-        allowedTools = setOf("run_code", "create_file", "write_file", "read_file", "list_files", "delete_file"),
+        allowedTools = setOf("run_code", "create_file", "write_file", "edit_file", "read_file", "list_files", "delete_file"),
         nameZhCN = "代码助手",
         nameZhTW = "程式碼助手",
         nameEn = "Coder",
@@ -97,7 +97,7 @@ object BuiltInSkills {
             "改动前必须先用 list_files 了解工作区现状，并向用户说明整理计划；" +
             "重命名、移动（新建+删除）、内容修订等操作按计划逐步执行；" +
             "不要使用联网与代码运行工具；整理完成后汇报实际改动清单。",
-        allowedTools = setOf("list_files", "read_file", "create_file", "write_file", "delete_file"),
+        allowedTools = setOf("list_files", "read_file", "create_file", "write_file", "edit_file", "delete_file"),
         nameZhCN = "工作区管家",
         nameZhTW = "工作區管家",
         nameEn = "Organizer",

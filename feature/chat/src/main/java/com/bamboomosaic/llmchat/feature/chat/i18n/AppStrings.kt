@@ -407,6 +407,29 @@ interface AppStrings {
     val workspaceExportCurrent: String
     val workspaceExportDone: String
     val workspaceExportFailed: String
+    /** 工作区管理（预览/克隆/导入/导出/删除）。 */
+    val workspaceManageTitle: String
+    val workspaceManageEntryHint: String
+    val workspaceImportButton: String
+    val workspaceEmptyList: String
+    val workspaceCurrentBadge: String
+    val workspacePreviewFiles: String
+    val workspaceCloneAction: String
+    val workspaceExportAction: String
+    val workspaceDeleteAction: String
+    val workspaceCloneDialogTitle: String
+    val workspaceCloneNameLabel: String
+    val workspaceDeleteConfirmTitle: String
+    val workspaceDeleteConfirmBody: (String, Int) -> String
+    val workspaceClonedDone: (String) -> String
+    val workspaceDeletedDone: (String) -> String
+    val workspaceImportDone: (String, Int) -> String
+    val workspaceImportFailed: String
+    val workspaceFilesEmpty: String
+    val workspaceFileBinaryHint: String
+    val workspaceFileTruncatedHint: String
+    val workspaceFileCopied: String
+    val workspaceSummaryMeta: (Int, String) -> String
 
     fun thisRound(prompt: Long, completion: Long, total: Long): String =
         String.format(thisRoundFormat, total, prompt, completion)
@@ -741,6 +764,28 @@ private val ZhCN = object : AppStrings {
     override val workspaceExportCurrent = "导出当前工作区"
     override val workspaceExportDone = "工作区已导出"
     override val workspaceExportFailed = "工作区导出失败："
+    override val workspaceManageTitle = "工作区管理"
+    override val workspaceManageEntryHint = "预览文件、克隆、导入/导出或删除工作区"
+    override val workspaceImportButton = "导入工作区 (zip)"
+    override val workspaceEmptyList = "暂无工作区"
+    override val workspaceCurrentBadge = "当前"
+    override val workspacePreviewFiles = "预览文件"
+    override val workspaceCloneAction = "克隆"
+    override val workspaceExportAction = "导出"
+    override val workspaceDeleteAction = "删除"
+    override val workspaceCloneDialogTitle = "克隆工作区"
+    override val workspaceCloneNameLabel = "新工作区名称"
+    override val workspaceDeleteConfirmTitle = "删除整个工作区"
+    override val workspaceDeleteConfirmBody: (String, Int) -> String = { name, count -> "确定永久删除工作区「$name」及其中的 $count 个文件吗？此操作不可撤销。" }
+    override val workspaceClonedDone: (String) -> String = { name -> "已克隆为工作区：$name" }
+    override val workspaceDeletedDone: (String) -> String = { name -> "已删除工作区：$name" }
+    override val workspaceImportDone: (String, Int) -> String = { name, count -> "已导入工作区「$name」（共 $count 个文件）" }
+    override val workspaceImportFailed = "导入工作区失败："
+    override val workspaceFilesEmpty = "该工作区暂无文件"
+    override val workspaceFileBinaryHint = "该文件为二进制文件，暂不支持文本预览"
+    override val workspaceFileTruncatedHint = "文件较长，已截断展示前 200KB 内容"
+    override val workspaceFileCopied = "已复制文件内容"
+    override val workspaceSummaryMeta: (Int, String) -> String = { count, size -> "$count 个文件 · $size" }
 }
 
 private val ZhTW = object : AppStrings {
@@ -1057,6 +1102,28 @@ private val ZhTW = object : AppStrings {
     override val workspaceExportCurrent = "匯出目前工作區"
     override val workspaceExportDone = "工作區已匯出"
     override val workspaceExportFailed = "工作區匯出失敗："
+    override val workspaceManageTitle = "工作區管理"
+    override val workspaceManageEntryHint = "預覽檔案、複製、匯入/匯出或刪除工作區"
+    override val workspaceImportButton = "匯入工作區 (zip)"
+    override val workspaceEmptyList = "暫無工作區"
+    override val workspaceCurrentBadge = "目前"
+    override val workspacePreviewFiles = "預覽檔案"
+    override val workspaceCloneAction = "複製"
+    override val workspaceExportAction = "匯出"
+    override val workspaceDeleteAction = "刪除"
+    override val workspaceCloneDialogTitle = "複製工作區"
+    override val workspaceCloneNameLabel = "新工作區名稱"
+    override val workspaceDeleteConfirmTitle = "刪除整個工作區"
+    override val workspaceDeleteConfirmBody: (String, Int) -> String = { name, count -> "確定永久刪除工作區「$name」及其中的 $count 個檔案嗎？此操作無法復原。" }
+    override val workspaceClonedDone: (String) -> String = { name -> "已複製為工作區：$name" }
+    override val workspaceDeletedDone: (String) -> String = { name -> "已刪除工作區：$name" }
+    override val workspaceImportDone: (String, Int) -> String = { name, count -> "已匯入工作區「$name」（共 $count 個檔案）" }
+    override val workspaceImportFailed = "匯入工作區失敗："
+    override val workspaceFilesEmpty = "此工作區暫無檔案"
+    override val workspaceFileBinaryHint = "此檔案為二進位檔案，暫不支援文字預覽"
+    override val workspaceFileTruncatedHint = "檔案較長，已截斷顯示前 200KB 內容"
+    override val workspaceFileCopied = "已複製檔案內容"
+    override val workspaceSummaryMeta: (Int, String) -> String = { count, size -> "$count 個檔案 · $size" }
 }
 
 private val EnUS = object : AppStrings {
@@ -1373,6 +1440,28 @@ private val EnUS = object : AppStrings {
     override val workspaceExportCurrent = "Export current workspace"
     override val workspaceExportDone = "Workspace exported"
     override val workspaceExportFailed = "Workspace export failed: "
+    override val workspaceManageTitle = "Workspace management"
+    override val workspaceManageEntryHint = "Preview files, clone, import/export, or delete workspaces"
+    override val workspaceImportButton = "Import workspace (zip)"
+    override val workspaceEmptyList = "No workspaces yet"
+    override val workspaceCurrentBadge = "Current"
+    override val workspacePreviewFiles = "Files"
+    override val workspaceCloneAction = "Clone"
+    override val workspaceExportAction = "Export"
+    override val workspaceDeleteAction = "Delete"
+    override val workspaceCloneDialogTitle = "Clone workspace"
+    override val workspaceCloneNameLabel = "New workspace name"
+    override val workspaceDeleteConfirmTitle = "Delete workspace"
+    override val workspaceDeleteConfirmBody: (String, Int) -> String = { name, count -> "Permanently delete workspace \"$name\" and its $count file(s)? This cannot be undone." }
+    override val workspaceClonedDone: (String) -> String = { name -> "Cloned to workspace: $name" }
+    override val workspaceDeletedDone: (String) -> String = { name -> "Deleted workspace: $name" }
+    override val workspaceImportDone: (String, Int) -> String = { name, count -> "Imported workspace \"$name\" ($count file(s))" }
+    override val workspaceImportFailed = "Failed to import workspace: "
+    override val workspaceFilesEmpty = "No files in this workspace"
+    override val workspaceFileBinaryHint = "Binary file; text preview is not supported"
+    override val workspaceFileTruncatedHint = "File is large; showing first 200KB only"
+    override val workspaceFileCopied = "File content copied"
+    override val workspaceSummaryMeta: (Int, String) -> String = { count, size -> "$count file(s) · $size" }
 }
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

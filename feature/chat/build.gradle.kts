@@ -55,4 +55,6 @@ dependencies {
     implementation(libs.compose.markdown.m3)
     implementation(libs.compose.markdown.code)
     implementation(libs.kotlinx.coroutines.android)
+
+    testImplementation("junit:junit:4.13.2")
 }

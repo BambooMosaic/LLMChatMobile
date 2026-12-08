@@ -2,11 +2,13 @@ package com.bamboomosaic.llmchat.feature.chat
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.layout.Column
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -69,6 +72,8 @@ fun ConversationDrawer(
     onTogglePinned: (String) -> Unit = {},
     /** 25 轮：已有消息的会话 id 集合（有消息时隐藏「编辑提示词」入口）。 */
     hasMessagesIds: Set<String> = emptySet(),
+    /** 44 轮：正在后台运行 Agent 的会话 id 集合（右侧主色圆点指示）。 */
+    runningAgentIds: Set<String> = emptySet(),
     onOpenTokenStats: () -> Unit,
     onOpenSettings: () -> Unit,
     /** 20 轮：平板/横屏常驻模式，宽度固定且不随屏幕比例变化。 */
@@ -200,18 +205,32 @@ fun ConversationDrawer(
                                     onLongClick = { menuTarget = conversation },
                                 ),
                         ) {
-                            Text(
-                                text = conversation.title,
-                                style = MaterialTheme.typography.bodyLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                            )
+                            ) {
+                                Text(
+                                    text = conversation.title,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (conversation.id in runningAgentIds) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(start = 8.dp)
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary),
+                                    )
+                                }
+                            }
                         }
                         DropdownMenu(
                             expanded = menuTarget?.id == conversation.id,

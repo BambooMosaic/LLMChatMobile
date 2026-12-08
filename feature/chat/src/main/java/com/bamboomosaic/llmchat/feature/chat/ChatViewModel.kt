@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -99,8 +100,8 @@ class ChatViewModel @Inject constructor(
     private val qwenTtsClient: com.bamboomosaic.llmchat.core.network.QwenTtsClient,
     private val glmTtsClient: com.bamboomosaic.llmchat.core.network.GlmTtsClient,
     private val backupManager: com.bamboomosaic.llmchat.core.data.backup.BackupManager,
-    // 37 轮：Agent 循环引擎（独立于普通聊天流）
-    private val agentEngine: com.bamboomosaic.llmchat.core.agent.AgentEngine,
+    // 44 轮：后台 Agent 运行协调器（支持切会话/后台前台服务保活/多会话并发）
+    private val agentCoordinator: AgentRunCoordinator,
 ) : ViewModel() {
 
     /** 新建对话的初始标题（发送首条消息后被占位标题逻辑替换）。 */
@@ -215,23 +216,50 @@ class ChatViewModel @Inject constructor(
 
     private var streamJob: Job? = null
 
-    /** 是否正在生成（控制发送按钮变「停止」）。 */
-    private val _isGenerating = MutableStateFlow(false)
-    val isGenerating: StateFlow<Boolean> = _isGenerating.asStateFlow()
+    /** 普通聊天流是否正在生成（仅 streamJob 读写；Agent 分支由 agentCoordinator.activeRuns 驱动）。 */
+    private val _streamGenerating = MutableStateFlow(false)
+
+    /** 当前会话是否正在生成（控制发送按钮变「停止」；按当前会话隔离，切到其他会话不锁输入）。 */
+    val isGenerating: StateFlow<Boolean> = combine(
+        _streamGenerating,
+        agentCoordinator.activeRuns,
+        _currentConversationId,
+    ) { streamGen, runs, curId ->
+        streamGen || runs.containsKey(curId)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    /** 44 轮：正在后台运行 Agent 的会话 id 集合（侧边栏圆点指示 + 通知权限请求触发）。 */
+    val runningAgentConversationIds: StateFlow<Set<String>> = agentCoordinator.activeRuns
+        .map { it.keys }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
     // ===== 37 轮：智能体模式 =====
 
-    /** Agent 引擎任务（与普通 streamJob 并列；同一时刻只会有一个在跑）。 */
-    private var agentJob: Job? = null
+    /** 44 轮：正在做启动前异步准备的会话 id 集合（防极短时间窗内重复提交）。 */
+    private val launchingAgentIds = mutableSetOf<String>()
+
+    /** 44 轮：已收到 completion 但 coordinator.finally 尚未从 activeRuns 移除的会话 id（防竞态回挂幽灵流式气泡）。 */
+    private val awaitingRemovalIds = mutableSetOf<String>()
+
+    /** 44 轮：正在切换并从 DB 加载历史的会话 id（防止加载期间 activeRuns/completions 错写旧会话消息列表）。 */
+    private var loadingConversationId: String? = null
+
+    /** 将后台运行器快照转为流式助手气泡（切回会话 / 冷启动恢复挂回用）。 */
+    private fun LiveAgentRun.toStreamingUiMessage(): UiMessage = UiMessage(
+        role = MessageRole.ASSISTANT,
+        text = text,
+        isStreaming = true,
+        reasoning = reasoning,
+        toolCalls = toolCalls,
+        agentNote = agentNote,
+        agentRound = round,
+        steps = steps,
+    )
 
     /**
      * 智能体模式入口：模式弹窗「智能体」标签创建 modeId=agent 的会话，
      * 输入栏据此切换布局；不再有独立的会话内开关（37 轮起）。
      */
-
-    /** Agent 引擎失败事件载体（collect 内抛出 → 外层统一处理失败落库）。 */
-    private class AgentFailure(val event: com.bamboomosaic.llmchat.core.agent.AgentEvent.Failed) :
-        RuntimeException(event.message)
 
     // ===== 37 轮：智能体工作区 =====
     // ===== 40 轮：工作区存储位置可设置（private = 应用私有 / public = 设备存储根 /workspace）=====
@@ -296,7 +324,7 @@ class ChatViewModel @Inject constructor(
             if (oldRoot.exists() && oldRoot.absolutePath != newRoot.absolutePath) {
                 withContext(Dispatchers.IO) { migrateWorkspacesRoot(oldRoot, newRoot) }
             }
-            refreshWorkspaceSelection()
+            refreshWorkspaceSummaries()
         }
     }
 
@@ -417,6 +445,170 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    // ===== 工作区管理（预览 / 克隆 / 删除 / 按名导出 / zip 导入）=====
+
+    private val _workspaceSummaries = MutableStateFlow<List<WorkspaceSummary>>(emptyList())
+    val workspaceSummaries: StateFlow<List<WorkspaceSummary>> = _workspaceSummaries.asStateFlow()
+
+    /** 统一扫描工作区摘要并同步刷新 selection，供列表页及变更操作后复用。 */
+    private suspend fun refreshWorkspacesNow() {
+        val summaries = withContext(Dispatchers.IO) {
+            WorkspaceFileManager.listSummaries(resolveWorkspacesRoot())
+        }
+        val current = settingsRepository.observeAgentWorkspace().first().takeIf { it.isNotBlank() }
+        _workspaceSummaries.value = summaries
+        _workspaceSelection.value = WorkspaceSelection(summaries.map { it.name }, current)
+    }
+
+    /** 刷新工作区摘要列表，并顺带同步当前工作区选择快照。 */
+    fun refreshWorkspaceSummaries() {
+        viewModelScope.launch {
+            val summaries = withContext(Dispatchers.IO) {
+                WorkspaceFileManager.listSummaries(resolveWorkspacesRoot())
+            }
+            _workspaceSummaries.value = summaries
+            refreshWorkspaceSelection()
+        }
+    }
+
+    /** 列出指定工作区内的全部文件条目（相对路径升序）。 */
+    suspend fun listWorkspaceFiles(workspaceName: String): List<WorkspaceFileEntry> =
+        withContext(Dispatchers.IO) {
+            WorkspaceFileManager.listFiles(resolveWorkspacesRoot(), workspaceName)
+        }
+
+    /** 读取指定工作区内单个文件的文本/二进制预览。 */
+    suspend fun readWorkspaceFilePreview(
+        workspaceName: String,
+        relativePath: String,
+    ): WorkspaceFilePreview? =
+        withContext(Dispatchers.IO) {
+            WorkspaceFileManager.readFilePreview(resolveWorkspacesRoot(), workspaceName, relativePath)
+        }
+
+    /** 深度克隆指定工作区，完成后刷新摘要与选择并通过 backupEvent 回执。 */
+    fun cloneWorkspace(sourceName: String, targetName: String) {
+        val s = com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.value.language)
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    WorkspaceFileManager.cloneWorkspace(resolveWorkspacesRoot(), sourceName, targetName)
+                }
+            }
+            refreshWorkspacesNow()
+            _backupEvent.value = result.fold(
+                onSuccess = { newName -> s.workspaceClonedDone(newName) },
+                onFailure = { e ->
+                    val prefix = when (settings.value.language) {
+                        AppLanguage.TRADITIONAL_CHINESE -> "複製工作區失敗："
+                        AppLanguage.ENGLISH -> "Failed to clone workspace: "
+                        else -> "克隆工作区失败："
+                    }
+                    prefix + (e.message ?: "")
+                },
+            )
+        }
+    }
+
+    /** 删除指定工作区；若正好是当前选中/全局默认工作区，自动回退至剩余第一个工作区（无则置空）。 */
+    fun deleteWorkspace(workspaceName: String) {
+        val s = com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.value.language)
+        viewModelScope.launch {
+            val root = resolveWorkspacesRoot()
+            val deleted = withContext(Dispatchers.IO) {
+                WorkspaceFileManager.deleteWorkspace(root, workspaceName)
+            }
+            if (deleted) {
+                val remaining = withContext(Dispatchers.IO) {
+                    WorkspaceFileManager.listSummaries(root)
+                }
+                val fallback = remaining.firstOrNull()?.name.orEmpty()
+                val currentGlobal = settingsRepository.observeAgentWorkspace().first()
+                if (currentGlobal == workspaceName) {
+                    settingsRepository.setAgentWorkspace(fallback)
+                }
+                val convId = _currentConversationId.value
+                val currentBound = settingsRepository.observeAgentWorkspaceFor(convId).first()
+                if (currentBound == workspaceName) {
+                    settingsRepository.setAgentWorkspaceFor(convId, fallback.ifBlank { null })
+                }
+                val updatedGlobal = settingsRepository.observeAgentWorkspace().first().takeIf { it.isNotBlank() }
+                _workspaceSummaries.value = remaining
+                _workspaceSelection.value = WorkspaceSelection(remaining.map { it.name }, updatedGlobal)
+                _backupEvent.value = s.workspaceDeletedDone(workspaceName)
+            } else {
+                refreshWorkspacesNow()
+                _backupEvent.value = when (settings.value.language) {
+                    AppLanguage.TRADITIONAL_CHINESE -> "刪除工作區失敗：$workspaceName"
+                    AppLanguage.ENGLISH -> "Failed to delete workspace: $workspaceName"
+                    else -> "删除工作区失败：$workspaceName"
+                }
+            }
+        }
+    }
+
+    /** 按名称导出指定工作区为 zip 到所选 SAF URI，经 backupEvent 回执结果。 */
+    fun exportNamedWorkspace(workspaceName: String, uri: android.net.Uri) {
+        val s = com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.value.language)
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val root = resolveWorkspacesRoot()
+                    appContext.contentResolver.openOutputStream(uri)?.use { out ->
+                        WorkspaceFileManager.exportWorkspaceToStream(root, workspaceName, out)
+                    } ?: throw java.io.IOException(s.writeFileFailed)
+                }
+            }
+            _backupEvent.value = result.fold(
+                onSuccess = { s.workspaceExportDone },
+                onFailure = { s.workspaceExportFailed + (it.message ?: "") },
+            )
+        }
+    }
+
+    /** 从所选 SAF zip 导入新工作区（防 Zip Slip/Zip Bomb + 智能去壳），刷新列表并经 backupEvent 回执。 */
+    fun importWorkspaceZip(uri: android.net.Uri, displayNameHint: String? = null) {
+        val s = com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.value.language)
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val suggestedName = resolveZipSuggestedWorkspaceName(uri, displayNameHint)
+                    val root = resolveWorkspacesRoot()
+                    appContext.contentResolver.openInputStream(uri)?.use { input ->
+                        WorkspaceFileManager.importWorkspaceFromZip(root, input, suggestedName)
+                    } ?: throw java.io.IOException(s.backupImportReadFailed)
+                }
+            }
+            refreshWorkspacesNow()
+            _backupEvent.value = result.fold(
+                onSuccess = { (name, count) -> s.workspaceImportDone(name, count) },
+                onFailure = { e -> s.workspaceImportFailed + (e.message ?: "") },
+            )
+        }
+    }
+
+    /** 优先取调用方 hint，其次查 SAF DISPLAY_NAME，最后回退 URI 末段并剥离 .zip 后缀。 */
+    private fun resolveZipSuggestedWorkspaceName(
+        uri: android.net.Uri,
+        displayNameHint: String?,
+    ): String {
+        val hint = displayNameHint?.trim()?.takeIf { it.isNotBlank() }
+        val queried = hint ?: runCatching {
+            appContext.contentResolver.query(
+                uri,
+                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && cursor.moveToFirst()) cursor.getString(idx) else null
+            }
+        }.getOrNull()?.trim()?.takeIf { it.isNotBlank() }
+        val raw = queried ?: uri.lastPathSegment?.substringAfterLast('/')?.trim().orEmpty()
+        return raw.replace(Regex("(?i)\\.zip$"), "").trim()
+    }
+
     // ===== 39 轮：智能体内置技能（模式同工作区：会话绑定 > 全局默认 > default）=====
     // ===== 40 轮：技能多选（agent_skills 双键，值为逗号连接 id 列表）=====
     // ===== 43 轮：导入通用 Skill（SKILL.md）——内置 + 导入合并注册表 =====
@@ -463,9 +655,11 @@ class ChatViewModel @Inject constructor(
      * 多选 id 解析：会话绑定 > 全局默认 > 空集合（异常静默回退，口径同工作区）。
      * 每次写都同时落两键，正常不会出现「会话已清空但全局仍有值」的分叉。
      */
-    private suspend fun resolveSelectedSkillIds(): Set<String> {
+    private suspend fun resolveSelectedSkillIds(
+        conversationId: String = _currentConversationId.value,
+    ): Set<String> {
         val bound = runCatching {
-            settingsRepository.observeAgentSkillsFor(_currentConversationId.value).first()
+            settingsRepository.observeAgentSkillsFor(conversationId).first()
         }.getOrNull().orEmpty()
         val ids = bound.filter { it.isNotBlank() }.takeIf { it.isNotEmpty() }
             ?: runCatching { settingsRepository.observeAgentSkills().first() }
@@ -621,8 +815,10 @@ class ChatViewModel @Inject constructor(
      * 解析当前会话生效技能列表（多选，绑定 > 全局默认 > 空）；40 轮起走合并注册表（内置+导入）
      * 按 id 逐个查找，未知/脏 id（findSkill 回退 default 但请求 id 并非 default）直接跳过。
      */
-    private suspend fun resolveAgentSkills(): List<com.bamboomosaic.llmchat.core.agent.skill.AgentSkill> =
-        resolveSelectedSkillIds().mapNotNull { id ->
+    private suspend fun resolveAgentSkills(
+        conversationId: String = _currentConversationId.value,
+    ): List<com.bamboomosaic.llmchat.core.agent.skill.AgentSkill> =
+        resolveSelectedSkillIds(conversationId).mapNotNull { id ->
             findSkill(id).takeIf { it.id == id }
         }
 
@@ -635,6 +831,80 @@ class ChatViewModel @Inject constructor(
             restoreLastConversation()
             restoreStartupDraft()
         }
+        // 44 轮：订阅后台 Agent 运行状态——仅更新当前会话的流式气泡
+        viewModelScope.launch {
+            agentCoordinator.activeRuns.collect { runs ->
+                awaitingRemovalIds.removeAll { it !in runs }
+                val curId = _currentConversationId.value
+                if (loadingConversationId == curId || curId in awaitingRemovalIds) return@collect
+                val live = runs[curId] ?: return@collect
+                _messages.update { list ->
+                    val last = list.lastOrNull()
+                    if (last != null && last.isStreaming) {
+                        list.dropLast(1) + last.copy(
+                            text = live.text,
+                            reasoning = live.reasoning,
+                            toolCalls = live.toolCalls,
+                            agentRound = live.round,
+                            agentNote = live.agentNote,
+                            steps = live.steps,
+                            isStreaming = true,
+                        )
+                    } else {
+                        list + live.toStreamingUiMessage()
+                    }
+                }
+            }
+        }
+        // 44 轮：订阅后台 Agent 完成事件——自动标题无条件触发；当前会话回填完成态或重载兜底
+        viewModelScope.launch {
+            agentCoordinator.completions.collect { event ->
+                if (agentCoordinator.activeRuns.value.containsKey(event.conversationId)) {
+                    awaitingRemovalIds.add(event.conversationId)
+                }
+                if (event.triggerAutoTitle) {
+                    generateAutoTitle(event.conversationId, event.userTextForTitle, event.titleSourceText)
+                }
+                if (event.conversationId != _currentConversationId.value) return@collect
+                if (event.error != null) {
+                    _error.value = event.error
+                }
+                val hasStreamingTail = loadingConversationId != event.conversationId &&
+                    _messages.value.lastOrNull()?.isStreaming == true
+                if (hasStreamingTail) {
+                    _messages.update { list ->
+                        val last = list.lastOrNull() ?: return@update list
+                        if (!last.isStreaming) return@update list
+                        if (event.persistText.isBlank() &&
+                            event.persistReasoning.isBlank() &&
+                            event.calls.isEmpty() &&
+                            event.steps.isEmpty()
+                        ) {
+                            return@update list.dropLast(1)
+                        }
+                        list.dropLast(1) + last.copy(
+                            text = event.persistText,
+                            reasoning = event.persistReasoning,
+                            toolCalls = event.calls,
+                            agentNote = event.note,
+                            steps = event.steps,
+                            isStreaming = false,
+                            agentRound = 0,
+                            promptTokens = event.promptTokens.takeIf { it > 0 },
+                            completionTokens = event.completionTokens.takeIf { it > 0 },
+                            dbId = event.savedId,
+                            version = event.savedVersion,
+                            latestVersion = maxOf(event.savedVersion, last.latestVersion),
+                        )
+                    }
+                } else {
+                    val refreshed = loadActivePath(event.conversationId)
+                    if (_currentConversationId.value == event.conversationId) {
+                        _messages.value = refreshed
+                    }
+                }
+            }
+        }
     }
 
     /** 恢复最近更新的会话；一个会话都没有时新建「新对话」（聊天模式）。 */
@@ -643,8 +913,18 @@ class ChatViewModel @Inject constructor(
         // init 阶段尚无订阅者恒为空列表，导致冷启动永远新建会话而非恢复上次会话
         val last = conversationRepository.observeConversations().first().maxByOrNull { it.updatedAt }
         if (last != null) {
-            _currentConversationId.value = last.id
-            _messages.value = loadActivePath(last.id)
+            val targetId = last.id
+            loadingConversationId = targetId
+            _currentConversationId.value = targetId
+            try {
+                val loaded = loadActivePath(targetId)
+                if (_currentConversationId.value != targetId) return
+                // 44 轮：若该会话后台 Agent 仍在运行（Activity 重建/重新打开），自动挂回流式气泡
+                val live = agentCoordinator.activeRuns.value[targetId]
+                _messages.value = if (live != null) loaded + live.toStreamingUiMessage() else loaded
+            } finally {
+                if (loadingConversationId == targetId) loadingConversationId = null
+            }
         } else {
             newConversation()
         }
@@ -652,18 +932,17 @@ class ChatViewModel @Inject constructor(
 
     /** 中断当前流式生成：取消协程，把已生成内容固化到消息里。 */
     fun stopGeneration() {
-        // 37 轮：Agent 任务在跑时只取消 agentJob——部分产物（正文/工具卡）由协程内的
-        // 取消处理固化（agentStoppedNote），不落入普通流的「取最后一条气泡」逻辑
-        agentJob?.let { job ->
-            agentJob = null
-            _isGenerating.value = false
-            job.cancel()
+        // 44 轮：当前会话有后台 Agent 在跑时仅停止该会话（不影响其他后台会话）；
+        // 部分产物由 AgentRunCoordinator 取消路径持久化并通过 completions 事件回填 UI
+        val curId = _currentConversationId.value
+        if (agentCoordinator.isRunning(curId)) {
+            agentCoordinator.stopRun(curId)
             return
         }
         val job = streamJob ?: return
         job.cancel()
         streamJob = null
-        _isGenerating.value = false
+        _streamGenerating.value = false
         // 把当前"流式中"的助手消息转为已完成（保留已生成的部分）
         _messages.update { list ->
             val last = list.lastOrNull() ?: return@update list
@@ -713,6 +992,7 @@ class ChatViewModel @Inject constructor(
 
     /** 发送用户消息。返回是否受理——门禁拒绝/空输入返回 false，UI 据此保留已输入文本。 */
     fun sendUserMessage(text: String): Boolean {
+        if (isGenerating.value) return false
         val images = _pendingImages.value
         if (text.isBlank() && images.isEmpty()) return false
         _error.value = null
@@ -726,6 +1006,23 @@ class ChatViewModel @Inject constructor(
 
         val conversationId = _currentConversationId.value
         val currentSettings = settings.value
+
+        // 37 轮：智能体模式（modeId=agent）→ 走独立引擎（循环调模型 + 工具调用），不进 launchStream。
+        // 门禁：设置总开关关闭 / 任意省 Token 档位（38 轮起 1~4 档全禁，Agent 是高消耗功能）都拒绝
+        val isAgentMode = effectiveModeId.value == ModeConfig.AGENT
+        if (isAgentMode) {
+            if (!currentSettings.agentEnabled) {
+                _error.value = ApiError(ApiError.Kind.UNKNOWN, agentDisabledHint(currentSettings))
+                return false
+            }
+            if (currentSettings.tokenSavingLevel >= 1) {
+                _error.value = ApiError(ApiError.Kind.UNKNOWN, agentTierDisabledHint(currentSettings))
+                return false
+            }
+            if (conversationId in launchingAgentIds || agentCoordinator.isRunning(conversationId)) {
+                return false
+            }
+        }
 
         // 37 轮：历史映射保留 toolCalls（Agent 消息回传时展开为 assistant(tool_calls)+tool 结果）；
         // 非工具轮消息该字段为空列表，普通路径请求字节完全不变
@@ -741,24 +1038,10 @@ class ChatViewModel @Inject constructor(
             it + UiMessage(MessageRole.USER, outgoingText, images = images) +
                 UiMessage(MessageRole.ASSISTANT, "", isStreaming = true)
         }
-        _isGenerating.value = true
         _pendingImages.value = emptyList()
 
-        // 37 轮：智能体模式（modeId=agent）→ 走独立引擎（循环调模型 + 工具调用），不进 launchStream。
-        // 门禁：设置总开关关闭 / 任意省 Token 档位（38 轮起 1~4 档全禁，Agent 是高消耗功能）都拒绝
-        if (effectiveModeId.value == ModeConfig.AGENT) {
-            if (!currentSettings.agentEnabled) {
-                _error.value = ApiError(ApiError.Kind.UNKNOWN, agentDisabledHint(currentSettings))
-                _messages.update { list -> list.dropLast(2) }
-                _isGenerating.value = false
-                return false
-            }
-            if (currentSettings.tokenSavingLevel >= 1) {
-                _error.value = ApiError(ApiError.Kind.UNKNOWN, agentTierDisabledHint(currentSettings))
-                _messages.update { list -> list.dropLast(2) }
-                _isGenerating.value = false
-                return false
-            }
+        if (isAgentMode) {
+            // 44 轮：走 Agent 分支绝不置 _streamGenerating = true，由 agentCoordinator.startRun 驱动 isGenerating
             startAgentRun(
                 conversationId = conversationId,
                 history = outgoing,
@@ -769,6 +1052,7 @@ class ChatViewModel @Inject constructor(
             return true
         }
 
+        _streamGenerating.value = true
         launchStream(
             conversationId = conversationId,
             history = outgoing,
@@ -814,7 +1098,7 @@ class ChatViewModel @Inject constructor(
      * versionKey = 被重新生成的助手消息所属版本组（定位不到时回退触发它的用户消息 id）。
      */
     fun regenerateLast() {
-        if (_isGenerating.value) return
+        if (isGenerating.value) return
         _error.value = null
         // 21 轮：终极档只能向省钱模式对话发送消息
         if (settings.value.tokenSavingLevel == 4 && effectiveModeId.value != ModeConfig.SAVING) {
@@ -835,10 +1119,24 @@ class ChatViewModel @Inject constructor(
             msgs
         }
 
+        val isAgentMode = effectiveModeId.value == ModeConfig.AGENT
+        if (isAgentMode) {
+            if (!currentSettings.agentEnabled) {
+                _error.value = ApiError(ApiError.Kind.UNKNOWN, agentDisabledHint(currentSettings))
+                return
+            }
+            if (currentSettings.tokenSavingLevel >= 1) {
+                _error.value = ApiError(ApiError.Kind.UNKNOWN, agentTierDisabledHint(currentSettings))
+                return
+            }
+            if (conversationId in launchingAgentIds || agentCoordinator.isRunning(conversationId)) {
+                return
+            }
+        }
+
         _messages.update {
             withoutLastAssistant + UiMessage(MessageRole.ASSISTANT, "", isStreaming = true)
         }
-        _isGenerating.value = true
 
         // 历史消息（不含最后的助手消息），用于拼请求
         val history = withoutLastAssistant
@@ -846,6 +1144,39 @@ class ChatViewModel @Inject constructor(
             .map { ChatMessage(it.role, it.text, images = it.images, toolCalls = it.toolCalls) }
             .stripOldImages(keepLastForContext = true)
 
+        // 重新生成：versionKey 复用原助手消息的版本组
+        val versionKeyOf: suspend () -> Long = {
+            val dbId = lastAssistant.dbId
+            if (dbId > 0) {
+                val original = conversationRepository.getMessageById(dbId)
+                val key = original?.versionKey
+                if (key != null && key > 0) {
+                    key
+                } else {
+                    // 老数据（迁移前）：没有 versionKey，回退用触发它的用户消息 id
+                    conversationRepository.getMessages(conversationId)
+                        .lastOrNull { it.role == MessageRole.USER }?.id ?: 0L
+                }
+            } else {
+                conversationRepository.getMessages(conversationId)
+                    .lastOrNull { it.role == MessageRole.USER }?.id ?: 0L
+            }
+        }
+
+        if (isAgentMode) {
+            startAgentRun(
+                conversationId = conversationId,
+                history = history,
+                currentSettings = currentSettings,
+                userTextForTitle = lastUser.text,
+                userImages = emptyList(),
+                persistUserMessage = false,
+                versionKeyOf = versionKeyOf,
+            )
+            return
+        }
+
+        _streamGenerating.value = true
         launchStream(
             conversationId = conversationId,
             history = history,
@@ -853,24 +1184,7 @@ class ChatViewModel @Inject constructor(
             userTextForTitle = lastUser.text,
             persistUserMessage = false,
             modeId = effectiveModeId.value,
-            // 重新生成：versionKey 复用原助手消息的版本组
-            versionKeyOf = {
-                val dbId = lastAssistant.dbId
-                if (dbId > 0) {
-                    val original = conversationRepository.getMessageById(dbId)
-                    val key = original?.versionKey
-                    if (key != null && key > 0) {
-                        key
-                    } else {
-                        // 老数据（迁移前）：没有 versionKey，回退用触发它的用户消息 id
-                        conversationRepository.getMessages(conversationId)
-                            .lastOrNull { it.role == MessageRole.USER }?.id ?: 0L
-                    }
-                } else {
-                    conversationRepository.getMessages(conversationId)
-                        .lastOrNull { it.role == MessageRole.USER }?.id ?: 0L
-                }
-            },
+            versionKeyOf = versionKeyOf,
         )
     }
 
@@ -918,46 +1232,78 @@ class ChatViewModel @Inject constructor(
      * 产出的助手回复挂到新的版本组（原组保留），旧消息不入库删除。
      */
     fun editAndResend(messageIndex: Int, newText: String) {
-        if (_isGenerating.value) return
+        if (isGenerating.value) return
         if (newText.isBlank()) return
+        _error.value = null
         viewModelScope.launch {
-        val conversationId = _currentConversationId.value
-        val currentSettings = settings.value
+            val conversationId = _currentConversationId.value
+            val currentSettings = settings.value
+            val isAgentMode = effectiveModeId.value == ModeConfig.AGENT
 
-        // 27 轮：新用户消息挂到被编辑用户消息的父下（兄弟分支，上下文隔离）
-        val editedDbId = _messages.value.getOrNull(messageIndex)?.dbId ?: 0L
-        val editedParent = if (editedDbId > 0) {
-            withContext(Dispatchers.IO) { conversationRepository.getMessageById(editedDbId)?.parentId }
-        } else {
-            null
-        }
+            if (isAgentMode) {
+                if (!currentSettings.agentEnabled) {
+                    _error.value = ApiError(ApiError.Kind.UNKNOWN, agentDisabledHint(currentSettings))
+                    return@launch
+                }
+                if (currentSettings.tokenSavingLevel >= 1) {
+                    _error.value = ApiError(ApiError.Kind.UNKNOWN, agentTierDisabledHint(currentSettings))
+                    return@launch
+                }
+                if (conversationId in launchingAgentIds || agentCoordinator.isRunning(conversationId)) {
+                    return@launch
+                }
+            }
 
-        // 截断该用户消息及之后的所有 UI 消息（历史请求历史也截断到此消息之前）
-        val history = _messages.value.take(messageIndex).filter { !it.isStreaming }
-        _messages.value = history
+            // 27 轮：新用户消息挂到被编辑用户消息的父下（兄弟分支，上下文隔离）
+            val editedDbId = _messages.value.getOrNull(messageIndex)?.dbId ?: 0L
+            val editedParent = if (editedDbId > 0) {
+                withContext(Dispatchers.IO) { conversationRepository.getMessageById(editedDbId)?.parentId }
+            } else {
+                null
+            }
+            if (_currentConversationId.value != conversationId) return@launch
 
-        _messages.update {
-            it + UiMessage(MessageRole.USER, newText) +
-                UiMessage(MessageRole.ASSISTANT, "", isStreaming = true)
-        }
-        _isGenerating.value = true
+            // 截断该用户消息及之后的所有 UI 消息（历史请求历史也截断到此消息之前）
+            val originalMessages = _messages.value
+            val history = originalMessages.take(messageIndex).filter { !it.isStreaming }
+            _messages.value = history
 
-        val outgoing = history.map { ChatMessage(it.role, it.text, images = it.images, toolCalls = it.toolCalls) }
-            .stripOldImages(keepLastForContext = true) +
-            ChatMessage(MessageRole.USER, newText)
-        launchStream(
-            conversationId = conversationId,
-            history = outgoing,
-            currentSettings = currentSettings,
-            userTextForTitle = newText,
-            persistUserMessage = true,
-            modeId = effectiveModeId.value,
-            userParentIdOverride = editedParent,
-            versionKeyOf = {
-                conversationRepository.getMessages(conversationId)
-                    .lastOrNull { it.role == MessageRole.USER }?.id ?: 0L
-            },
-        )
+            _messages.update {
+                it + UiMessage(MessageRole.USER, newText) +
+                    UiMessage(MessageRole.ASSISTANT, "", isStreaming = true)
+            }
+
+            val outgoing = history.map { ChatMessage(it.role, it.text, images = it.images, toolCalls = it.toolCalls) }
+                .stripOldImages(keepLastForContext = true) +
+                ChatMessage(MessageRole.USER, newText)
+
+            if (isAgentMode) {
+                startAgentRun(
+                    conversationId = conversationId,
+                    history = outgoing,
+                    currentSettings = currentSettings,
+                    userTextForTitle = newText,
+                    userImages = emptyList(),
+                    persistUserMessage = true,
+                    userParentIdOverride = editedParent,
+                )
+                return@launch
+            }
+
+            _streamGenerating.value = true
+            launchStream(
+                conversationId = conversationId,
+                history = outgoing,
+                currentSettings = currentSettings,
+                userTextForTitle = newText,
+                persistUserMessage = true,
+                modeId = effectiveModeId.value,
+                userParentIdOverride = editedParent,
+                versionKeyOf = {
+                    conversationRepository.getMessages(conversationId)
+                        .lastOrNull { it.role == MessageRole.USER }?.id ?: 0L
+                },
+            )
         }
     }
 
@@ -981,11 +1327,15 @@ class ChatViewModel @Inject constructor(
         searchDigest: String? = null,
         /** 42 轮：摘要来源 true = 智谱 web_search 直连；false = DeepSeek 代理（注入头部区分）。 */
         searchDigestFromGlm: Boolean = false,
+        /** 44 轮：显式会话 id + 草稿兜底（后台 Agent 启动时尚未落库的新会话需读取草稿模式/提示词）。 */
+        conversationId: String = _currentConversationId.value,
+        fallbackModeId: String = ModeConfig.CUSTOM,
+        fallbackUserPrompt: String? = null,
     ): RequestBundle {
-        val conversationId = _currentConversationId.value
         // 直接查库：会话列表 Flow 可能有刷新延迟（新建后立刻发送的场景）
         val conversation = conversationRepository.getConversationById(conversationId)
-        val mode = ChatModes.find(conversation?.modeId ?: ModeConfig.CUSTOM, currentSettings.language)
+        val mode = ChatModes.find(conversation?.modeId ?: fallbackModeId, currentSettings.language)
+        val userPrompt = if (conversation != null) conversation.userPrompt else fallbackUserPrompt
         // 自定义模式参数：会话冗余值优先，否则用模式默认
         val temperature = conversation?.effectiveTemperature
             ?: (if (mode.modeId == ModeConfig.CUSTOM) mode.temperature else mode.temperature)
@@ -993,12 +1343,12 @@ class ChatViewModel @Inject constructor(
         // 截断上限 = 最大上下文的 30%（字符数近似）
         val maxChars = (currentSettings.maxContextTokens * 30 / 100).coerceAtLeast(500)
         // 18 轮修复：必须把括号规则开关传入拼装管道，否则参数默认 true，开关关了也不生效
-            val sp = SystemPromptBuilder.build(
-                mode, conversation?.userPrompt, maxChars = maxChars,
-                language = currentSettings.language,
-                roleplayParenRule = currentSettings.roleplayParenRule,
-                historySummary = conversation?.systemPrompt,
-            )
+        val sp = SystemPromptBuilder.build(
+            mode, userPrompt, maxChars = maxChars,
+            language = currentSettings.language,
+            roleplayParenRule = currentSettings.roleplayParenRule,
+            historySummary = conversation?.systemPrompt,
+        )
         // 环境上下文注入：ds_web 强制开启；其他模式跟随「自动注入环境信息」开关；
         // 21 轮：终极档一律不注入环境信息
         val shouldInject = (mode.injectContext || currentSettings.contextInjectionEnabled) &&
@@ -1069,12 +1419,12 @@ class ChatViewModel @Inject constructor(
         return RequestBundle(compressed, temperature, topP, sp.userLayerTruncated)
     }
 
-    // ===== 37 轮：Agent 运行主流程 =====
+    // ===== 37 轮：Agent 运行主流程（44 轮：委托给后台单例 AgentRunCoordinator）=====
 
     /**
-     * Agent 模式发送：前置与普通发送一致（临时会话转正 / 占位标题 / 用户消息落库），
-     * 之后交给 AgentEngine 循环（调模型 → 执行工具 → 回传 → 再调模型），
-     * 全程更新同一个流式气泡（正文 + 工具卡 + 轮次），结束后一次落库。
+     * Agent 模式发送：在 ViewModel 中同步捕获草稿态与父节点，在协程内组装提示词/工作区/技能/参数，
+     * 构造 [AgentBackgroundRequest] 交由 [agentCoordinator] 在后台单例作用域内执行与落库
+     * （切会话、退后台均不中断，结果经 activeRuns / completions 回传 UI）。
      */
     private fun startAgentRun(
         conversationId: String,
@@ -1082,109 +1432,42 @@ class ChatViewModel @Inject constructor(
         currentSettings: AppSettings,
         userTextForTitle: String,
         userImages: List<String>,
+        persistUserMessage: Boolean = true,
+        userParentIdOverride: Long? = null,
+        versionKeyOf: (suspend () -> Long)? = null,
     ) {
-        streamJob?.cancel()
-        agentJob?.cancel()
-        agentJob = viewModelScope.launch {
-            // —— 前置：与会话/用户消息落库相关的逻辑与 streamInternal 保持同构 ——
-            if (conversations.value.none { it.id == conversationId }) {
-                conversationRepository.ensureConversationWithMode(
-                    conversationId = conversationId,
-                    title = "新对话",
-                    modeId = _draftModeId.value,
-                    userPrompt = _draftUserPrompt.value,
-                    temperature = null,
-                    topP = null,
-                )
-            }
-            conversationRepository.ensureConversation(conversationId, userTextForTitle.take(MAX_TITLE_LENGTH))
-            conversationRepository.updateTitleIfPlaceholder(conversationId, userTextForTitle.take(MAX_TITLE_LENGTH))
-            drafts[conversationId] = ""
-            settingsRepository.setDraft(conversationId, "")
-            val userParent = _messages.value.lastOrNull { !it.isStreaming && it.dbId > 0 }?.dbId
-            conversationRepository.appendMessage(
-                conversationId,
-                ChatMessage(
-                    MessageRole.USER,
-                    userTextForTitle,
-                    images = userImages,
-                    parentId = userParent?.takeIf { it > 0 },
-                ),
-            )
+        if (!launchingAgentIds.add(conversationId)) return
+        awaitingRemovalIds.remove(conversationId)
+        // 同步捕获草稿态、父消息与当前配置，避免挂起准备期间切会话污染参数
+        val draftModeId = _draftModeId.value
+        val draftUserPrompt = _draftUserPrompt.value
+        val userParent = (userParentIdOverride
+            ?: _messages.value.lastOrNull { !it.isStreaming && it.dbId > 0 }?.dbId)
+            ?.takeIf { it > 0 }
+        val cfg = currentConfig.value
+        val modelName = cfg?.model ?: currentSettings.model
 
-            // 运行态（渲染快照源）
-            var text = ""
-            var reasoning = ""
-            val calls = mutableListOf<com.bamboomosaic.llmchat.core.domain.ToolCallInfo>()
-            var round = 0
-            var note: String? = null
-            var promptTokens = 0L
-            var completionTokens = 0L
-            // 38 轮：Agent 聚合记录带上缓存命中 / 深度思考明细（丢掉会让统计页把缓存全算进输入）
-            var cacheHitTokens = 0L
-            var reasoningTokens = 0L
-            var lastRenderAt = 0L
-
-            // ===== 41 轮：步骤时间线（按轮交错：思考→工具→汇报）=====
-            val steps = mutableListOf<AgentStep>()
-            var curReasoning = StringBuilder() // 当前轮思考缓冲
-            var curText = StringBuilder() // 当前轮文本缓冲
-            val roundCallIds = mutableListOf<String>() // 当前轮已出现的工具调用 id（保序）
-            var lastRoundText = "" // 最后一次冲刷的轮文本（取消路径的「最终回答」兜底）
-            var lastRoundReasoning = "" // 最后一次冲刷的轮思考
-
-            /**
-             * 冲刷当前轮缓冲为 steps（顺序 = Thinking → Tool* → Report），并清空缓冲。
-             * [reportOverride] 非空时用其修正本轮 Report 步文本（Done.finalText）。
-             */
-            fun flushRound(reportOverride: String? = null) {
-                val thinking = curReasoning.toString()
-                val report = reportOverride ?: curText.toString()
-                if (thinking.isNotBlank()) steps += AgentStep.Thinking(thinking)
-                roundCallIds.forEach { steps += AgentStep.Tool(it) }
-                if (report.isNotBlank()) steps += AgentStep.Report(report)
-                lastRoundText = report
-                lastRoundReasoning = thinking
-                curReasoning = StringBuilder()
-                curText = StringBuilder()
-                roundCallIds.clear()
-            }
-
-            /** steps 快照 = 已完成步骤 + 当前轮缓冲的实时步骤（流式中最新步骤可见）。 */
-            fun snapshotSteps(): List<AgentStep> {
-                val live = mutableListOf<AgentStep>()
-                if (curReasoning.isNotEmpty()) live += AgentStep.Thinking(curReasoning.toString())
-                roundCallIds.forEach { live += AgentStep.Tool(it) }
-                if (curText.isNotEmpty()) live += AgentStep.Report(curText.toString())
-                return if (live.isEmpty()) steps.toList() else steps + live
-            }
-
-            fun render(force: Boolean) {
-                val now = System.currentTimeMillis()
-                if (!force && now - lastRenderAt < RENDER_INTERVAL_MS) return
-                lastRenderAt = now
-                _messages.update { list ->
-                    val last = list.lastOrNull() ?: return@update list
-                    list.dropLast(1) + last.copy(
-                        text = text,
-                        reasoning = reasoning,
-                        toolCalls = calls.toList(),
-                        agentRound = round,
-                        agentNote = note,
-                        steps = snapshotSteps(),
-                        isStreaming = true,
-                    )
-                }
-            }
-
+        viewModelScope.launch {
             try {
-                val bundle = buildRequestBundle(currentSettings, history)
-                val cfg = currentConfig.value
+                val existingConv = conversationRepository.getConversationById(conversationId)
+                val conversationExists = existingConv != null
+                val titleAuto = existingConv?.titleAuto ?: true
+
+                val bundle = buildRequestBundle(
+                    currentSettings = currentSettings,
+                    history = history,
+                    conversationId = conversationId,
+                    fallbackModeId = draftModeId,
+                    fallbackUserPrompt = draftUserPrompt,
+                )
+                if (bundle.truncated) {
+                    _truncatedToast.tryEmit(Unit)
+                }
                 // 37 轮：智能体模式强制深度思考（用户不可关闭）；联网交给模型自主调用 web_search
                 val workspaceName = resolveAgentWorkspace(conversationId)
                 val workspaceRoot = java.io.File(resolveWorkspacesRoot(), workspaceName).absolutePath
                 // 40 轮：多选技能解析（会话绑定 > 全局默认 > 空），按合并注册表逐个查找
-                val skills = resolveAgentSkills()
+                val skills = resolveAgentSkills(conversationId)
                 // 同序双列表：skillNames = 各技能 label（界面语言），skillPrompts = 各 skill.systemPrompt；
                 // 跳过空白提示词的技能（内置 default 无提示词，不注入）
                 val namedSkills = skills.filter { it.systemPrompt.isNotBlank() }
@@ -1197,14 +1480,29 @@ class ChatViewModel @Inject constructor(
                     skills.any { it.allowedTools == null } -> null
                     else -> skills.mapNotNull { it.allowedTools }.flatten().toSet()
                 }
-                agentEngine.run(
-                    com.bamboomosaic.llmchat.core.agent.AgentRunParams(
+                // 智能体强制深度思考 + 写代码工具参数，不能被普通聊天默认 4096 截断；
+                // 优先尊重当前 API 配置显式设置的输出上限；未单独配置时仅当全局上限 > 8192 才透传，否则传 null 由模型原生上限决定
+                val agentMaxTokens = cfg?.maxOutputTokens?.takeIf { it > 0 }
+                    ?: currentSettings.maxOutputTokens.takeIf { it > 8192 }
+
+                val request = AgentBackgroundRequest(
+                    conversationId = conversationId,
+                    draftModeId = draftModeId,
+                    draftUserPrompt = draftUserPrompt,
+                    currentSettings = currentSettings,
+                    modelName = modelName,
+                    userTextForTitle = userTextForTitle,
+                    userImages = userImages,
+                    persistUserMessage = persistUserMessage,
+                    userParentId = userParent,
+                    versionKeyOf = versionKeyOf,
+                    params = com.bamboomosaic.llmchat.core.agent.AgentRunParams(
                         baseUrl = cfg?.baseUrl ?: currentSettings.baseUrl,
                         apiKey = cfg?.apiKey ?: currentSettings.apiKey,
-                        model = cfg?.model ?: currentSettings.model,
+                        model = modelName,
                         messages = bundle.messages,
                         thinkingEnabled = true,
-                        maxTokens = currentSettings.maxOutputTokens.takeIf { it > 0 },
+                        maxTokens = agentMaxTokens,
                         temperature = bundle.temperature,
                         topP = bundle.topP,
                         maxIterations = currentSettings.agentMaxIterations,
@@ -1214,208 +1512,28 @@ class ChatViewModel @Inject constructor(
                         skillPrompts = skillPrompts,
                         allowedTools = allowedTools,
                     ),
-                ).collect { event ->
-                    when (event) {
-                        is com.bamboomosaic.llmchat.core.agent.AgentEvent.IterationStart -> {
-                            // 新一轮开始：先冲刷上一轮缓冲（Thinking→Tool*→Report），再开新一轮
-                            flushRound()
-                            round = event.round
-                            render(force = true)
-                        }
-                        is com.bamboomosaic.llmchat.core.agent.AgentEvent.TextDelta -> {
-                            text += event.chunk
-                            curText.append(event.chunk)
-                            render(force = false)
-                        }
-                        is com.bamboomosaic.llmchat.core.agent.AgentEvent.ReasoningDelta -> {
-                            reasoning += event.chunk
-                            curReasoning.append(event.chunk)
-                            render(force = false)
-                        }
-                        is com.bamboomosaic.llmchat.core.agent.AgentEvent.ToolStarted -> {
-                            val idx = calls.indexOfFirst { it.id == event.call.id }
-                            if (idx >= 0) calls[idx] = event.call else calls += event.call
-                            if (roundCallIds.none { it == event.call.id }) roundCallIds += event.call.id
-                            render(force = true)
-                        }
-                        is com.bamboomosaic.llmchat.core.agent.AgentEvent.ToolFinished -> {
-                            val idx = calls.indexOfFirst { it.id == event.call.id }
-                            if (idx >= 0) calls[idx] = event.call else calls += event.call
-                            render(force = true)
-                        }
-                        is com.bamboomosaic.llmchat.core.agent.AgentEvent.UsageUpdate -> {
-                            promptTokens = event.promptTokens
-                            completionTokens = event.completionTokens
-                            cacheHitTokens = event.cacheHitTokens
-                            reasoningTokens = event.reasoningTokens
-                        }
-                        is com.bamboomosaic.llmchat.core.agent.AgentEvent.Done -> {
-                            // 冲刷最后一轮缓冲：Report 步文本用 Done.finalText 修正（=最终回答）
-                            flushRound(reportOverride = event.finalText)
-                            if (event.text.isNotBlank()) text = event.text
-                            if (event.reasoning.isNotBlank()) reasoning = event.reasoning
-                            calls.clear()
-                            calls += event.calls
-                            note = event.note
-                            promptTokens = event.promptTokens
-                            completionTokens = event.completionTokens
-                            cacheHitTokens = event.cacheHitTokens
-                            reasoningTokens = event.reasoningTokens
-                        }
-                        is com.bamboomosaic.llmchat.core.agent.AgentEvent.Failed -> {
-                            throw AgentFailure(event)
-                        }
+                    stoppedNote = agentStoppedNote(currentSettings),
+                    emptyResponseErrorText = emptyResponseHint(currentSettings),
+                    unsupportedHint = agentUnsupportedHint(currentSettings),
+                    shouldClearDraft = persistUserMessage,
+                    conversationExists = conversationExists,
+                    titleAuto = titleAuto,
+                    onPersistUserClearedDraft = { drafts[conversationId] = "" },
+                )
+                agentCoordinator.startRun(request)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                if (_currentConversationId.value == conversationId) {
+                    _error.value = ApiError.from(e.message)
+                    _messages.update { list ->
+                        if (list.lastOrNull()?.isStreaming == true) list.dropLast(1) else list
                     }
                 }
-                finalizeAgentRun(
-                    conversationId, currentSettings, userTextForTitle,
-                    text, reasoning, calls.toList(), note,
-                    promptTokens, completionTokens, cacheHitTokens, reasoningTokens,
-                    finalText = lastRoundText,
-                    finalReasoning = lastRoundReasoning,
-                    steps = steps.toList(),
-                )
-            } catch (failure: AgentFailure) {
-                // 模型调用失败：错误横幅 + 已产出的部分照常落库（工具轨迹可回看）
-                // 失败轮的残缺缓冲不冲刷（与旧路径丢弃残缺文本同口径），时间线止于最后一个成功轮
-                _error.value = classifyAgentError(failure.event.message, currentSettings)
-                finalizeAgentRun(
-                    conversationId, currentSettings, userTextForTitle,
-                    failure.event.text, failure.event.reasoning, failure.event.calls, null,
-                    failure.event.promptTokens, failure.event.completionTokens,
-                    failure.event.cacheHitTokens, failure.event.reasoningTokens,
-                    finalText = failure.event.finalText,
-                    finalReasoning = failure.event.finalReasoning,
-                    steps = steps.toList(),
-                )
-            } catch (ce: kotlinx.coroutines.CancellationException) {
-                // 停止按钮 / 切会话 / 新建：固化已生成的部分（在不可取消上下文里落库）
-                // 手动停止时把进行中的一轮也冲刷成步骤（已生成的部分不丢）
-                flushRound()
-                val stoppedNote = agentStoppedNote(currentSettings)
-                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                    finalizeAgentRun(
-                        conversationId, currentSettings, userTextForTitle,
-                        text, reasoning, calls.toList(), stoppedNote,
-                        promptTokens, completionTokens, cacheHitTokens, reasoningTokens,
-                        finalText = lastRoundText,
-                        finalReasoning = lastRoundReasoning,
-                        steps = steps.toList(),
-                    )
-                }
-                throw ce
+            } finally {
+                launchingAgentIds.remove(conversationId)
             }
         }
-        // 与普通流同一防竞态模式：老 job 完成回调不得复位新任务的生成态
-        val job = agentJob
-        job?.invokeOnCompletion { if (agentJob === job) _isGenerating.value = false }
-    }
-
-    /**
-     * Agent 任务收尾：聚合用量落一条 → 助手回复落库（含工具轨迹与运行说明）→
-     * 气泡转完成态 → 自动标题。取消（停止）路径也走这里（NonCancellable）。
-     * 41 轮：[finalText]/[finalReasoning] = 最后一轮产物（正文只存最终回答，中间汇报进时间线）；
-     * [steps] = 步骤时间线快照，随消息持久化；空 finalText 时回退拼接 text（旧行为兜底）。
-     */
-    private suspend fun finalizeAgentRun(
-        conversationId: String,
-        currentSettings: AppSettings,
-        userTextForTitle: String,
-        text: String,
-        reasoning: String,
-        calls: List<com.bamboomosaic.llmchat.core.domain.ToolCallInfo>,
-        note: String?,
-        promptTokens: Long,
-        completionTokens: Long,
-        cacheHitTokens: Long = 0L,
-        reasoningTokens: Long = 0L,
-        finalText: String = "",
-        finalReasoning: String = "",
-        steps: List<AgentStep> = emptyList(),
-    ) {
-        val persistText = finalText.ifBlank { text }
-        val persistReasoning = finalReasoning.ifBlank { reasoning }
-        // 聚合用量先落一条（appendVersionedReply 的 usageId 自动关联"最近一条"）；
-        // 38 轮：缓存命中/深度思考明细一并落库——缺了它们，三色柱状图与会话面板会把
-        // Agent 运行的缓存命中全部并进「输入」段（命中恒 0），表现为"全部被算作输入"
-        if (promptTokens + completionTokens > 0) {
-            tokenUsageRepository.recordUsage(
-                com.bamboomosaic.llmchat.core.domain.TokenUsageRecord(
-                    sessionId = conversationId,
-                    model = currentConfig.value?.model ?: currentSettings.model,
-                    promptTokens = promptTokens,
-                    completionTokens = completionTokens,
-                    timestamp = System.currentTimeMillis(),
-                    cacheHitTokens = cacheHitTokens,
-                    reasoningTokens = reasoningTokens,
-                ),
-            )
-        }
-        var savedId = 0L
-        var savedVersion = 1
-        if (persistText.isNotBlank() || calls.isNotEmpty() || persistReasoning.isNotBlank() || steps.isNotEmpty()) {
-            val vk = conversationRepository.getMessages(conversationId)
-                .lastOrNull { it.role == MessageRole.USER }?.id ?: 0L
-            val saved = conversationRepository.appendVersionedReply(
-                conversationId,
-                ChatMessage(
-                    role = MessageRole.ASSISTANT,
-                    // 41 轮：正文 = 最终回答（finalText），中间汇报在 agentSteps 时间线里
-                    content = persistText,
-                    reasoning = persistReasoning.takeIf { it.isNotBlank() },
-                    toolCalls = calls,
-                    agentNote = note,
-                    agentSteps = steps,
-                    parentId = vk.takeIf { it > 0 },
-                ),
-                versionKey = vk,
-            )
-            savedId = saved.id
-            savedVersion = saved.version
-        }
-        _messages.update { list ->
-            val last = list.lastOrNull() ?: return@update list
-            if (!last.isStreaming) return@update list
-            // 一字未生成且无工具调用就停止：直接移除空气泡（与普通流同规则）
-            if (persistText.isBlank() && persistReasoning.isBlank() && calls.isEmpty() && steps.isEmpty()) {
-                return@update list.dropLast(1)
-            }
-            list.dropLast(1) + last.copy(
-                text = persistText,
-                reasoning = persistReasoning,
-                toolCalls = calls,
-                agentNote = note,
-                steps = steps,
-                isStreaming = false,
-                agentRound = 0,
-                promptTokens = promptTokens.takeIf { it > 0 },
-                completionTokens = completionTokens.takeIf { it > 0 },
-                dbId = savedId,
-                version = savedVersion,
-                latestVersion = maxOf(savedVersion, last.latestVersion),
-            )
-        }
-        _isGenerating.value = false
-        // 正常结束但模型什么都没产出：给明确原因（对齐普通路径 emptyResponseHint 的意图）
-        if (persistText.isBlank() && calls.isEmpty() && _error.value == null) {
-            _error.value = ApiError(ApiError.Kind.UNKNOWN, emptyResponseHint(currentSettings))
-        }
-        // 自动标题（沿用普通流规则：手动改名跳过、省钱 3/4 档禁用）
-        if (savedId > 0 && currentSettings.tokenSavingLevel < 3 &&
-            conversations.value.firstOrNull { it.id == conversationId }?.titleAuto == true
-        ) {
-            generateAutoTitle(conversationId, userTextForTitle, persistText.ifBlank { calls.lastOrNull()?.name ?: "" })
-        }
-        agentJob = null
-    }
-
-    /** 模型调用失败分类：疑似不支持工具调用（HTTP 4xx 且错误体含 tool/function）→ 降级提示。 */
-    private fun classifyAgentError(raw: String, settings: AppSettings): ApiError {
-        val lower = raw.lowercase()
-        if (lower.contains("tool") || lower.contains("function")) {
-            return ApiError(ApiError.Kind.UNKNOWN, agentUnsupportedHint(settings) + "\n" + raw.take(160))
-        }
-        return ApiError.from(raw)
     }
 
     private fun agentStoppedNote(settings: AppSettings): String =
@@ -1759,7 +1877,7 @@ class ChatViewModel @Inject constructor(
                     latestVersion = maxOf(savedVersion, last?.latestVersion ?: 1),
                 )
             }
-            _isGenerating.value = false
+            _streamGenerating.value = false
 
             // 24 轮：首轮回复落库后自动生成简短标题（用户手动改名过的会话跳过；失败保留原标题不再重试）
             // 25 轮：省 Token 最大（3）/ 终极（4）档位禁用自动标题
@@ -1772,7 +1890,7 @@ class ChatViewModel @Inject constructor(
         // 34 轮：任何退出路径都复位生成态；35 轮加固：老 job 的完成回调异步触发，
         // 若取消完成前新流已把生成态置 true（快速连发），老回调不得把它错误复位
         val job = streamJob
-        job?.invokeOnCompletion { if (streamJob === job) _isGenerating.value = false }
+        job?.invokeOnCompletion { if (streamJob === job) _streamGenerating.value = false }
     }
 
     /** 24 轮：正在生成标题的会话集合（防重复触发）。 */
@@ -1833,7 +1951,10 @@ class ChatViewModel @Inject constructor(
      */
     fun newConversation() {
         streamJob?.cancel()
-        agentJob?.cancel()
+        streamJob = null
+        _streamGenerating.value = false
+        // 44 轮：绝不取消后台 Agent——允许在旧会话后台执行的同时新建并聊其他会话
+        loadingConversationId = null
         _error.value = null
         _currentConversationId.value = UUID.randomUUID().toString()
         _messages.value = emptyList()
@@ -1972,8 +2093,8 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    /** 28 轮：会话草稿（运行期内存 + 当前会话持久化到 DataStore，冷启动恢复）。 */
-    private val drafts = mutableMapOf<String, String>()
+    /** 28 轮：会话草稿（运行期内存 + 当前会话持久化到 DataStore，冷启动恢复）。44 轮：ConcurrentHashMap 保证后台 Agent 清理回调线程安全。 */
+    private val drafts = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     private val _draftRestore = MutableStateFlow<String?>(null)
     val draftRestore: StateFlow<String?> = _draftRestore.asStateFlow()
@@ -2008,21 +2129,33 @@ class ChatViewModel @Inject constructor(
     fun selectConversation(conversationId: String) {
         if (conversationId == _currentConversationId.value) return
         streamJob?.cancel()
-        agentJob?.cancel()
+        streamJob = null
+        _streamGenerating.value = false
+        // 44 轮：绝不取消后台 Agent——允许切换会话，稍后切回自动挂回实时流式气泡
         _error.value = null
         // 切走临时会话：草稿直接丢弃（未转正的不留任何数据）
         _draftModeId.value = ModeConfig.CHAT
         _draftUserPrompt.value = null
         val oldId = _currentConversationId.value
+        loadingConversationId = conversationId
         _currentConversationId.value = conversationId
         viewModelScope.launch {
-            // 28 轮：持久化切走会话的草稿；恢复目标会话草稿
-            settingsRepository.setDraft(oldId, drafts[oldId] ?: "")
-            if (!drafts.containsKey(conversationId)) {
-                drafts[conversationId] = settingsRepository.getDraft(conversationId)
+            try {
+                // 28 轮：持久化切走会话的草稿；恢复目标会话草稿
+                settingsRepository.setDraft(oldId, drafts[oldId] ?: "")
+                if (!drafts.containsKey(conversationId)) {
+                    drafts[conversationId] = settingsRepository.getDraft(conversationId)
+                }
+                val loaded = loadActivePath(conversationId)
+                if (_currentConversationId.value != conversationId) return@launch
+                // 44 轮：目标会话若有后台 Agent 在跑，挂回当前实时快照气泡
+                val live = if (conversationId in awaitingRemovalIds) null
+                else agentCoordinator.activeRuns.value[conversationId]
+                _messages.value = if (live != null) loaded + live.toStreamingUiMessage() else loaded
+                _draftRestore.value = drafts[conversationId] ?: ""
+            } finally {
+                if (loadingConversationId == conversationId) loadingConversationId = null
             }
-            _messages.value = loadActivePath(conversationId)
-            _draftRestore.value = drafts[conversationId] ?: ""
         }
     }
 
@@ -2337,6 +2470,9 @@ class ChatViewModel @Inject constructor(
 
     /** 永久删除会话及其消息（不可恢复）。 */
     fun deleteConversationPermanently(conversationId: String) {
+        if (agentCoordinator.isRunning(conversationId)) {
+            agentCoordinator.stopRun(conversationId)
+        }
         viewModelScope.launch {
             conversationRepository.deleteConversation(conversationId)
             drafts.remove(conversationId)
@@ -2905,19 +3041,10 @@ class ChatViewModel @Inject constructor(
                         ?: root.listFiles { f -> f.isDirectory }
                             ?.map { it.name }?.sorted()?.firstOrNull()
                         ?: throw java.io.IOException(s.agentWorkspaceNone)
-                    val dir = java.io.File(root, name)
-                    if (!dir.isDirectory) throw java.io.IOException(s.agentWorkspaceNone)
+                    val dir = WorkspaceFileManager.resolveWorkspaceDir(root, name)
+                    if (dir == null || !dir.isDirectory) throw java.io.IOException(s.agentWorkspaceNone)
                     appContext.contentResolver.openOutputStream(uri)?.use { out ->
-                        java.util.zip.ZipOutputStream(out.buffered()).use { zip ->
-                            val base = dir.canonicalFile
-                            base.walkTopDown().filter { it.isFile }.forEach { file ->
-                                val rel = file.relativeToOrNull(base)?.invariantSeparatorsPath
-                                    ?: return@forEach
-                                zip.putNextEntry(java.util.zip.ZipEntry(rel))
-                                file.inputStream().use { it.copyTo(zip) }
-                                zip.closeEntry()
-                            }
-                        }
+                        WorkspaceFileManager.exportWorkspaceToStream(root, name, out)
                     } ?: throw java.io.IOException(s.writeFileFailed)
                 }
             }

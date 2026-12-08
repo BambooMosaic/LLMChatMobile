@@ -52,9 +52,9 @@ data class AgentRunParams(
     val temperature: Float? = null,
     val topP: Float? = null,
     /** 最大迭代轮次（一次"调模型 → 执行工具"算一轮）。 */
-    val maxIterations: Int = 15,
+    val maxIterations: Int = 25,
     /** 整个任务累计 token 预算（prompt + completion），超出自动停止。 */
-    val tokenBudget: Long = 150_000,
+    val tokenBudget: Long = 500_000,
     /** 工作区根目录（文件工具边界）；null = 未绑定。 */
     val workspaceRoot: String? = null,
     /** 归属会话 id（token 用量统计）。 */

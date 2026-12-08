@@ -101,6 +101,8 @@ private val TurnSpacing = 24.dp
 private const val BOTTOM_SCROLL_OFFSET = 100_000
 private val MaxContentWidth = 720.dp
 private val BubbleRadius = 8.dp
+/** 44 轮：本进程是否已请求过 Android 13+ 通知权限（仅触发一次，用户拒绝也不影响后台保活）。 */
+private var notifPermissionRequestedInProcess = false
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -122,10 +124,13 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     val currentConfig by viewModel.currentConfig.collectAsState()
     val isFirstLaunch by viewModel.isFirstLaunch.collectAsState()
     val isGenerating by viewModel.isGenerating.collectAsState()
+    // 44 轮：正在后台运行 Agent 的会话 id 集合（侧边栏圆点指示 + Android 13+ 通知权限触发）
+    val runningAgentIds by viewModel.runningAgentConversationIds.collectAsState()
     val pendingImages by viewModel.pendingImages.collectAsState()
     // 37 轮：智能体模式——会话绑定的工作区名（输入栏右下显示）+ 工作区选择弹窗
     val agentWorkspace by viewModel.agentWorkspaceName.collectAsState()
     val workspaceSelection by viewModel.workspaceSelection.collectAsState()
+    val workspaceSummaries by viewModel.workspaceSummaries.collectAsState()
     var showWorkspacePicker by remember { mutableStateOf(false) }
     // 40 轮：智能体技能多选——超级菜单（模式弹窗内）数据源；技能选择弹窗已移除
     val skillSelection by viewModel.skillSelection.collectAsState()
@@ -335,9 +340,42 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     val exportWorkspaceLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/zip"),
     ) { uri -> uri?.let(viewModel::exportWorkspace) }
+    // 45 轮：按工作区名导出 / 导入工作区 zip（rememberSaveable 防 SAF 选择期间 Activity 重建丢状态）
+    var pendingExportWorkspaceName by rememberSaveable { mutableStateOf<String?>(null) }
+    val exportNamedWorkspaceLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri ->
+        val name = pendingExportWorkspaceName
+        pendingExportWorkspaceName = null
+        if (uri != null && name != null) viewModel.exportNamedWorkspace(name, uri)
+    }
+    val importWorkspaceLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) viewModel.importWorkspaceZip(uri, null)
+    }
     val importBackupLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
     ) { uri -> uri?.let(viewModel::importAllData) }
+    // 44 轮：Android 13+ 后台 Agent 通知权限轻量请求器（本进程仅请求一次，拒绝不影响前台服务保活）
+    val notifPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) {}
+    LaunchedEffect(runningAgentIds.isNotEmpty()) {
+        if (runningAgentIds.isNotEmpty() &&
+            !notifPermissionRequestedInProcess &&
+            android.os.Build.VERSION.SDK_INT >= 33
+        ) {
+            val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                screenContext,
+                android.Manifest.permission.POST_NOTIFICATIONS,
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notifPermissionRequestedInProcess = true
+                notifPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
 
     // ===== 40 轮：工作区存储位置设置 =====
     val workspaceLocation by viewModel.workspaceLocation.collectAsState()
@@ -419,6 +457,7 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             },
             onTogglePinned = viewModel::togglePinned,
             hasMessagesIds = hasMessagesIds,
+            runningAgentIds = runningAgentIds,
             // 23 轮：会话内搜索——切到目标会话并唤起搜索栏
             onSearch = { id ->
                 viewModel.selectConversation(id)
@@ -837,6 +876,21 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             onSetWorkspaceLocationAndMigrate = viewModel::setWorkspaceLocationAndMigrate,
             onExportWorkspace = { exportWorkspaceLauncher.launch("workspace.zip") },
             onRequestPublicStorage = { requestPublicStorageAccess() },
+            // 45 轮：工作区管理三级页
+            workspaceSummaries = workspaceSummaries,
+            currentWorkspaceName = agentWorkspace,
+            onRefreshWorkspaces = viewModel::refreshWorkspaceSummaries,
+            onLoadWorkspaceFiles = viewModel::listWorkspaceFiles,
+            onReadWorkspaceFilePreview = viewModel::readWorkspaceFilePreview,
+            onCloneWorkspace = viewModel::cloneWorkspace,
+            onDeleteWorkspace = viewModel::deleteWorkspace,
+            onExportNamedWorkspace = { wsName ->
+                pendingExportWorkspaceName = wsName
+                exportNamedWorkspaceLauncher.launch("$wsName.zip")
+            },
+            onImportWorkspace = {
+                importWorkspaceLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+            },
             onDownloadLatest = viewModel::downloadLatestApk,
             onSetColorPreset = viewModel::setColorPreset,
             onSetFollowSystemTheme = viewModel::setFollowSystemTheme,
