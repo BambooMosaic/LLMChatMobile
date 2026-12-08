@@ -158,6 +158,9 @@ Base URL 需包含版本段（如 `https://api.deepseek.com/v1`），客户端�
 - **多选技能**：技能二级菜单支持 CheckBox 同时勾选多个技能（提示词叠加、工具白名单取并集），按会话绑定
 - **browser_read 浏览器阅读**：无头 WebView 真实渲染网页并提取标题与正文，支持 SPA/动态页面（区别于 web_read 静态抓取）
 - **修复**：智能体 token 命中统计归类（GLM 嵌套 cached_tokens 格式兼容）；「下载最新安装包」按平台分流互不劫持
+- **GLM 联网搜索**：智谱 web_search API 直连（search_std 引擎，top5 结果注入对话）——GLM 模型不再依赖 DeepSeek 代理
+- **视觉模型扩展**：GLM 5.3 / Qwen 3.8-max / Kimi K3.1 / GPT 全系加入视觉模型清单（OpenAI 通用 image_url 格式）
+- **模型清单更新**：Moonshot kimi-k3.1 / kimi-k3.1-turbo；OpenAI 新增 gpt-6.2-astra
 
 ### Desktop beta0.1.0（首个桌面公开发布，Windows）
 
