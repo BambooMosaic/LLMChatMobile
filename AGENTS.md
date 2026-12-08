@@ -29,5 +29,11 @@
   工具集 = web_search/web_read/工作区文件五件套；代码执行明确不做；技能按钮仅占位。
 - 省 Token 档位 1~4 任意档开启 → 智能体发送被拒（发送时门禁 + 三语横幅）。
 - 数据库迁移链当前 v14（37 轮：messages.toolCalls/agentNote），新迁移必须注册 ALL_MIGRATIONS。
+## 下一轮计划（用户 12-08 指定）
+- **常见供应商的视觉能力**：图片输入扩展到 GLM / 通义千问 / OpenAI 等视觉模型
+  （现 Providers.visionModels 仅 deepseek-flash；需按供应商适配图片消息格式与模型清单）
+- **常见供应商的联网搜索**：GLM / 通义千问 / OpenAI 等的原生搜索接入
+  （现仅 DeepSeek 服务端搜索 + DeepSeek 搜索代理两条路）
+
 - 发布约定：tag=裸版本号；资产 LLMChat_<版本>_android_release.apk + LLMChat_<版本>_source.zip
   （git archive --prefix=LLMChatMobile-<tag>/）；正式版标题纯版本号不用中文；prerelease 标 prerelease。
