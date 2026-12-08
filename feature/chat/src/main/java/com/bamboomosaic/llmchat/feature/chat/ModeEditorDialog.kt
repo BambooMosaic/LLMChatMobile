@@ -70,6 +70,8 @@ fun ModeEditorDialog(
     // ===== 37 轮：智能体标签页 =====
     /** 初始落在「智能体」标签（当前会话已是智能体模式时）。 */
     initialAgentTab: Boolean = false,
+    /** 41 轮：智能体标签补充提示词是否可编辑（已对话的会话不可改）。 */
+    agentPromptEditable: Boolean = true,
     /** 现有工作区名列表（智能体面板选择用）。 */
     agentWorkspaces: List<String> = emptyList(),
     /** 当前选中的工作区名。 */
@@ -455,8 +457,19 @@ fun ModeEditorDialog(
             label = { Text(s.modeUserPromptLabel) },
             placeholder = { Text(ChatModes.find(ModeConfig.AGENT, uiLanguage).strings.userPromptPlaceholder) },
             minLines = 2,
+            enabled = agentPromptEditable,
             modifier = Modifier.fillMaxWidth(),
         )
+        if (!agentPromptEditable) {
+            Text(
+                text = if (uiLanguage == com.bamboomosaic.llmchat.core.domain.AppLanguage.ENGLISH) "Prompt cannot be changed after conversation starts"
+                    else if (uiLanguage == com.bamboomosaic.llmchat.core.domain.AppLanguage.TRADITIONAL_CHINESE) "已開始對話，補充提示詞不可修改"
+                    else "已开始对话，补充提示词不可修改",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
     }
 
     Dialog(

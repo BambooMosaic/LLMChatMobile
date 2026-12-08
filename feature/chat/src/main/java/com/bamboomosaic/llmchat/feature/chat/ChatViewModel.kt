@@ -1892,7 +1892,7 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    /** 更新当前会话的模式配置（仅未发送消息时可调）。 */
+    /** 更新当前会话的模式配置（仅未发送消息时可调）。41 轮确认：已对话的智能体同样不可改提示词。 */
     fun updateConversationMode(modeId: String, userPrompt: String?, temperature: Float? = null, topP: Float? = null) {
         if (currentConversationLocked) return
         val userPromptTrimmed = userPrompt?.trim()?.takeIf { it.isNotBlank() }
