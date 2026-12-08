@@ -33,10 +33,17 @@ class AgentEngine @Inject constructor(
         // 追加 Agent 行为说明到首条 system 消息（不污染持久化的历史消息——working 是运行副本）
         val sysIdx = working.indexOfFirst { it.role == MessageRole.SYSTEM }
         if (sysIdx >= 0) {
-            // 39 轮：技能附加提示词非空时，在 AGENT_PREAMBLE 之后追加（标注当前技能）
-            val skillSuffix = params.skillPrompt?.takeIf { it.isNotBlank() }?.let {
-                "\n\n[当前技能：${params.skillName.orEmpty()}] " + it
-            }.orEmpty()
+            // 40 轮：多选技能——skillPrompts 逐个追加（skillNames/skillPrompts 同序一一对应，
+            // 数量不一致取 min 防越界；两个列表全空则不追加任何技能标注）
+            val skillCount = minOf(params.skillNames.size, params.skillPrompts.size)
+            val skillSuffix = buildString {
+                for (i in 0 until skillCount) {
+                    val prompt = params.skillPrompts[i]
+                    if (prompt.isBlank()) continue
+                    append("\n\n[技能 ${i + 1}：${params.skillNames[i]}]\n")
+                    append(prompt)
+                }
+            }
             working[sysIdx] = working[sysIdx].copy(content = working[sysIdx].content + AGENT_PREAMBLE + skillSuffix)
         }
 
@@ -320,7 +327,8 @@ class AgentEngine @Inject constructor(
 
         /** Agent 行为说明（追加在 system 提示词末尾；中文与现有提示词体系一致）。 */
         const val AGENT_PREAMBLE = "\n\n[智能体模式说明] 你现在处于智能体模式，可使用的工具：" +
-            "web_search（联网搜索，DeepSeek 代理）、web_read（读取网页正文）、" +
+            "web_search（联网搜索，DeepSeek 代理）、" +
+            "web_read（静态抓取，速度快）/ browser_read（真实浏览器渲染，SPA/动态页面用这个）、" +
             "run_code（在工作区 JavaScript 沙箱中执行代码，返回 console 输出）、" +
             "create_file / write_file / read_file / list_files / delete_file（工作区文件操作，只能访问当前工作区）。" +
             "规则：写代码/开发类任务必须把文件真实写入工作区（write_file/create_file），不要只贴在回答里；" +

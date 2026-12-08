@@ -59,11 +59,11 @@ data class AgentRunParams(
     val workspaceRoot: String? = null,
     /** 归属会话 id（token 用量统计）。 */
     val sessionId: String = "",
-    // ===== 39 轮：智能体内置技能 =====
-    /** 技能 id（提示词标注「当前技能」用）；null/空 = 无技能标注。 */
-    val skillName: String? = null,
-    /** 技能附加提示词（非空时追加在 AGENT_PREAMBLE 之后）。 */
-    val skillPrompt: String? = null,
+    // ===== 39 轮：智能体内置技能；40 轮改为多选 =====
+    /** 技能名列表（提示词标注「技能 N」用）；空 = 无技能标注。与 [skillPrompts] 同序一一对应。 */
+    val skillNames: List<String> = emptyList(),
+    /** 技能附加提示词列表（逐个追加在 AGENT_PREAMBLE 之后）。 */
+    val skillPrompts: List<String> = emptyList(),
     /** 工具白名单；null = 全部工具（声明子集 + 越权调用拒绝双重约束）。 */
     val allowedTools: Set<String>? = null,
 )

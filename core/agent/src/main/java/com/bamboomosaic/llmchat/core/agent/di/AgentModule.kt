@@ -2,6 +2,7 @@ package com.bamboomosaic.llmchat.core.agent.di
 
 import android.content.Context
 import com.bamboomosaic.llmchat.core.agent.ToolRegistry
+import com.bamboomosaic.llmchat.core.agent.tools.BrowserTool
 import com.bamboomosaic.llmchat.core.agent.tools.CreateFileTool
 import com.bamboomosaic.llmchat.core.agent.tools.DeleteFileTool
 import com.bamboomosaic.llmchat.core.agent.tools.ListFilesTool
@@ -38,6 +39,8 @@ object AgentModule {
         listOf(
             WebSearchTool(chatRepository, configRepository),
             WebReadTool(),
+            // 40 轮：无头 WebView 真实浏览器渲染（SPA/动态页面）——独立 WebView 实例、允许网络
+            BrowserTool(context),
             // 38 轮：JS 沙箱执行——构造注入 Application Context（WebView 运行时载体）
             RunCodeTool(context),
             CreateFileTool(),
