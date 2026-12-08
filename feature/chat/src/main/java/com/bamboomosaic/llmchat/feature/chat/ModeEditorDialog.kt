@@ -3,6 +3,11 @@ package com.bamboomosaic.llmchat.feature.chat
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -38,6 +43,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -105,6 +111,8 @@ fun ModeEditorDialog(
     var agentTab by remember { mutableStateOf(initialAgentTab) }
     // 42 轮：技能子页面开关（设置窗口二级导航风格——技能行点进去，← 返回）
     var agentSkillPage by remember { mutableStateOf(false) }
+    // 42 轮：已开始对话的智能体会话禁止切回「对话」模式
+    val agentModeLocked = !createMode && initialAgentTab && !agentPromptEditable
 
     // 29 轮：模板库浏览状态——showTemplates=开关；templatePreview=非空时为 Markdown 预览页
     var showTemplates by remember { mutableStateOf(false) }
@@ -249,10 +257,12 @@ fun ModeEditorDialog(
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = if (!agentTab) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.clickable {
-                    agentTab = false
-                    agentSkillPage = false
-                },
+                modifier = Modifier
+                    .alpha(if (agentModeLocked) 0.38f else 1f)
+                    .clickable(enabled = !agentModeLocked) {
+                        agentTab = false
+                        agentSkillPage = false
+                    },
             ) {
                 Text(
                     text = s.agentTabChat,
@@ -771,7 +781,8 @@ fun ModeEditorDialog(
                 Button(
                     onClick = {
                         // 37 轮：智能体标签页确认 = 创建/切换到智能体模式（modeId=agent）
-                        if (agentTab) {
+                        // 42 轮：agentModeLocked 兜底，已开始对话的智能体会话绝不提交非 AGENT 的 modeId
+                        if (agentTab || agentModeLocked) {
                             onConfirm(
                                 ModeConfig.AGENT,
                                 freePrompt.trim().takeIf { it.isNotBlank() },
@@ -826,8 +837,29 @@ fun ModeEditorDialog(
                     }
 
                     if (agentTab) {
-                        // 42 轮：技能子页面（设置窗口二级导航）打开时替换智能体面板
-                        if (agentSkillPage) agentSkillPageView() else agentPanel()
+                        // 42 轮：技能子页面（设置窗口二级导航）切换动画——对齐 SettingsDialog
+                        AnimatedContent(
+                            targetState = agentSkillPage,
+                            transitionSpec = {
+                                val forward = targetState && !initialState
+                                val fade = androidx.compose.animation.core.tween<Float>(durationMillis = 120)
+                                if (forward) {
+                                    (slideInHorizontally { it / 4 } + fadeIn(fade)) togetherWith fadeOut(fade)
+                                } else {
+                                    (slideInHorizontally { -it / 4 } + fadeIn(fade)) togetherWith fadeOut(fade)
+                                }
+                            },
+                            label = "agentSkillPage",
+                        ) { inSkillPage ->
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                if (inSkillPage) {
+                                    agentSkillPageView()
+                                } else {
+                                    agentPanel()
+                                    confirmButton()
+                                }
+                            }
+                        }
                     } else {
                     Spacer(Modifier.height(12.dp))
                     // 折叠下拉触发框（显示当前选中模式）
@@ -904,9 +936,8 @@ fun ModeEditorDialog(
                     }
 
                     panelsContent()
+                    confirmButton()
                     }
-                    // 42 轮：技能子页面打开时不显示底部确认按钮（勾选即时持久化，无需确认）
-                    if (!(agentTab && agentSkillPage)) confirmButton()
                     }
                 }
             } else {
@@ -934,17 +965,32 @@ fun ModeEditorDialog(
                     Spacer(Modifier.height(12.dp))
                     if (agentTab) {
                         // 37 轮：智能体标签（宽屏同窄屏——面板 + 确认，包可滚动容器防裁剪）
-                        // 42 轮：技能子页面打开时整块替换面板 + 确认按钮
-                        Column(
-                            modifier = Modifier
-                                .heightIn(max = 460.dp)
-                                .verticalScroll(rememberScrollState()),
-                        ) {
-                            if (agentSkillPage) {
-                                agentSkillPageView()
-                            } else {
-                                agentPanel()
-                                confirmButton()
+                        // 42 轮：技能子页面（设置窗口二级导航）切换动画——对齐 SettingsDialog
+                        AnimatedContent(
+                            targetState = agentSkillPage,
+                            transitionSpec = {
+                                val forward = targetState && !initialState
+                                val fade = androidx.compose.animation.core.tween<Float>(durationMillis = 120)
+                                if (forward) {
+                                    (slideInHorizontally { it / 4 } + fadeIn(fade)) togetherWith fadeOut(fade)
+                                } else {
+                                    (slideInHorizontally { -it / 4 } + fadeIn(fade)) togetherWith fadeOut(fade)
+                                }
+                            },
+                            label = "agentSkillPage",
+                        ) { inSkillPage ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 460.dp)
+                                    .verticalScroll(rememberScrollState()),
+                            ) {
+                                if (inSkillPage) {
+                                    agentSkillPageView()
+                                } else {
+                                    agentPanel()
+                                    confirmButton()
+                                }
                             }
                         }
                     } else

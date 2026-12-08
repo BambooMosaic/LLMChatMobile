@@ -9,10 +9,10 @@
 - 子 Agent 规格里的行号可能有偏移——按内容定位而非盲跟行号（多次实测）。
 - 模拟器 e2e 也派子 Agent 做（费上下文）：规格里写清 adb 命令、坐标技巧、截图路径。
 
-## 当前版本线（40/41 轮完成后）
-- **移动端**：1.1.0-snapshot.5（versionCode 43）已发布 prerelease；稳定通道仍 1.0.0
+## 当前版本线（42 轮完成后）
+- **移动端**：1.1.0-snapshot.6（versionCode 44）已发布 prerelease；稳定通道仍 1.0.0
 - **桌面端**：Desktop beta0.1.0 已发布 prerelease（tag desktop-beta0.1.0，首个桌面 GH release）
-- 手机 f5673eee 已装 snapshot.3（versionCode 40），snapshot.4/5 待用户自行从 GH 下载或 USB 重连后装
+- 手机 f5673eee（22021211RC / munch）已通过无线调试覆盖安装 snapshot.6（versionCode 44）
 
 ## 架构关键决策（防止遗忘）
 - 31 轮起 release 启用 R8 + 资源收缩，正式包 ~2.1MB 正常（1.0.0 = 2.13MB）
@@ -34,9 +34,12 @@
 - 41 轮：模式弹窗智能体标签技能行改设置窗口 MenuRow 风格二级导航（子页面多选/导入/删除/清空）
 - 41 轮：模型清单更新——Moonshot kimi-k3.1/kimi-k3.1-turbo 替换过时模型；
   OpenAI 新增 gpt-6.2-astra；visionModels 扩展至 10 模型（GLM/Qwen/Kimi/GPT 全覆盖）
+- 42 轮：技能二级菜单接入与 SettingsDialog 一致的 AnimatedContent 切页动画（窄屏/宽屏同步）；
+  已开始对话或首轮生成中的智能体锁定「对话」标签不可切回（视觉置灰+禁用+confirmButton 兜底）；
+  TokenStatsScreen 顶部四卡改为 IntrinsicSize.Max + fillMaxHeight() 等高居中与单行紧凑数值
 
 ## 发布约定
-- 移动端：tag=裸版本号（如 1.1.0-snapshot.5）；资产 LLMChat_<版本>_android_release.apk
+- 移动端：tag=裸版本号（如 1.1.0-snapshot.6）；资产 LLMChat_<版本>_android_release.apk
   + LLMChat_<版本>_source.zip（git archive --prefix=LLMChatMobile-<tag>/，排除 screenshots/指令文件/outputs）；
   正式版标题纯版本号不用中文；prerelease 标 prerelease 不打 Latest
 - 桌面端：tag=desktop-beta0.1.0 格式；资产 exe.zip + jar.zip（jar 以 zip 包裹防杀软隔离）；
@@ -54,6 +57,11 @@
   UsageDto 两种格式取 max 兼容。
 - 模拟器 UI 自动化 tap 坐标极易偏移——用 PIL 紫色像素检测定位发送按钮、
   uiautomator dump 定位 Compose 节点（但 Compose 对 uiautomator 可见性差，仅部分可见）。
+- 手机无线装包：同一 Wi-Fi 下手机开「开发者选项 → 无线调试」后，直接跑
+  `adb mdns services` 发现 `_adb-tls-connect._tcp` 端口再 `adb connect <ip>:<port>`
+  即可免插线推送 `app-release.apk`（已配对设备免重配）。
+- 模拟器测试包签名：模拟器里已装 debug 签名包（保留用户 API Key/历史），验证用
+  `assembleDebug` 覆盖安装，切勿卸载清数据；真机与发布用 `assembleRelease`（~2.2MB）。
 
 ## 下一轮计划（用户指定）
 - **常见供应商视觉 + 联网搜索已完成（41 轮）**：visionModels 10 模型 + GLM web search 直连

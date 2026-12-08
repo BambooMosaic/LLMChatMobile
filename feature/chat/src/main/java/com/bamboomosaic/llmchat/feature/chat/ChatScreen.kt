@@ -961,7 +961,7 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             createMode = false,
             // 37 轮：智能体标签页（会话已是智能体模式时直接落在该标签）
             initialAgentTab = effectiveModeId == com.bamboomosaic.llmchat.core.domain.ModeConfig.AGENT,
-            agentPromptEditable = messages.none { m -> m.role == MessageRole.ASSISTANT && m.dbId > 0 },
+            agentPromptEditable = !isGenerating && messages.none { m -> (m.role == MessageRole.ASSISTANT || m.role == MessageRole.USER) && m.dbId > 0 },
             agentWorkspaces = workspaceSelection.workspaces,
             agentWorkspace = workspaceSelection.selected,
             onPickAgentWorkspace = viewModel::selectWorkspace,

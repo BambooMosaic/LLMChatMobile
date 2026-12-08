@@ -5,8 +5,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -26,8 +29,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.bamboomosaic.llmchat.core.domain.DailyTokenStats
 import com.bamboomosaic.llmchat.core.domain.HourlyTokenStats
 import com.bamboomosaic.llmchat.core.domain.TokenTotals
@@ -81,13 +87,15 @@ fun TokenStatsScreen(
             ) {
                 // 顶部四张累计卡片（21 轮：新增缓存命中）
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    TokenCard(label = s.tokenCacheHit, value = totals.cacheHitTokens, modifier = Modifier.weight(1f))
-                    TokenCard(label = s.inputTokens, value = totals.promptTokens, modifier = Modifier.weight(1f))
-                    TokenCard(label = s.outputTokens, value = totals.completionTokens, modifier = Modifier.weight(1f))
-                    TokenCard(label = s.totalTokens, value = totals.total, modifier = Modifier.weight(1f))
+                    TokenCard(label = s.tokenCacheHit, value = totals.cacheHitTokens, modifier = Modifier.weight(1f).fillMaxHeight())
+                    TokenCard(label = s.inputTokens, value = totals.promptTokens, modifier = Modifier.weight(1f).fillMaxHeight())
+                    TokenCard(label = s.outputTokens, value = totals.completionTokens, modifier = Modifier.weight(1f).fillMaxHeight())
+                    TokenCard(label = s.totalTokens, value = totals.total, modifier = Modifier.weight(1f).fillMaxHeight())
                 }
 
                 // 23 轮：金额折算行（本次 = 当前会话累计 / 累计 = 全应用累计）；无单价模型不展示
@@ -157,21 +165,33 @@ private fun TokenCard(label: String, value: Long, modifier: Modifier = Modifier)
         modifier = modifier,
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 12.dp, horizontal = 6.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(vertical = 10.dp, horizontal = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
         ) {
             Text(
                 text = formatCount(value),
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleSmall,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.primary,
                 textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(4.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

@@ -25,9 +25,9 @@ android {
         applicationId = "com.bamboomosaic.llmchat"
         minSdk = 24
         targetSdk = 35
-        // 40 轮：超级菜单 + 多选 Skill + browser_read 浏览器阅读工具
-        versionCode = 43
-        versionName = "1.1.0-snapshot.5"
+        // 41 轮：技能二级菜单重样式 + 常见供应商视觉/联网搜索 + 模型清单更新 + GLM 缓存命中修复 + 下载分流
+        versionCode = 44
+        versionName = "1.1.0-snapshot.6"
     }
 
     compileOptions {
