@@ -43,6 +43,18 @@ interface ChatRepository {
     ): String
 
     /**
+     * 42 轮新增：智谱 GLM web_search 直连搜索（纯搜索、无 LLM 参与）。
+     * 调 GLM 的 web_search API（Bearer 用 GLM 配置的 key），返回 top 5 结果拼接的
+     * 摘要文本（标题+内容+来源链接），由上层注入对话上下文（参照 searchProxy 注入方式）。
+     * 结果条数经 [onPages] 回调（气泡网页计数）；失败抛异常，由上层降级处理（不阻断对话）。
+     */
+    suspend fun glmWebSearch(
+        config: ApiConfig,
+        question: String,
+        onPages: (Int) -> Unit = {},
+    ): String
+
+    /**
      * 20 轮：查询最新发布（不含 prerelease）的安卓 APK 下载直链。
      * 无网络或解析失败返回 null，由上层回退浏览器打开 Releases 页。
      */

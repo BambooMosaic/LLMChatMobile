@@ -3,8 +3,10 @@ package com.bamboomosaic.llmchat.feature.chat
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -101,6 +103,8 @@ fun ModeEditorDialog(
     var dropdownOpen by remember { mutableStateOf(false) }
     // 37 轮：顶部 对话 / 智能体 标签——智能体是独立模式（modeId=agent），不走对话模式列表
     var agentTab by remember { mutableStateOf(initialAgentTab) }
+    // 42 轮：技能子页面开关（设置窗口二级导航风格——技能行点进去，← 返回）
+    var agentSkillPage by remember { mutableStateOf(false) }
 
     // 29 轮：模板库浏览状态——showTemplates=开关；templatePreview=非空时为 Markdown 预览页
     var showTemplates by remember { mutableStateOf(false) }
@@ -245,7 +249,10 @@ fun ModeEditorDialog(
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = if (!agentTab) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.clickable { agentTab = false },
+                modifier = Modifier.clickable {
+                    agentTab = false
+                    agentSkillPage = false
+                },
             ) {
                 Text(
                     text = s.agentTabChat,
@@ -257,7 +264,10 @@ fun ModeEditorDialog(
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = if (agentTab) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.clickable { agentTab = true },
+                modifier = Modifier.clickable {
+                    agentTab = true
+                    agentSkillPage = false
+                },
             ) {
                 Text(
                     text = s.agentTabAgent,
@@ -342,113 +352,41 @@ fun ModeEditorDialog(
                 )
             }
         }
-        // ===== 40 轮：技能二级菜单（一行入口 + 展开的 CheckBox 多选列表，勾选即时持久化）=====
-        var agentSkillExpanded by remember { mutableStateOf(false) }
-        // 多选摘要：无选中=「未启用」；有=按存储顺序顿号连接技能名，超 1 个追加「等 N 项」
+        // ===== 40→42 轮：技能行改为设置窗口 MenuRow 样式入口（文字 + 尾部箭头 ›，点行进入技能子页面）=====
+        // 摘要：无选中=「未启用」；1 个=技能名；多个=首个技能名 + 「等 N 项」
         val selectedEntries = agentSelectedIds.mapNotNull { id ->
             agentSkillsAll.firstOrNull { it.id == id }
         }
         val skillSummary = when {
             selectedEntries.isEmpty() -> s.agentSkillNone
-            else -> selectedEntries.joinToString("、") { it.label } +
-                if (selectedEntries.size > 1) " " + s.agentSkillMore(selectedEntries.size) else ""
+            selectedEntries.size == 1 -> selectedEntries.first().label
+            else -> selectedEntries.first().label + " " + s.agentSkillMore(selectedEntries.size)
         }
         Spacer(Modifier.height(10.dp))
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant,
+        val skillRowInteraction = MutableInteractionSource()
+        Row(
             modifier = Modifier
+                .pressScale(skillRowInteraction, 0.985f)
                 .fillMaxWidth()
-                .clickable { agentSkillExpanded = !agentSkillExpanded },
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(
+                    interactionSource = skillRowInteraction,
+                    indication = LocalIndication.current,
+                ) { agentSkillPage = true }
+                .padding(horizontal = 10.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = s.agentSkillLabel + "：" + skillSummary,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = if (agentSkillExpanded) "▾" else "▸",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        if (agentSkillExpanded) {
-            Spacer(Modifier.height(6.dp))
-            Column(modifier = Modifier.fillMaxWidth()) {
-                agentSkillsAll.forEach { entry ->
-                    val checked = entry.id in agentSelectedIds
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onToggleAgentSkill(entry.id, !checked) },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(
-                            checked = checked,
-                            onCheckedChange = { onToggleAgentSkill(entry.id, it) },
-                            colors = CheckboxDefaults.colors(
-                                checkedColor = MaterialTheme.colorScheme.primary,
-                            ),
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = entry.label,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            Text(
-                                text = entry.description,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        // 导入条目保留「删除」按钮（多选集合含该 id 时由 VM 同步移除）
-                        if (entry.deletable) {
-                            androidx.compose.material3.TextButton(onClick = {
-                                onDeleteAgentSkill(entry.id)
-                                Toast.makeText(context, s.skillDeleted, Toast.LENGTH_SHORT).show()
-                            }) {
-                                Text(
-                                    text = s.skillDelete,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                            }
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    androidx.compose.material3.TextButton(onClick = {
-                        skillImportLauncher.launch(arrayOf("text/markdown", "text/plain"))
-                    }) {
-                        Text(
-                            text = "+ " + s.skillImportButton,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    androidx.compose.material3.TextButton(onClick = {
-                        // 清空 = 逐项取消（VM 侧 Mutex 串行化写回，最终收敛为空集合）
-                        agentSelectedIds.forEach { onToggleAgentSkill(it, false) }
-                    }) {
-                        Text(
-                            text = s.agentSkillClear,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
+            Text(
+                text = s.agentSkillLabel + "：" + skillSummary,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "›",
+                style = MaterialTheme.typography.titleLarge,
+            )
         }
         Spacer(Modifier.height(10.dp))
         OutlinedTextField(
@@ -469,6 +407,109 @@ fun ModeEditorDialog(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp),
             )
+        }
+    }
+
+    // ===== 42 轮：技能子页面（设置窗口二级页面导航风格：← 返回 + 名称/描述行右侧 CheckBox 多选）=====
+    // 勾选即时持久化（onToggleAgentSkill 直写 VM：绑当前会话 + 全局默认）；导入/删除沿用 40 轮回调。
+    val agentSkillPageView: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            androidx.compose.material3.TextButton(onClick = { agentSkillPage = false }) { Text("←") }
+            Text(
+                text = s.agentSkillLabel,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        if (agentSkillsAll.isEmpty()) {
+            Text(
+                text = s.agentSkillNone,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 8.dp),
+            )
+        } else {
+            agentSkillsAll.forEach { entry ->
+                val checked = entry.id in agentSelectedIds
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 3.dp)
+                        .clickable { onToggleAgentSkill(entry.id, !checked) },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = entry.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                text = entry.description,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        // 导入条目带「删除」按钮（多选集合含该 id 时由 VM 同步移除）
+                        if (entry.deletable) {
+                            androidx.compose.material3.TextButton(onClick = {
+                                onDeleteAgentSkill(entry.id)
+                                Toast.makeText(context, s.skillDeleted, Toast.LENGTH_SHORT).show()
+                            }) {
+                                Text(
+                                    text = s.skillDelete,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { onToggleAgentSkill(entry.id, it) },
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = MaterialTheme.colorScheme.primary,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            androidx.compose.material3.TextButton(onClick = {
+                skillImportLauncher.launch(arrayOf("text/markdown", "text/plain"))
+            }) {
+                Text(
+                    text = "+ " + s.skillImportButton,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            androidx.compose.material3.TextButton(
+                enabled = agentSelectedIds.isNotEmpty(),
+                onClick = {
+                    // 清空 = 逐项取消（VM 侧 Mutex 串行化写回，最终收敛为空集合）
+                    agentSelectedIds.forEach { onToggleAgentSkill(it, false) }
+                },
+            ) {
+                Text(
+                    text = s.agentSkillClear,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 
@@ -785,8 +826,8 @@ fun ModeEditorDialog(
                     }
 
                     if (agentTab) {
-                        // 37 轮：智能体标签——模式说明 + 工作区选择，不走对话模式列表
-                        agentPanel()
+                        // 42 轮：技能子页面（设置窗口二级导航）打开时替换智能体面板
+                        if (agentSkillPage) agentSkillPageView() else agentPanel()
                     } else {
                     Spacer(Modifier.height(12.dp))
                     // 折叠下拉触发框（显示当前选中模式）
@@ -864,7 +905,8 @@ fun ModeEditorDialog(
 
                     panelsContent()
                     }
-                    confirmButton()
+                    // 42 轮：技能子页面打开时不显示底部确认按钮（勾选即时持久化，无需确认）
+                    if (!(agentTab && agentSkillPage)) confirmButton()
                     }
                 }
             } else {
@@ -892,13 +934,18 @@ fun ModeEditorDialog(
                     Spacer(Modifier.height(12.dp))
                     if (agentTab) {
                         // 37 轮：智能体标签（宽屏同窄屏——面板 + 确认，包可滚动容器防裁剪）
+                        // 42 轮：技能子页面打开时整块替换面板 + 确认按钮
                         Column(
                             modifier = Modifier
                                 .heightIn(max = 460.dp)
                                 .verticalScroll(rememberScrollState()),
                         ) {
-                            agentPanel()
-                            confirmButton()
+                            if (agentSkillPage) {
+                                agentSkillPageView()
+                            } else {
+                                agentPanel()
+                                confirmButton()
+                            }
                         }
                     } else
                     Row(modifier = Modifier.heightIn(max = 440.dp)) {

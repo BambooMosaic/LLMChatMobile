@@ -75,6 +75,12 @@ abstract class RepositoryModule {
         fun provideGlmTtsClient(): com.bamboomosaic.llmchat.core.network.GlmTtsClient =
             com.bamboomosaic.llmchat.core.network.GlmTtsClient()
 
+        // 42 轮：GLM web_search 直连客户端（多供应商联网搜索——GLM 走智谱原生，其余仍 DeepSeek 代理）
+        @Provides
+        @Singleton
+        fun provideGlmWebSearchService(): com.bamboomosaic.llmchat.core.network.GlmWebSearchService =
+            com.bamboomosaic.llmchat.core.network.GlmWebSearchService()
+
         @Provides
         @Singleton
         fun provideSettingsStore(@ApplicationContext context: Context): SettingsStore =
@@ -99,12 +105,15 @@ abstract class RepositoryModule {
             sseClient: OpenAiSseClient,
             tokenUsageDao: TokenUsageDao,
             configRepository: ConfigRepository,
+            glmWebSearchService: com.bamboomosaic.llmchat.core.network.GlmWebSearchService,
         ): ChatRepository = ChatRepositoryImpl(
             sseClient = sseClient,
             tokenUsageDao = tokenUsageDao,
             configRepository = configRepository,
             // 20 轮：Android 侧保留 GitHub Latest 查询（桌面端本轮不需要）
             latestReleaseUrlFetcher = { LatestReleaseFetcher.fetch() },
+            // 42 轮：GLM web_search 直连（多供应商联网搜索）
+            glmWebSearchService = glmWebSearchService,
         )
 
         @Provides

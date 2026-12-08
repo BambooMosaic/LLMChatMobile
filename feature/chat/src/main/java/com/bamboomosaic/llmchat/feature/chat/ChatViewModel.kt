@@ -979,6 +979,8 @@ class ChatViewModel @Inject constructor(
         history: List<ChatMessage>,
         /** 19 轮：搜索代理返回的带引用结果（非空时注入 system）。 */
         searchDigest: String? = null,
+        /** 42 轮：摘要来源 true = 智谱 web_search 直连；false = DeepSeek 代理（注入头部区分）。 */
+        searchDigestFromGlm: Boolean = false,
     ): RequestBundle {
         val conversationId = _currentConversationId.value
         // 直接查库：会话列表 Flow 可能有刷新延迟（新建后立刻发送的场景）
@@ -1013,10 +1015,18 @@ class ChatViewModel @Inject constructor(
             searchDigest?.takeIf { it.isNotBlank() }?.let { digest ->
                 append("\n\n")
                 append(
-                    when (currentSettings.language) {
-                        AppLanguage.TRADITIONAL_CHINESE -> "[聯網搜索結果（DeepSeek 代理）]"
-                        AppLanguage.ENGLISH -> "[Web Search Results (via DeepSeek)]"
-                        else -> "[联网搜索结果（DeepSeek 代理）]"
+                    if (searchDigestFromGlm) {
+                        when (currentSettings.language) {
+                            AppLanguage.TRADITIONAL_CHINESE -> "[聯網搜索結果（智譜 web_search）]"
+                            AppLanguage.ENGLISH -> "[Web Search Results (via Zhipu web_search)]"
+                            else -> "[联网搜索结果（智谱 web_search）]"
+                        }
+                    } else {
+                        when (currentSettings.language) {
+                            AppLanguage.TRADITIONAL_CHINESE -> "[聯網搜索結果（DeepSeek 代理）]"
+                            AppLanguage.ENGLISH -> "[Web Search Results (via DeepSeek)]"
+                            else -> "[联网搜索结果（DeepSeek 代理）]"
+                        }
                     },
                 )
                 append('\n').append(digest)
@@ -1522,14 +1532,21 @@ class ChatViewModel @Inject constructor(
 
             // —— 19 轮：DeepSeek-Flash 搜索代理前置阶段 ——
             // 路由：当前模型是 DeepSeek → 原生搜索（SSE 事件累加，零改动）；
-            // 非 DeepSeek + 搜索开 → 先用已保存的 DeepSeek 配置搜索一次，结果注入 system。
+            // 非 DeepSeek + 搜索开 → 按供应商选搜索方式（42 轮起多供应商）：
+            //   GLM → 智谱 web_search 直连（纯搜索无二次 LLM，摘要直接注入 system）；
+            //   Qwen/Kimi/GPT → 仍走 DeepSeek Flash 代理
+            //   （TODO: 后续接 DashScope enable_search / Moonshot $web_search / OpenAI 原生搜索）。
             // 失败降级：不阻断对话，本轮不带搜索结果，经 _error 提示。
             var searchDigest: String? = null
+            // 42 轮：摘要是否来自智谱 web_search（注入 system 时头部标注来源，与 DeepSeek 代理区分）
+            var searchDigestFromGlm = false
             val cfg = currentConfig.value
             // 35 轮修正：与 OpenAiSseClient 的原生搜索判定统一为 baseUrl 口径——原先 VM 按
             // provider 或 baseUrl 判 DeepSeek 走原生搜索，SSE 端只认 baseUrl：provider=deepseek
             // + 镜像 baseUrl 时 VM 跳过代理搜索、SSE 却不带搜索工具，联网搜索整体静默失效
             val isDsModel = cfg != null && cfg.baseUrl.contains("deepseek", ignoreCase = true)
+            // 42 轮：GLM 判定口径同 GLM 朗读（provider=glm 或 bigmodel 域名，自定义镜像也算）
+            val isGlmModel = isGlmConfig(cfg)
             // 35 轮修正：省 Token 3/4 档承诺关闭联网搜索——代理搜索也要禁（原先仍会发起
             // DeepSeek 代理请求烧 token，并把搜索摘要注入终极档 64-token 的省钱提示词）
             val searchActiveThisTurn = currentSettings.searchEnabled &&
@@ -1538,23 +1555,40 @@ class ChatViewModel @Inject constructor(
                 // 先置 0，让消息气泡在搜索期间显示「正在搜索」
                 searchPagesState.value = 0
                 render(force = true)
-                val dsConfig = apiConfigs.value.firstOrNull {
+                val question = history.lastOrNull { it.role == MessageRole.USER }?.content
+                    ?.takeIf { it.isNotBlank() } ?: userTextForTitle
+                // 42 轮：按供应商取对应配置——GLM 用自己的 key 直连，其余取 DeepSeek 配置走代理
+                val glmConfig = if (isGlmModel) apiConfigs.value.firstOrNull {
+                    isGlmConfig(it) && it.apiKey.isNotBlank()
+                } else null
+                val dsConfig = if (!isGlmModel) apiConfigs.value.firstOrNull {
                     it.provider.equals("deepseek", ignoreCase = true)
-                }
-                if (dsConfig == null) {
+                } else null
+                if (isGlmModel && glmConfig == null) {
+                    _error.value = ApiError(ApiError.Kind.UNKNOWN, glmSearchUnavailableHint(currentSettings))
+                } else if (!isGlmModel && dsConfig == null) {
                     _error.value = ApiError(ApiError.Kind.UNKNOWN, searchUnavailableHint(currentSettings))
                 } else {
-                    val question = history.lastOrNull { it.role == MessageRole.USER }?.content
-                        ?.takeIf { it.isNotBlank() } ?: userTextForTitle
                     try {
                         var pages = 0
-                        val digest = chatRepository.searchProxy(
-                            config = dsConfig,
-                            question = question,
-                            sessionId = conversationId,
-                            onPages = { p -> pages += p },
-                        )
-                        if (digest.isNotBlank()) searchDigest = digest
+                        val digest = if (isGlmModel) {
+                            chatRepository.glmWebSearch(
+                                config = glmConfig!!,
+                                question = question,
+                                onPages = { p -> pages += p },
+                            )
+                        } else {
+                            chatRepository.searchProxy(
+                                config = dsConfig!!,
+                                question = question,
+                                sessionId = conversationId,
+                                onPages = { p -> pages += p },
+                            )
+                        }
+                        if (digest.isNotBlank()) {
+                            searchDigest = digest
+                            searchDigestFromGlm = isGlmModel
+                        }
                         searchPagesState.value = pages
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         // 35 轮修正：切会话取消流时原样抛出——原先被当普通异常吞掉，
@@ -1573,7 +1607,7 @@ class ChatViewModel @Inject constructor(
                 searchPagesState.value = 0
             }
 
-            val bundle = buildRequestBundle(currentSettings, history, searchDigest)
+            val bundle = buildRequestBundle(currentSettings, history, searchDigest, searchDigestFromGlm)
             if (bundle.truncated) {
                 // 35 轮修正：不清空 _error——保留搜索降级 / 无 DeepSeek 配置等已有提示，
                 // 原先用户只见截断 toast，不知搜索已降级
@@ -3278,6 +3312,13 @@ class ChatViewModel @Inject constructor(
         AppLanguage.TRADITIONAL_CHINESE -> "未找到 DeepSeek 配置，本轮回答未使用联网搜索"
         AppLanguage.ENGLISH -> "No DeepSeek config found — this reply skipped web search"
         else -> "未找到 DeepSeek 配置，本轮回答未使用联网搜索"
+    }
+
+    /** 42 轮：搜索降级提示——GLM 模型联网搜索但没有可用的智谱配置（key 为空）。 */
+    private fun glmSearchUnavailableHint(settings: AppSettings): String = when (settings.language) {
+        AppLanguage.TRADITIONAL_CHINESE -> "未找到可用的智谱 GLM 配置（需填写 Key），本轮回答未使用联网搜索"
+        AppLanguage.ENGLISH -> "No usable Zhipu GLM config (API key required) — this reply skipped web search"
+        else -> "未找到可用的智谱 GLM 配置（需填写 Key），本轮回答未使用联网搜索"
     }
 
     /** 19 轮：搜索降级提示——搜索调用失败。 */

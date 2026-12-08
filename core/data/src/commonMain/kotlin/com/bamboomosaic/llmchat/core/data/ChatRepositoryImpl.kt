@@ -7,6 +7,7 @@ import com.bamboomosaic.llmchat.core.domain.ChatMessage
 import com.bamboomosaic.llmchat.core.domain.ChatRepository
 import com.bamboomosaic.llmchat.core.domain.ConfigRepository
 import com.bamboomosaic.llmchat.core.domain.MessageRole
+import com.bamboomosaic.llmchat.core.network.GlmWebSearchService
 import com.bamboomosaic.llmchat.core.network.OpenAiSseClient
 import com.bamboomosaic.llmchat.core.network.SseEvent
 import kotlinx.coroutines.flow.Flow
@@ -21,6 +22,8 @@ class ChatRepositoryImpl(
     private val configRepository: ConfigRepository,
     // 桌面端第 2 轮：最新版查询平台件（Android=GitHub API 实现；桌面本轮恒 null，无需下载更新）
     private val latestReleaseUrlFetcher: suspend () -> String? = { null },
+    // 42 轮：GLM web_search 直连客户端（默认实例兜底——桌面手写 DI 无需改动即自动具备 GLM 搜索）
+    private val glmWebSearchService: GlmWebSearchService = GlmWebSearchService(),
 ) : ChatRepository {
 
     override fun sendChatStream(
@@ -138,6 +141,26 @@ class ChatRepositoryImpl(
             }
         }
         return answer.toString()
+    }
+
+    override suspend fun glmWebSearch(
+        config: ApiConfig,
+        question: String,
+        onPages: (Int) -> Unit,
+    ): String {
+        // 纯搜索无 LLM 参与：直接把 top 5 结果拼成带来源的摘要文本（格式同 searchProxy 返回）
+        val results = glmWebSearchService.search(apiKey = config.apiKey, query = question)
+        onPages(results.size)
+        if (results.isEmpty()) return ""
+        return results
+            .mapIndexed { index, r ->
+                buildString {
+                    append("[${index + 1}] ").append(r.title).append('\n')
+                    append(r.content).append('\n')
+                    append("来源：").append(r.link)
+                }
+            }
+            .joinToString(separator = "\n\n")
     }
 
     override suspend fun latestApkDownloadUrl(): String? = latestReleaseUrlFetcher()

@@ -48,7 +48,7 @@ object Providers {
             id = "openai",
             displayName = "OpenAI ChatGPT",
             baseUrl = "https://api.openai.com/v1",
-            models = listOf("gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna"),
+            models = listOf("gpt-6.2-astra", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna"),
             supportReasoning = true,
         ),
         ProviderPreset(
@@ -74,15 +74,29 @@ object Providers {
             id = "moonshot",
             displayName = "Moonshot Kimi",
             baseUrl = "https://api.moonshot.cn/v1",
-            models = listOf("kimi-k2-turbo", "moonshot-v1-128k"),
+            models = listOf("kimi-k3.1", "kimi-k3.1-turbo"),
             supportReasoning = true,
         ),
     )
 
     fun find(id: String): ProviderPreset = all.firstOrNull { it.id == id } ?: all.first()
 
-    /** 支持视觉（多模态）的模型集合。DeepSeek 实际可用模型中仅 deepseek-flash 支持 image 输入。 */
-    val visionModels: Set<String> = setOf("deepseek-flash")
+    /**
+     * 支持视觉（多模态）的模型集合。图片走 OpenAI 通用 content 数组格式
+     * （{"type":"image_url",...}），下列模型（GLM/Qwen/Kimi/GPT 兼容接口）均可识别。
+     * DeepSeek 实际可用模型中仅 deepseek-flash 支持 image 输入。
+     */
+    val visionModels: Set<String> = setOf(
+        "deepseek-flash",
+        // 智谱 GLM：5.3 全系支持视觉
+        "glm-5.3", "glm-5.3-flash",
+        // 通义千问：max / plus 支持视觉
+        "qwen3.8-max", "qwen-plus",
+        // Kimi K3.1 支持视觉
+        "kimi-k3.1",
+        // OpenAI GPT：Astra / Sol / Luna 支持视觉（gpt-6-astra 为现预设模型名）
+        "gpt-6.2-astra", "gpt-6-astra", "gpt-6.1-sol", "gpt-6-luna",
+    )
 
     fun supportsVision(model: String): Boolean = model in visionModels
 }
