@@ -61,7 +61,7 @@ sealed interface SseEvent {
     data class Usage(
         val promptTokens: Long,
         val completionTokens: Long,
-        /** 20 轮：prompt 中命中缓存的 token 数（DeepSeek 系返回；其他模型为 0）。 */
+        /** 20 轮：prompt 中命中缓存的 token 数（DeepSeek 顶层字段或 GLM/OpenAI 嵌套 cached_tokens，取较大值）。 */
         val cacheHitTokens: Long = 0,
         /** 22 轮：深度思考消耗的 token 数（completion_tokens_details.reasoning_tokens；无则为 0）。 */
         val reasoningTokens: Long = 0,
@@ -169,11 +169,19 @@ private data class FunctionDeltaDto(
     private data class UsageDto(
         @SerialName("prompt_tokens") val promptTokens: Long = 0,
         @SerialName("completion_tokens") val completionTokens: Long = 0,
-        // DeepSeek 系：缓存命中与未命中拆分（其他厂商无此字段，默认 0）
+        // DeepSeek 系：缓存命中与未命中拆分（顶层字段；实测 GLM 等厂商无此字段，默认 0）
         @SerialName("prompt_cache_hit_tokens") val cacheHitTokens: Long = 0,
         @SerialName("prompt_cache_miss_tokens") val cacheMissTokens: Long = 0,
+        // OpenAI 嵌套格式缓存命中：GLM（智谱）实测只返回 usage.prompt_tokens_details.cached_tokens，
+        // 无顶层 prompt_cache_hit_tokens——两种格式取较大值，兼容两家
+        @SerialName("prompt_tokens_details") val promptTokensDetails: PromptDetailsDto? = null,
         // 22 轮：深度思考 token 明细（OpenAI/DeepSeek 系返回，其他厂商无此字段）
         @SerialName("completion_tokens_details") val completionTokensDetails: CompletionDetailsDto? = null,
+    )
+
+    @Serializable
+    private data class PromptDetailsDto(
+        @SerialName("cached_tokens") val cachedTokens: Long = 0,
     )
 
     @Serializable
@@ -345,8 +353,13 @@ class OpenAiSseClient(
                                     SseEvent.Usage(
                                         promptTokens = usage.promptTokens,
                                         completionTokens = usage.completionTokens,
-                                        // DeepSeek：prompt = cacheHit + cacheMiss；输入取未命中部分
-                                        cacheHitTokens = usage.cacheHitTokens,
+                                        // 缓存命中双格式取较大值：DeepSeek 顶层 prompt_cache_hit_tokens
+                                        // vs OpenAI/GLM 嵌套 prompt_tokens_details.cached_tokens
+                                        //（实测两家不会同时非零；DeepSeek 新版会同时带嵌套字段但命中时两者一致）
+                                        cacheHitTokens = maxOf(
+                                            usage.cacheHitTokens,
+                                            usage.promptTokensDetails?.cachedTokens ?: 0L,
+                                        ),
                                         reasoningTokens = usage.completionTokensDetails?.reasoningTokens ?: 0,
                                     ),
                                 ).isSuccess

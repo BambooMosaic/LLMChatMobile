@@ -762,9 +762,15 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                 ).localized(settings.language).modeName,
                 modeLocked = messages.any { it.role == MessageRole.ASSISTANT && it.dbId > 0 },
                 // 18 轮：未锁定打开模式编辑弹窗；锁定（灰色模式）改为只读预览弹窗
+                // 41 轮：智能体模式下该入口直接开模式编辑器（智能体标签）——
+                // 智能体会话的技能/工作区是运行时可调项，锁定只锁「换成其他模式」
                 onOpenModeEditor = {
                     val locked = messages.any { m -> m.role == MessageRole.ASSISTANT && m.dbId > 0 }
-                    if (locked) showModePreview = true else showModeEditor = true
+                    if (locked && effectiveModeId != com.bamboomosaic.llmchat.core.domain.ModeConfig.AGENT) {
+                        showModePreview = true
+                    } else {
+                        showModeEditor = true
+                    }
                 },
                 contextFraction = contextUsage.fraction,
             onOpenContextPanel = {
