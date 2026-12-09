@@ -62,8 +62,8 @@ LLMChatMobile 本身不提供 AI 服务，你需要一个 API Key。下面以 De
 | 2026-12-01 | 发布 **1.0.0 首个正式版**（摘除预发布标记，接管应用内更新通道） | ~42M |
 | 2026-12-07 | 发布 1.1.0-snapshot.1 ~ 5（**智能体试点**：模式分流 / Agent 循环与工具 / 步骤时间线 / 通用 Skill 导入 / 多选技能叠加 / 工作区位置可选 / browser_read 浏览器阅读 / 超级菜单；token 命中统计修复）；发布 **Desktop beta0.1.0**（对齐移动端 1.0.0 修复线 + 跟随系统主题，首个桌面公开发布） | ~300M |
 | 2026-12-08 | 发布 1.1.0-snapshot.6 ~ 7（技能二级菜单重样式+切页动画 / 已对话智能体模式与提示词双锁 / 智谱 GLM 联网搜索 / 视觉模型扩展 / Token 统计卡片等高与未命中输入口径修复 / 自动化 Agent 断链根治与 `edit_file` / 切对话·切后台·锁屏前台保活运行 / 应用内工作区管理三级菜单） | ~180M |
-| 2026-12-09 | 发布 1.1.0-snapshot.8 ~ 9（**ask_user 智能体提问** / download_file GitHub 下载 / exec_ssh + exec_termux 真实命令执行 / create_docx + create_xlsx Office 文档 / svg_to_png 图像渲染 / 研究员报告技能 / 定时任务到点自动执行 / **search_files 工作区搜索** / exec_ssh 预置主机免密码 / 执行环境管理页 / 思考与步骤时间线默认折叠 / 缓存命中率提示 / 重新生成确认；工具 10 → 18） | 待统计 |
-| **总计** | | **≥2154M** |
+| 2026-12-09 | 发布 1.1.0-snapshot.8 ~ 9（**ask_user 智能体提问** / download_file GitHub 下载 / exec_ssh + exec_termux 真实命令执行 / create_docx + create_xlsx Office 文档 / svg_to_png 图像渲染 / 研究员报告技能 / 定时任务到点自动执行 / **search_files 工作区搜索** / exec_ssh 预置主机免密码 / 执行环境管理页 / 思考与步骤时间线默认折叠 / 缓存命中率提示 / 重新生成确认；工具 10 → 18） | ~84M |
+| **总计** | | **≥2238M** |
 
 ## Roadmap（规划）
 
