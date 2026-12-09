@@ -281,7 +281,7 @@ class AgentEngine @Inject constructor(
                 val result = toolRegistry.execute(
                     call.name,
                     call.argumentsJson,
-                    ToolContext(workspaceRoot = params.workspaceRoot, sessionId = params.sessionId),
+                    ToolContext(workspaceRoot = params.workspaceRoot, sessionId = params.sessionId, askUser = params.onAskUser),
                 )
                 val trimmedResult = result.output.take(MAX_TOOL_RESULT_CHARS)
                 val info = ToolCallInfo(
@@ -378,8 +378,16 @@ class AgentEngine @Inject constructor(
         /** 单条工具结果回传给模型的长度上限（防超长网页撑爆上下文）。 */
         private const val MAX_TOOL_RESULT_CHARS = 6000
 
-        /** 会修改工作区文件的工具集合：执行成功后清空重复调用缓存，保证后续重读/重测看到最新内容。 */
-        private val MUTATING_TOOLS = setOf("create_file", "write_file", "edit_file", "delete_file")
+        /**
+         * 会修改工作区/外部状态或依赖会话现场的工具集合（45 轮扩充）：
+         * 执行成功后清空重复调用缓存且自身永不入缓存——保证后续重读/重测看到最新内容，
+         * 也防止 download_file（latest 链接内容会变）、exec_ssh/exec_termux（远程有副作用）、
+         * ask_user（回答随会话变化）被「同名同参直接复用上次结果」绕过真实执行。
+         */
+        private val MUTATING_TOOLS = setOf(
+            "create_file", "write_file", "edit_file", "delete_file",
+            "download_file", "exec_ssh", "exec_termux", "create_docx", "create_xlsx", "svg_to_png", "ask_user",
+        )
 
         /** 明显完结信号：命中时视为正常最终回答，不触发过渡预告自动续推。 */
         private val COMPLETION_SIGNALS = listOf(
@@ -437,9 +445,16 @@ class AgentEngine @Inject constructor(
         private const val AGENT_PREAMBLE = "\n\n[智能体模式说明] 你现在处于智能体模式，可使用的工具：" +
             "web_search（联网搜索，DeepSeek 代理）、" +
             "web_read（静态抓取，速度快）/ browser_read（真实浏览器渲染，SPA/动态页面用这个）、" +
+            "download_file（下载网络文件到工作区，支持 GitHub raw/release 直链）、" +
+            "exec_ssh（通过 SSH 在远程电脑/服务器执行命令并返回输出，需用户已配置主机）、" +
+            "exec_termux（调用设备上已安装的 Termux 执行真实 Linux 命令（python/gcc/git 等），未安装时返回引导）、" +
+            "create_docx / create_xlsx（生成 Word/Excel 文档到工作区，传入结构化 JSON）、" +
+            "svg_to_png（把工作区 SVG 渲染成 PNG 图片）、" +
+            "ask_user（任务遇到歧义/信息不足/需要用户决策时，暂停并向用户提问，等回答后继续；也可在长等待场景用于卡点确认）、" +
             "run_code（在工作区 JavaScript 沙箱中执行代码，返回 console 输出）、" +
             "create_file / write_file / edit_file（精准局部替换已有文件，修改大文件优先使用） / read_file / list_files / delete_file（工作区文件操作，只能访问当前工作区）。" +
             "规则：写代码/开发类任务必须把文件真实写入工作区（write_file/create_file/edit_file），不要只贴在回答里；" +
+            "生成简单图像：直接用 write_file/create_file 写 .svg 矢量图文件（可用 svg_to_png 转 PNG），不要尝试生成照片级图像；" +
             "写完代码后必须用 run_code 验证核心逻辑（非 JavaScript 语言先翻译成等价 JS 验证算法），" +
             "根据运行输出修正，直到验证通过再交付；交付时说明验证方式与结果；" +
             "核心自动化原则：只要任务还有任何一步未完成（文件未写完、未执行验证、验证失败未修复等），绝对不要输出最终结果、也绝对不要在不调用工具的情况下结束本轮或停下来等用户说「继续」；" +
@@ -447,6 +462,7 @@ class AgentEngine @Inject constructor(
             "只有全部步骤真实执行完毕且验证通过后，才停止调用工具并输出最终交付总结；" +
             "回答中的代码用带语言标识的 Markdown 代码块展示；" +
             "需要实时信息先 web_search、需要网页内容先 web_read，严禁编造工具结果；" +
+            "遇到关键歧义（多种实现方向、缺必要参数、破坏性操作确认）优先用 ask_user 问一次再继续，不要擅自假设；提问要给出可选项；" +
             "可以一次声明多个相互独立的工具调用；拿到结果后继续推理；" +
             "全部工作完成后用简洁的 Markdown 输出最终回答并简述改动。"
 

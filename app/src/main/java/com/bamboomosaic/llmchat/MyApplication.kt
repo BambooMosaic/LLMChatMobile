@@ -1,14 +1,36 @@
 package com.bamboomosaic.llmchat
 
 import android.app.Application
+import androidx.hilt.work.HiltWorkerFactory
+import androidx.work.Configuration
 import dagger.hilt.android.HiltAndroidApp
+import javax.inject.Inject
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 @HiltAndroidApp
-class MyApplication : Application() {
+class MyApplication : Application(), Configuration.Provider {
+
+    /** 45 轮：定时智能体任务——WorkManager 自定义初始化 + 静态桥注册（Worker 取依赖用）。 */
+    @Inject
+    lateinit var workerFactory: HiltWorkerFactory
+
+    @Inject
+    lateinit var agentWorkerDepsRegistrar: com.bamboomosaic.llmchat.feature.chat.AgentWorkerDepsRegistrar
+
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder()
+            // 45 轮：自定义工厂优先接管 AgentRunWorker（HiltWorkerFactory 的 @HiltWorker
+            // 多绑定实测未收集到该 Worker，触发时 NoSuchMethodException 落到默认反射工厂）
+            .setWorkerFactory(
+                androidx.work.DelegatingWorkerFactory().apply {
+                    addFactory(com.bamboomosaic.llmchat.feature.chat.AgentRunWorkerFactory())
+                    addFactory(workerFactory)
+                },
+            )
+            .build()
 
     override fun onCreate() {
         super.onCreate()

@@ -102,6 +102,8 @@ class ChatViewModel @Inject constructor(
     private val backupManager: com.bamboomosaic.llmchat.core.data.backup.BackupManager,
     // 44 轮：后台 Agent 运行协调器（支持切会话/后台前台服务保活/多会话并发）
     private val agentCoordinator: AgentRunCoordinator,
+    // 45 轮：定时智能体任务调度器（一次性 WorkManager 任务）
+    private val agentScheduleManager: AgentScheduleManager,
 ) : ViewModel() {
 
     /** 新建对话的初始标题（发送首条消息后被占位标题逻辑替换）。 */
@@ -232,6 +234,42 @@ class ChatViewModel @Inject constructor(
     val runningAgentConversationIds: StateFlow<Set<String>> = agentCoordinator.activeRuns
         .map { it.keys }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+
+    // ===== 45 轮：ask_user 提问端到端 + 定时任务接线 =====
+
+    /**
+     * 45 轮：当前会话待回答的提问（供聊天页渲染提问卡片；null = 无）。
+     * combine 已保证只显示当前会话的提问——切到其他会话自动隐藏。
+     */
+    val pendingAgentQuestion: StateFlow<PendingUserQuestion?> =
+        combine(agentCoordinator.activeRuns, _currentConversationId) { runs, curId ->
+            runs[curId]?.pendingQuestion
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    /** 45 轮：用户回答提问（提交后 Agent 自动继续）。 */
+    fun answerAgentQuestion(questionId: Long, answer: String) {
+        agentCoordinator.answerQuestion(_currentConversationId.value, questionId, answer)
+    }
+
+    /**
+     * 45 轮：排定一次性定时智能体任务（ModeEditorDialog 定时任务弹窗用）。
+     * 成功经 backupEvent 回执格式化时间；失败回执失败提示。
+     */
+    fun scheduleAgentTask(
+        prompt: String,
+        triggerAtMillis: Long,
+        formatTime: (Long) -> String = {
+            java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(it))
+        },
+    ) {
+        val formatted = agentScheduleManager.scheduleOneShot(prompt, triggerAtMillis)
+        val s = com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.value.language)
+        if (formatted != null) {
+            _backupEvent.value = s.scheduleTaskDone(formatted)
+        } else {
+            _backupEvent.value = s.scheduleTaskFailed + "WorkManager enqueue 失败"
+        }
+    }
 
     // ===== 37 轮：智能体模式 =====
 
@@ -1511,6 +1549,8 @@ class ChatViewModel @Inject constructor(
                         skillNames = skillNames,
                         skillPrompts = skillPrompts,
                         allowedTools = allowedTools,
+                        // 45 轮：ask_user 工具回调 → coordinator 挂起中枢（UI 提问卡片回答后继续）
+                        onAskUser = { prompt, options -> agentCoordinator.askUser(conversationId, prompt, options) },
                     ),
                     stoppedNote = agentStoppedNote(currentSettings),
                     emptyResponseErrorText = emptyResponseHint(currentSettings),

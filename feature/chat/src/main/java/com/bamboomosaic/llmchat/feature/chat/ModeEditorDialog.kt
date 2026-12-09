@@ -99,6 +99,9 @@ fun ModeEditorDialog(
     onImportAgentSkill: suspend (uri: android.net.Uri) -> Boolean = { false },
     /** 删除导入技能文件（多选集合含该 id 时由 VM 同步移除）。 */
     onDeleteAgentSkill: (id: String) -> Unit = {},
+    // ===== 45 轮（snapshot.8）：定时智能体任务 =====
+    /** 排定一次性智能体任务（VM 侧负责 WorkManager 排程与 Toast 回执；时间展示由 VM 格式化）。 */
+    onScheduleAgentTask: (prompt: String, triggerAtMillis: Long) -> Unit = { _, _ -> },
     /** 括号规则开关变化回调。 */
     onRoleplayParenRuleChange: (Boolean) -> Unit = {},
     onConfirm: (modeId: String, userPrompt: String?, temperature: Float?, topP: Float?, importedMessages: List<ImportedMessage>?) -> Unit,
@@ -111,6 +114,10 @@ fun ModeEditorDialog(
     var agentTab by remember { mutableStateOf(initialAgentTab) }
     // 42 轮：技能子页面开关（设置窗口二级导航风格——技能行点进去，← 返回）
     var agentSkillPage by remember { mutableStateOf(false) }
+    // 45 轮（snapshot.8）：定时任务排程弹窗状态（入口在智能体面板「定时任务」行）
+    var showScheduleDialog by remember { mutableStateOf(false) }
+    var schedulePrompt by remember { mutableStateOf("") }
+    var scheduleDelayIndex by remember { mutableStateOf(0) }
     // 42 轮：已开始对话的智能体会话禁止切回「对话」模式
     val agentModeLocked = !createMode && initialAgentTab && !agentPromptEditable
 
@@ -398,6 +405,37 @@ fun ModeEditorDialog(
                 style = MaterialTheme.typography.titleLarge,
             )
         }
+        // ===== 45 轮（snapshot.8）：定时任务入口行（MenuRow 风格：标题 + 副标题 + 尾部 ›，与技能行同款交互）=====
+        Spacer(Modifier.height(10.dp))
+        val scheduleRowInteraction = MutableInteractionSource()
+        Row(
+            modifier = Modifier
+                .pressScale(scheduleRowInteraction, 0.985f)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(
+                    interactionSource = scheduleRowInteraction,
+                    indication = LocalIndication.current,
+                ) { showScheduleDialog = true }
+                .padding(horizontal = 10.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = s.scheduleTaskEntry,
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text(
+                    text = s.scheduleTaskEntryHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = "›",
+                style = MaterialTheme.typography.titleLarge,
+            )
+        }
         Spacer(Modifier.height(10.dp))
         OutlinedTextField(
             value = freePrompt,
@@ -521,6 +559,82 @@ fun ModeEditorDialog(
                 )
             }
         }
+    }
+
+    // ===== 45 轮（snapshot.8）：定时任务排程弹窗（任务内容 + 三档执行时间胶囊）=====
+    // GlassAlertDialog 内容紧凑（两行输入 + 一行胶囊），无超高裁剪问题；嵌套 Dialog 独立成窗口
+    fun scheduleTriggerAtMillis(index: Int): Long = when (index) {
+        1 -> System.currentTimeMillis() + 3_600_000L
+        2 -> java.util.Calendar.getInstance().apply {
+            add(java.util.Calendar.DAY_OF_YEAR, 1)
+            set(java.util.Calendar.HOUR_OF_DAY, 8)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        else -> System.currentTimeMillis() + 15L * 60_000L
+    }
+
+    val scheduleDialog: @Composable () -> Unit = {
+        GlassAlertDialog(
+            onDismissRequest = { showScheduleDialog = false },
+            title = { Text(s.scheduleTaskTitle) },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = schedulePrompt,
+                        onValueChange = { schedulePrompt = it },
+                        placeholder = { Text(s.scheduleTaskPromptLabel) },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = s.scheduleTaskTimeLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(s.scheduleDelay15m, s.scheduleDelay1h, s.scheduleDelayTomorrow8)
+                            .forEachIndexed { index, label ->
+                                val picked = scheduleDelayIndex == index
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (picked) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier.clickable { scheduleDelayIndex = index },
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (picked) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    )
+                                }
+                            }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = schedulePrompt.isNotBlank(),
+                    onClick = {
+                        onScheduleAgentTask(schedulePrompt.trim(), scheduleTriggerAtMillis(scheduleDelayIndex))
+                        showScheduleDialog = false
+                        schedulePrompt = ""
+                    },
+                ) {
+                    Text(if (uiLanguage == com.bamboomosaic.llmchat.core.domain.AppLanguage.ENGLISH) "OK" else "确定")
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showScheduleDialog = false }) {
+                    Text(s.cancel)
+                }
+            },
+        )
     }
 
     Dialog(
@@ -1035,6 +1149,11 @@ fun ModeEditorDialog(
                         }
                     }
                 }
+            }
+
+            // 45 轮（snapshot.8）：定时任务排程弹窗（嵌套 Dialog，浮于模式弹窗之上）
+            if (showScheduleDialog) {
+                scheduleDialog()
             }
         }
     }

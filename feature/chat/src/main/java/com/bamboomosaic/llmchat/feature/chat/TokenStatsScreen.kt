@@ -94,8 +94,8 @@ fun TokenStatsScreen(
                 ) {
                     TokenCard(label = s.tokenCacheHit, value = totals.cacheHitTokens, modifier = Modifier.weight(1f).fillMaxHeight())
                     // 43 轮：与柱状图及账单口径统一——promptTokens 含缓存命中，卡片展示扣除命中后的未命中输入
-                    TokenCard(label = s.inputTokens, value = (totals.promptTokens - totals.cacheHitTokens).coerceAtLeast(0L), modifier = Modifier.weight(1f).fillMaxHeight())
-                    TokenCard(label = s.outputTokens, value = totals.completionTokens, modifier = Modifier.weight(1f).fillMaxHeight())
+                    TokenCard(label = s.tokenCardInput, value = (totals.promptTokens - totals.cacheHitTokens).coerceAtLeast(0L), modifier = Modifier.weight(1f).fillMaxHeight())
+                    TokenCard(label = s.tokenCardOutput, value = totals.completionTokens, modifier = Modifier.weight(1f).fillMaxHeight())
                     TokenCard(label = s.totalTokens, value = totals.total, modifier = Modifier.weight(1f).fillMaxHeight())
                 }
 
@@ -149,8 +149,8 @@ fun TokenStatsScreen(
                 ) {
                     // 22 轮：三色改为主题色透明度分层（不再硬编码紫色）
                     LegendDot(color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), label = s.tokenCacheHit)
-                    LegendDot(color = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f), label = s.inputTokens)
-                    LegendDot(color = MaterialTheme.colorScheme.primary, label = s.outputTokens)
+                    LegendDot(color = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f), label = s.tokenCardInput)
+                    LegendDot(color = MaterialTheme.colorScheme.primary, label = s.tokenCardOutput)
                 }
                 Spacer(Modifier.height(8.dp))
             }

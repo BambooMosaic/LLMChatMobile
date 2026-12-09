@@ -12,6 +12,8 @@ data class ToolContext(
     val workspaceRoot: String?,
     /** 归属会话 id（token 统计用）。 */
     val sessionId: String,
+    /** ask_user 提问桥：由运行环境注入；null = 当前环境不支持向用户提问。 */
+    val askUser: (suspend (prompt: String, options: List<String>) -> String)? = null,
 )
 
 /**
@@ -66,6 +68,8 @@ data class AgentRunParams(
     val skillPrompts: List<String> = emptyList(),
     /** 工具白名单；null = 全部工具（声明子集 + 越权调用拒绝双重约束）。 */
     val allowedTools: Set<String>? = null,
+    /** ask_user 提问桥（透传给 ToolContext.askUser）；null = 不支持提问。 */
+    val onAskUser: (suspend (prompt: String, options: List<String>) -> String)? = null,
 )
 
 /** 引擎事件流：VM 据此更新流式气泡/工具卡片/用量，Done/Failed 携带落库所需全部数据。 */

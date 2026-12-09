@@ -6,7 +6,8 @@ import com.bamboomosaic.llmchat.core.domain.AppLanguage
  * 智能体内置技能：一条技能 = 附加系统提示词 + 工具白名单。
  * [systemPrompt] 为空且 [allowedTools] 为 null 的「默认」技能 = 无附加约束（等同原智能体行为）。
  * 工具名必须与 tools/ 目录下各 AgentTool 的 name 一致：
- * web_search / web_read / browser_read / run_code / create_file / write_file / edit_file / read_file / list_files / delete_file。
+ * web_search / web_read / browser_read / run_code / create_file / write_file / edit_file / read_file / list_files / delete_file /
+ * download_file / exec_ssh / exec_termux / create_docx / create_xlsx / svg_to_png / ask_user。
  */
 data class AgentSkill(
     val id: String,
@@ -56,7 +57,7 @@ object BuiltInSkills {
         descEn = "No skill constraints; all tools available",
     )
 
-    /** 代码助手：写文件 → 跑代码验证 → 修正 → 交付；禁用联网工具。 */
+    /** 代码助手：写文件 → 跑代码验证 → 修正 → 交付；禁用联网浏览工具（可 download_file 拉资源、ask_user 问决策）。 */
     val CODER = AgentSkill(
         id = "coder",
         systemPrompt = "你当前以「代码助手」技能工作，必须遵循以下开发流程：" +
@@ -64,7 +65,10 @@ object BuiltInSkills {
             "然后用 run_code 验证核心逻辑（非 JavaScript 语言先翻译成等价 JS 验证算法）；" +
             "根据运行输出修正代码，直到验证通过；" +
             "只有验证通过后才交付，交付时说明验证方式与运行结果。",
-        allowedTools = setOf("run_code", "create_file", "write_file", "edit_file", "read_file", "list_files", "delete_file"),
+        allowedTools = setOf(
+            "run_code", "create_file", "write_file", "edit_file", "read_file", "list_files", "delete_file",
+            "download_file", "ask_user",
+        ),
         nameZhCN = "代码助手",
         nameZhTW = "程式碼助手",
         nameEn = "Coder",
@@ -73,15 +77,15 @@ object BuiltInSkills {
         descEn = "Writes code into the workspace, verifies with run_code, then delivers (no web tools)",
     )
 
-    /** 网页研究员：先搜后读、标注来源、输出结构化摘要；禁用文件与代码工具。 */
+    /** 网页研究员：先搜后读、标注来源、输出结构化摘要；不写工作区文件（download_file 可存档资料）。 */
     val RESEARCHER = AgentSkill(
         id = "researcher",
         systemPrompt = "你当前以「网页研究员」技能工作，必须遵循以下研究流程：" +
-            "先 web_search 搜索，再 web_read 阅读关键网页获取全文细节；" +
+            "先 web_search 搜索，再 web_read 阅读关键网页获取全文细节（动态/SPA 页面改用 browser_read 真实渲染）；" +
             "回答中的关键结论必须标注来源（网页标题或链接）；" +
             "最终输出结构化的中文摘要（分点/分节，便于阅读）；" +
-            "不要写任何文件（不使用文件工具），研究结论直接在回答中给出。",
-        allowedTools = setOf("web_search", "web_read"),
+            "不要写任何文件（重要资料可用 download_file 存档到工作区），研究结论直接在回答中给出。",
+        allowedTools = setOf("web_search", "web_read", "browser_read", "download_file", "ask_user"),
         nameZhCN = "网页研究员",
         nameZhTW = "網頁研究員",
         nameEn = "Researcher",
@@ -97,7 +101,7 @@ object BuiltInSkills {
             "改动前必须先用 list_files 了解工作区现状，并向用户说明整理计划；" +
             "重命名、移动（新建+删除）、内容修订等操作按计划逐步执行；" +
             "不要使用联网与代码运行工具；整理完成后汇报实际改动清单。",
-        allowedTools = setOf("list_files", "read_file", "create_file", "write_file", "edit_file", "delete_file"),
+        allowedTools = setOf("list_files", "read_file", "create_file", "write_file", "edit_file", "delete_file", "ask_user"),
         nameZhCN = "工作区管家",
         nameZhTW = "工作區管家",
         nameEn = "Organizer",
@@ -106,8 +110,28 @@ object BuiltInSkills {
         descEn = "Tidies the workspace with file tools only; lists files and explains the plan first",
     )
 
+    /** 研究员报告：联网调研 → 精读关键网页 → 结构化 md 报告落盘工作区。 */
+    val RESEARCH_MD = AgentSkill(
+        id = "research_md",
+        systemPrompt = "你当前以「研究员报告」技能工作：围绕用户主题先 web_search 搜索、" +
+            "再 web_read/browser_read 精读关键网页（重要资料可用 download_file 存档到工作区），" +
+            "把结论整合成结构化中文 Markdown 报告（分节、要点、来源链接），" +
+            "最后必须用 write_file/create_file 把报告保存到工作区（文件名含主题关键词，如 ai_发展报告.md），" +
+            "并在回答中给出文件名与核心结论摘要。遇到关键歧义可用 ask_user 向用户确认方向。",
+        allowedTools = setOf(
+            "web_search", "web_read", "browser_read", "download_file",
+            "write_file", "create_file", "read_file", "edit_file", "list_files", "ask_user",
+        ),
+        nameZhCN = "研究员报告",
+        nameZhTW = "研究員報告",
+        nameEn = "Research report",
+        descZhCN = "联网调研并生成结构化 md 报告保存到工作区",
+        descZhTW = "聯網調研並生成結構化 md 報告儲存到工作區",
+        descEn = "Researches online and saves a structured Markdown report to the workspace",
+    )
+
     /** 全部内置技能（选择弹窗展示顺序）。 */
-    val ALL: List<AgentSkill> = listOf(DEFAULT, CODER, RESEARCHER, ORGANIZER)
+    val ALL: List<AgentSkill> = listOf(DEFAULT, CODER, RESEARCHER, ORGANIZER, RESEARCH_MD)
 
     /**
      * 按 id 查技能；找不到（脏数据/未知 id）回退默认技能（调用方无需再判空）。

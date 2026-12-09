@@ -2,13 +2,20 @@ package com.bamboomosaic.llmchat.core.agent.di
 
 import android.content.Context
 import com.bamboomosaic.llmchat.core.agent.ToolRegistry
+import com.bamboomosaic.llmchat.core.agent.tools.AskUserTool
 import com.bamboomosaic.llmchat.core.agent.tools.BrowserTool
+import com.bamboomosaic.llmchat.core.agent.tools.CreateDocxTool
 import com.bamboomosaic.llmchat.core.agent.tools.CreateFileTool
+import com.bamboomosaic.llmchat.core.agent.tools.CreateXlsxTool
 import com.bamboomosaic.llmchat.core.agent.tools.DeleteFileTool
+import com.bamboomosaic.llmchat.core.agent.tools.DownloadFileTool
 import com.bamboomosaic.llmchat.core.agent.tools.EditFileTool
+import com.bamboomosaic.llmchat.core.agent.tools.ExecSshTool
+import com.bamboomosaic.llmchat.core.agent.tools.ExecTermuxTool
 import com.bamboomosaic.llmchat.core.agent.tools.ListFilesTool
 import com.bamboomosaic.llmchat.core.agent.tools.ReadFileTool
 import com.bamboomosaic.llmchat.core.agent.tools.RunCodeTool
+import com.bamboomosaic.llmchat.core.agent.tools.SvgToPngTool
 import com.bamboomosaic.llmchat.core.agent.tools.WebReadTool
 import com.bamboomosaic.llmchat.core.agent.tools.WebSearchTool
 import com.bamboomosaic.llmchat.core.agent.tools.WriteFileTool
@@ -50,6 +57,14 @@ object AgentModule {
             ReadFileTool(),
             ListFilesTool(),
             DeleteFileTool(),
+            // ===== 45 轮：新增 7 工具（ask_user 提问桥 / 下载 / 远程与本机执行 / Office 文档 / SVG 渲染）=====
+            AskUserTool(),
+            DownloadFileTool(),
+            ExecSshTool(),
+            ExecTermuxTool(context),
+            CreateDocxTool(),
+            CreateXlsxTool(),
+            SvgToPngTool(context),
         ),
     )
 }

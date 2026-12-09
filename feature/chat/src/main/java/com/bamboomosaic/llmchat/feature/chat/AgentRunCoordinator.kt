@@ -16,6 +16,7 @@ import com.bamboomosaic.llmchat.core.domain.TokenUsageRepository
 import com.bamboomosaic.llmchat.core.domain.ToolCallInfo
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -32,8 +33,17 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
+
+/** 45 轮：ask_user 待回答提问（挂起中的 Agent 请求用户决策；questionId 防旧答案覆盖新问题）。 */
+data class PendingUserQuestion(
+    val questionId: Long,
+    val prompt: String,
+    val options: List<String>,
+)
 
 data class LiveAgentRun(
     val conversationId: String,
@@ -46,6 +56,8 @@ data class LiveAgentRun(
     val promptTokens: Long,
     val completionTokens: Long,
     val statusSummary: String,
+    /** 45 轮：当前挂起等待用户回答的提问；null = 无。 */
+    val pendingQuestion: PendingUserQuestion? = null,
 )
 
 data class AgentRunCompletion(
@@ -100,6 +112,12 @@ class AgentRunCoordinator @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val jobs = ConcurrentHashMap<String, Job>()
 
+    // 45 轮：ask_user 挂起中枢——key = conversationId，value = (questionId, deferred) 的原子槽
+    // （AtomicReference 保证 stopRun/stopAll/同会话新任务替换与 answerQuestion 的读写不撕裂）
+    private val askDeferreds =
+        ConcurrentHashMap<String, AtomicReference<Pair<Long, CompletableDeferred<String>>?>>()
+    private val askSeq = AtomicLong(0)
+
     private val _activeRuns = MutableStateFlow<Map<String, LiveAgentRun>>(emptyMap())
     val activeRuns: StateFlow<Map<String, LiveAgentRun>> = _activeRuns.asStateFlow()
 
@@ -113,8 +131,57 @@ class AgentRunCoordinator @Inject constructor(
     fun isRunning(conversationId: String): Boolean =
         jobs[conversationId]?.isActive == true || _activeRuns.value.containsKey(conversationId)
 
+    /**
+     * 45 轮：ask_user 挂起中枢。挂起当前会话的 Agent：登记提问并等待用户回答；
+     * 任务被停止 / 被同会话新任务替换时抛 CancellationException（引擎协程走正常取消路径）。
+     */
+    suspend fun askUser(conversationId: String, prompt: String, options: List<String>): String {
+        val deferred = CompletableDeferred<String>()
+        val qid = askSeq.incrementAndGet()
+        val slot = AtomicReference(Pair<Long, CompletableDeferred<String>>(qid, deferred))
+        askDeferreds[conversationId] = slot
+        // 写入 pendingQuestion 状态（立即 publish，让 UI 渲染提问卡片）
+        _activeRuns.update { map ->
+            val cur = map[conversationId] ?: return@update map
+            map + (conversationId to cur.copy(
+                pendingQuestion = PendingUserQuestion(qid, prompt, options),
+                statusSummary = "等待你的回答…",
+            ))
+        }
+        AgentForegroundService.startOrUpdate(appContext, "等待你的回答…", _activeRuns.value.size.coerceAtLeast(1))
+        try {
+            return deferred.await()
+        } finally {
+            askDeferreds.remove(conversationId, slot)
+            // 清除 pendingQuestion（会话运行态已被移除时 update 自然空转）
+            _activeRuns.update { map ->
+                val cur = map[conversationId] ?: return@update map
+                map + (conversationId to cur.copy(
+                    pendingQuestion = null,
+                    statusSummary = "第 ${cur.round} 轮 · 思考中",
+                ))
+            }
+        }
+    }
+
+    /** 45 轮：用户回答提问（questionId 匹配才生效；防止旧问题覆盖新问题）。 */
+    fun answerQuestion(conversationId: String, questionId: Long, answer: String) {
+        askDeferreds[conversationId]?.get()?.let { (qid, deferred) ->
+            if (qid == questionId) deferred.complete(answer)
+        }
+    }
+
+    /** 45 轮：以 CancellationException 完成该会话未回答的提问（无提问时静默）。 */
+    private fun cancelPendingAsk(conversationId: String) {
+        askDeferreds[conversationId]?.get()?.second?.completeExceptionally(
+            CancellationException("任务已停止"),
+        )
+    }
+
     fun startRun(request: AgentBackgroundRequest) {
         val conversationId = request.conversationId
+        // 45 轮：同会话旧任务的未回答提问先以异常完成（挂起的 askUser 立即恢复走取消路径），再取消旧协程
+        cancelPendingAsk(conversationId)
         // 仅取消同一会话的旧任务，允许多个不同会话各自独立后台运行
         jobs[conversationId]?.cancel()
 
@@ -131,6 +198,7 @@ class AgentRunCoordinator @Inject constructor(
                 promptTokens = 0L,
                 completionTokens = 0L,
                 statusSummary = "准备中...",
+                pendingQuestion = null,
             ))
         }
         AgentForegroundService.startOrUpdate(appContext, "准备中...", _activeRuns.value.size)
@@ -183,6 +251,8 @@ class AgentRunCoordinator @Inject constructor(
                 val now = System.currentTimeMillis()
                 if (!force && now - lastPublishAt < LIVE_UPDATE_INTERVAL_MS) return
                 lastPublishAt = now
+                // 45 轮：快照携带当前待回答提问（askUser 与引擎事件同协程顺序执行，读已发布态即可）
+                val pendingQuestion = _activeRuns.value[conversationId]?.pendingQuestion
                 val snapshot = LiveAgentRun(
                     conversationId = conversationId,
                     round = round,
@@ -194,6 +264,7 @@ class AgentRunCoordinator @Inject constructor(
                     promptTokens = promptTokens,
                     completionTokens = completionTokens,
                     statusSummary = statusSummary,
+                    pendingQuestion = pendingQuestion,
                 )
                 _activeRuns.update { map ->
                     if (jobs[conversationId] === currentJob) map + (conversationId to snapshot) else map
@@ -372,6 +443,8 @@ class AgentRunCoordinator @Inject constructor(
                 throw ce
             } finally {
                 withContext(NonCancellable) {
+                    // 45 轮：防泄漏——无论取消/完成/替换，都移除本会话的 ask_user 挂起槽
+                    askDeferreds.remove(conversationId)
                     if (jobs[conversationId] === currentJob) {
                         jobs.remove(conversationId)
                         _activeRuns.update { it - conversationId }
@@ -391,10 +464,15 @@ class AgentRunCoordinator @Inject constructor(
     }
 
     fun stopRun(conversationId: String) {
+        // 45 轮：取消 job 前先把未回答提问以异常完成——挂起中的 askUser 立即恢复并向上传播
+        // CancellationException，引擎协程走正常取消路径（finalizeRun 固化部分产物）
+        cancelPendingAsk(conversationId)
         jobs[conversationId]?.cancel()
     }
 
     fun stopAll() {
+        // 45 轮：遍历所有会话的未回答提问逐一异常完成（弱一致 keySet，并发移除安全）
+        askDeferreds.keys.forEach { cancelPendingAsk(it) }
         jobs.values.forEach { it.cancel() }
     }
 

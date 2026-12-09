@@ -18,8 +18,8 @@ import java.io.File
  * 代码执行工具按第 37 轮约定不做（Android 环境无法稳定安全实现，不占位假实现）。
  */
 
-/** 解析并校验工作区内相对路径；非法时返回错误文本（null = 校验通过）。 */
-private fun resolveInWorkspace(context: ToolContext, rawPath: String): Pair<File, String?> {
+/** 解析并校验工作区内相对路径；非法时返回错误文本（null = 校验通过）。45 轮起开放 internal 供新工具复用。 */
+internal fun resolveInWorkspace(context: ToolContext, rawPath: String): Pair<File, String?> {
     if (context.workspaceRoot.isNullOrBlank()) {
         return File(".") to "未绑定工作区：该会话没有可用的工作区目录，无法进行文件操作。"
     }
@@ -38,7 +38,7 @@ private fun resolveInWorkspace(context: ToolContext, rawPath: String): Pair<File
     return target to null
 }
 
-private fun args(argsJson: String, vararg keys: String): Map<String, String>? = try {
+internal fun args(argsJson: String, vararg keys: String): Map<String, String>? = try {
     val obj = Json.parseToJsonElement(argsJson) as? JsonObject ?: return null
     keys.associateWith { key -> obj[key]?.jsonPrimitive?.content?.trim().orEmpty() }
 } catch (e: Exception) {

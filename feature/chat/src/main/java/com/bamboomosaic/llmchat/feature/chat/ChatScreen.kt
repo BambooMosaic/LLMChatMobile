@@ -1,5 +1,6 @@
 package com.bamboomosaic.llmchat.feature.chat
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -134,6 +135,8 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     var showWorkspacePicker by remember { mutableStateOf(false) }
     // 40 轮：智能体技能多选——超级菜单（模式弹窗内）数据源；技能选择弹窗已移除
     val skillSelection by viewModel.skillSelection.collectAsState()
+    // 45 轮：智能体 ask_user 待回答提问（coordinator 挂起时写入；combine 保证仅当前会话显示）
+    val pendingAgentQuestion by viewModel.pendingAgentQuestion.collectAsState()
 
     // 34 轮：rememberSaveable——旋转/折叠屏展开重建 Activity 时正在输入的文字不再丢失
     var input by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
@@ -227,6 +230,8 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     var showSettings by remember { mutableStateOf(false) }
     var showTokenStats by remember { mutableStateOf(false) }
     var exportTarget by remember { mutableStateOf<String?>(null) }
+    // 智能体「重新生成」防误触：点击后先弹确认，确认才真正执行
+    var pendingAgentRegenerate by remember { mutableStateOf(false) }
 
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -687,7 +692,14 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                             !msg.isStreaming &&
                             index == messages.lastIndex &&
                             messages.lastOrNull()?.role == MessageRole.ASSISTANT,
-                        onRegenerate = viewModel::regenerateLast,
+                        // 智能体会话：重新生成需先确认（整个任务会从头重跑）；普通对话保持直接执行
+                        onRegenerate = {
+                            if (effectiveModeId == com.bamboomosaic.llmchat.core.domain.ModeConfig.AGENT) {
+                                pendingAgentRegenerate = true
+                            } else {
+                                viewModel.regenerateLast()
+                            }
+                        },
                         onCopy = { viewModel.copyMessage(index) },
                         // 31 轮：引用——完整内容不截断，多行逐行加引用前缀，可叠加
                         onQuote = {
@@ -768,6 +780,22 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+            }
+
+            // 45 轮：智能体 ask_user 提问卡片——独立浮层贴在输入栏上方（不动消息列表结构）；
+            // 选项即点即答 + 自由输入兜底；回答后卡片保留片刻，等 pendingQuestion 变 null 自然消失
+            var answeredQuestionId by remember { mutableStateOf(0L) }
+            AnimatedVisibility(visible = pendingAgentQuestion != null) {
+                pendingAgentQuestion?.let { question ->
+                    AgentAskCard(
+                        question = question,
+                        answered = answeredQuestionId == question.questionId,
+                        onAnswer = { answer ->
+                            answeredQuestionId = question.questionId
+                            viewModel.answerAgentQuestion(question.questionId, answer)
+                        },
                     )
                 }
             }
@@ -973,6 +1001,7 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             onToggleAgentSkill = viewModel::toggleAgentSkill,
             onImportAgentSkill = viewModel::importSkill,
             onDeleteAgentSkill = viewModel::deleteImportedSkill,
+            onScheduleAgentTask = { p, t -> viewModel.scheduleAgentTask(p, t) },
             uiLanguage = settings.language,
             roleplayParenRule = settings.roleplayParenRule,
             tokenSavingLevel = settings.tokenSavingLevel,
@@ -1026,6 +1055,7 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             onToggleAgentSkill = viewModel::toggleAgentSkill,
             onImportAgentSkill = viewModel::importSkill,
             onDeleteAgentSkill = viewModel::deleteImportedSkill,
+            onScheduleAgentTask = { p, t -> viewModel.scheduleAgentTask(p, t) },
             uiLanguage = settings.language,
             roleplayParenRule = settings.roleplayParenRule,
             tokenSavingLevel = settings.tokenSavingLevel,
@@ -1130,6 +1160,24 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                 currentModel = currentConfig?.model ?: "",
             )
         }
+    }
+
+    // 智能体「重新生成」确认弹窗：整个智能体任务会从头重跑，防误触
+    if (pendingAgentRegenerate) {
+        GlassAlertDialog(
+            onDismissRequest = { pendingAgentRegenerate = false },
+            title = { Text(s.agentRegenConfirmTitle) },
+            text = { Text(s.agentRegenConfirmBody) },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingAgentRegenerate = false
+                    viewModel.regenerateLast()
+                }) { Text(s.regenerate) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingAgentRegenerate = false }) { Text(s.cancel) }
+            },
+        )
     }
 
     // 会话独立提示词编辑弹窗
@@ -1732,16 +1780,22 @@ private fun AgentToolCallCard(call: com.bamboomosaic.llmchat.core.domain.ToolCal
 @Composable
 private fun AgentStepsTimeline(message: UiMessage) {
     val s = LocalAppStrings.current
-    // 折叠态按 dbId 记忆：流式中（dbId=0）强制展开；落库后 dbId 变化 → 状态重置为默认折叠
-    var collapsedByUser by rememberSaveable(message.dbId) { mutableStateOf(true) }
-    val expanded = message.isStreaming || !collapsedByUser
+    // 45 轮折叠语义（显式化）：流式中强制展开（实时进度）；isStreaming true→false 的完成沿
+    // 自动折叠并清除用户覆盖（确保「运行完自动收起」必然生效）；用户手动展开后保持，按 dbId 记忆
+    var userOverride by rememberSaveable(message.dbId) { mutableStateOf<Boolean?>(null) }
+    var prevStreaming by remember(message.dbId) { mutableStateOf(message.isStreaming) }
+    LaunchedEffect(message.isStreaming) {
+        if (prevStreaming && !message.isStreaming) userOverride = null
+        prevStreaming = message.isStreaming
+    }
+    val expanded = userOverride ?: message.isStreaming
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(4.dp))
-                .clickable { collapsedByUser = !collapsedByUser }
+                .clickable { userOverride = !expanded }
                 .padding(vertical = 2.dp),
         ) {
             Text(
@@ -1758,14 +1812,14 @@ private fun AgentStepsTimeline(message: UiMessage) {
         }
         if (expanded) {
             Spacer(Modifier.height(4.dp))
-            message.steps.forEachIndexed { idx, step ->
-                // 流式中的最后一步 = 正在产生的步骤，自动展开实时显示文本/状态
-                val isLiveStep = message.isStreaming && idx == message.steps.lastIndex
+            message.steps.forEach { step ->
+                // 45 轮：思考步骤一律默认折叠（用户要求——运行中也不展开看思考），可点开回看；
+                // Tool 步走卡片、Report 步保持平铺，实时进度不受影响
                 when (step) {
                     is AgentStep.Thinking -> AgentStepTextBlock(
                         label = s.agentStepThinking,
                         text = step.text,
-                        defaultExpanded = isLiveStep,
+                        defaultExpanded = false,
                     )
                     is AgentStep.Tool -> {
                         // 详情回查消息的 toolCalls（持久化解码时已丢过一次查不到的步，此处再兜底跳过）
@@ -1792,6 +1846,101 @@ private fun AgentStepsTimeline(message: UiMessage) {
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 45 轮：智能体 ask_user 提问卡片——标题 + 问题正文 + 选项胶囊（点击即提交该选项文本）
+ * + 自由输入兜底行（非空校验）。回答后整个交互区替换为「已回答」提示行，
+ * 卡片保留片刻，等 coordinator 清除 pendingQuestion 后随 AnimatedVisibility 自然消失。
+ */
+@Composable
+private fun AgentAskCard(
+    question: PendingUserQuestion,
+    answered: Boolean,
+    onAnswer: (String) -> Unit,
+) {
+    val s = LocalAppStrings.current
+    var askInput by remember(question.questionId) { mutableStateOf("") }
+    // 选项点击高亮（surfaceVariant → primaryContainer）；提交本身无异步态， answered 由外部判断
+    var selectedOption by remember(question.questionId) { mutableStateOf<String?>(null) }
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Text(
+                text = s.agentAskCardTitle,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = question.prompt,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (answered) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = s.agentAskAnswered,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            } else {
+                if (question.options.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    question.options.forEach { option ->
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = if (selectedOption == option) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            border = androidx.compose.foundation.BorderStroke(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp)
+                                .clickable {
+                                    selectedOption = option
+                                    onAnswer(option)
+                                },
+                        ) {
+                            Text(
+                                text = option,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = askInput,
+                        onValueChange = { askInput = it },
+                        placeholder = { Text(s.agentAskInputHint, style = MaterialTheme.typography.bodyMedium) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(20.dp),
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    TextButton(
+                        enabled = askInput.isNotBlank(),
+                        onClick = { onAnswer(askInput) },
+                    ) {
+                        Text(s.agentAskSubmit, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }

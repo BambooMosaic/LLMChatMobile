@@ -39,6 +39,8 @@ dependencies {
     implementation(libs.squareup.okhttp)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
+    // 45 轮：exec_ssh 工具——纯 Java SSH 客户端（密码认证 + exec 通道）
+    implementation("com.jcraft:jsch:0.1.55")
 
     implementation(libs.hilt.android)
     ksp(libs.hilt.android.compiler)

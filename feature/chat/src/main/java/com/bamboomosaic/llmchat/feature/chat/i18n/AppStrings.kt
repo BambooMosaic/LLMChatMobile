@@ -19,6 +19,9 @@ interface AppStrings {
     val inputTokens: String
     val outputTokens: String
     val totalTokens: String
+    val tokenHitRateLabel: String
+    val tokenCardInput: String
+    val tokenCardOutput: String
     val thisRoundFormat: String
     val rename: String
     val renameTitle: String
@@ -125,6 +128,8 @@ interface AppStrings {
     val iKnow: String
     val testNotice: String
     val regenerate: String
+    val agentRegenConfirmTitle: String
+    val agentRegenConfirmBody: String
     val editPrompt: String
     val editPromptHint: String
     val export: String
@@ -388,6 +393,28 @@ interface AppStrings {
     val agentWorkspacePickerTitle: String
     val agentWorkspaceNew: String
     val agentWorkspaceNone: String
+    /** 智能体提问（Ask）卡片：任务中途向用户提问。 */
+    val agentAskCardTitle: String
+    val agentAskSubmit: String
+    val agentAskInputHint: String
+    val agentAskAnswered: String
+    val agentAskWaiting: String
+    /** 定时智能体任务：排定一次性后台执行，到点触发并通知。 */
+    val scheduleTaskTitle: String
+    val scheduleTaskEntry: String
+    val scheduleTaskEntryHint: String
+    val scheduleTaskPromptLabel: String
+    val scheduleTaskTimeLabel: String
+    val scheduleDelay15m: String
+    val scheduleDelay1h: String
+    val scheduleDelayTomorrow8: String
+    /** 自定义延迟分钟数（如「45 分钟后」）。 */
+    val scheduleDelayCustomMin: (Int) -> String
+    /** 排定成功回执（t 为已格式化的执行时间）。 */
+    val scheduleTaskDone: (String) -> String
+    val scheduleTaskFailed: String
+    val scheduleTaskNotifyDone: String
+    val scheduleTaskNotifyFail: String
 
     // ===== 40 轮：工作区存储位置设置（偏好设置 Agent 区块）=====
     /** 「工作区存储位置」行标签。 */
@@ -464,6 +491,9 @@ private val ZhCN = object : AppStrings {
     override val inputTokens = "输入 Token"
     override val outputTokens = "输出 Token"
     override val totalTokens = "总消耗"
+    override val tokenHitRateLabel = "缓存命中率"
+    override val tokenCardInput = "输入"
+    override val tokenCardOutput = "输出"
     override val thisRoundFormat = "本轮消耗：%1\$d Token（输入 %2\$d + 输出 %3\$d）"
     override val rename = "重命名"
     override val renameTitle = "重命名对话"
@@ -549,6 +579,8 @@ private val ZhCN = object : AppStrings {
     override val iKnow = "我已知晓"
     override val testNotice = "LLMChatMobile 1.0 正式版。\n感谢所有测试用户的反馈与支持，祝您使用愉快！"
     override val regenerate = "重新生成"
+    override val agentRegenConfirmTitle = "重新运行智能体任务"
+    override val agentRegenConfirmBody = "重新生成会从头再跑一遍整个智能体任务（多轮模型调用与工具执行），消耗较多 Token 与时间。确定继续吗？"
     override val editPrompt = "编辑提示词"
     override val editPromptHint = "留空则使用全局默认提示词"
     override val export = "导出对话"
@@ -751,6 +783,24 @@ private val ZhCN = object : AppStrings {
     override val agentWorkspacePickerTitle = "选择工作区"
     override val agentWorkspaceNew = "新建工作区"
     override val agentWorkspaceNone = "（尚未创建工作区）"
+    override val agentAskCardTitle = "智能体提问"
+    override val agentAskSubmit = "提交回答"
+    override val agentAskInputHint = "输入你的回答…"
+    override val agentAskAnswered = "已回答，任务继续中…"
+    override val agentAskWaiting = "等待你的回答…"
+    override val scheduleTaskTitle = "定时智能体任务"
+    override val scheduleTaskEntry = "定时任务"
+    override val scheduleTaskEntryHint = "排定一次性智能体任务，到点自动在后台执行"
+    override val scheduleTaskPromptLabel = "任务内容（到点发给智能体的消息）"
+    override val scheduleTaskTimeLabel = "执行时间"
+    override val scheduleDelay15m = "15 分钟后"
+    override val scheduleDelay1h = "1 小时后"
+    override val scheduleDelayTomorrow8 = "明天 8:00"
+    override val scheduleDelayCustomMin: (Int) -> String = { n -> "${n} 分钟后" }
+    override val scheduleTaskDone: (String) -> String = { t -> "已排定定时任务，将于 $t 执行" }
+    override val scheduleTaskFailed = "排定失败："
+    override val scheduleTaskNotifyDone = "定时任务已完成"
+    override val scheduleTaskNotifyFail = "定时任务执行失败"
 
     // ===== 40 轮：工作区存储位置设置 =====
     override val workspaceLocationLabel = "工作区存储位置"
@@ -802,6 +852,9 @@ private val ZhTW = object : AppStrings {
     override val inputTokens = "輸入 Token"
     override val outputTokens = "輸出 Token"
     override val totalTokens = "總消耗"
+    override val tokenHitRateLabel = "快取命中率"
+    override val tokenCardInput = "輸入"
+    override val tokenCardOutput = "輸出"
     override val thisRoundFormat = "本輪消耗：%1\$d Token（輸入 %2\$d + 輸出 %3\$d）"
     override val rename = "重新命名"
     override val renameTitle = "重新命名對話"
@@ -887,6 +940,8 @@ private val ZhTW = object : AppStrings {
     override val iKnow = "我已知曉"
     override val testNotice = "LLMChatMobile 1.0 正式版。\n感謝所有測試用戶的回饋與支持，祝您使用愉快！"
     override val regenerate = "重新生成"
+    override val agentRegenConfirmTitle = "重新執行智能體任務"
+    override val agentRegenConfirmBody = "重新生成會從頭再跑一遍整個智能體任務（多輪模型呼叫與工具執行），消耗較多 Token 與時間。確定繼續嗎？"
     override val editPrompt = "編輯提示詞"
     override val editPromptHint = "留空則使用全域預設提示詞"
     override val export = "匯出對話"
@@ -1089,6 +1144,24 @@ private val ZhTW = object : AppStrings {
     override val agentWorkspacePickerTitle = "選擇工作區"
     override val agentWorkspaceNew = "新建工作區"
     override val agentWorkspaceNone = "（尚未建立工作區）"
+    override val agentAskCardTitle = "智能體提問"
+    override val agentAskSubmit = "提交回答"
+    override val agentAskInputHint = "輸入你的回答…"
+    override val agentAskAnswered = "已回答，任務繼續中…"
+    override val agentAskWaiting = "等待你的回答…"
+    override val scheduleTaskTitle = "定時智能體任務"
+    override val scheduleTaskEntry = "定時任務"
+    override val scheduleTaskEntryHint = "排定一次性智能體任務，到點自動在後台執行"
+    override val scheduleTaskPromptLabel = "任務內容（到點發給智能體的訊息）"
+    override val scheduleTaskTimeLabel = "執行時間"
+    override val scheduleDelay15m = "15 分鐘後"
+    override val scheduleDelay1h = "1 小時後"
+    override val scheduleDelayTomorrow8 = "明天 8:00"
+    override val scheduleDelayCustomMin: (Int) -> String = { n -> "${n} 分鐘後" }
+    override val scheduleTaskDone: (String) -> String = { t -> "已排定定時任務，將於 $t 執行" }
+    override val scheduleTaskFailed = "排定失敗："
+    override val scheduleTaskNotifyDone = "定時任務已完成"
+    override val scheduleTaskNotifyFail = "定時任務執行失敗"
 
     // ===== 40 輪：工作區儲存位置設定 =====
     override val workspaceLocationLabel = "工作區儲存位置"
@@ -1140,6 +1213,9 @@ private val EnUS = object : AppStrings {
     override val inputTokens = "Input tokens"
     override val outputTokens = "Output tokens"
     override val totalTokens = "Total"
+    override val tokenHitRateLabel = "Cache hit rate"
+    override val tokenCardInput = "Input"
+    override val tokenCardOutput = "Output"
     override val thisRoundFormat = "This turn: %1\$d tokens (in %2\$d + out %3\$d)"
     override val rename = "Rename"
     override val renameTitle = "Rename conversation"
@@ -1225,6 +1301,8 @@ private val EnUS = object : AppStrings {
     override val iKnow = "Got it"
     override val testNotice = "LLMChatMobile 1.0 — the first stable release.\nThank you to all beta testers for your feedback and support. Enjoy!"
     override val regenerate = "Regenerate"
+    override val agentRegenConfirmTitle = "Re-run agent task"
+    override val agentRegenConfirmBody = "Regenerating re-runs the entire agent task from scratch (multiple model calls and tool executions), consuming more tokens and time. Continue?"
     override val editPrompt = "Edit prompt"
     override val editPromptHint = "Leave blank to use the global default prompt"
     override val export = "Export"
@@ -1427,6 +1505,24 @@ private val EnUS = object : AppStrings {
     override val agentWorkspacePickerTitle = "Choose workspace"
     override val agentWorkspaceNew = "New workspace"
     override val agentWorkspaceNone = "(no workspace yet)"
+    override val agentAskCardTitle = "Agent question"
+    override val agentAskSubmit = "Submit answer"
+    override val agentAskInputHint = "Type your answer…"
+    override val agentAskAnswered = "Answered; task continuing…"
+    override val agentAskWaiting = "Waiting for your answer…"
+    override val scheduleTaskTitle = "Scheduled agent task"
+    override val scheduleTaskEntry = "Scheduled tasks"
+    override val scheduleTaskEntryHint = "Schedule one-shot agent tasks that run automatically in the background"
+    override val scheduleTaskPromptLabel = "Task (message sent to the agent when due)"
+    override val scheduleTaskTimeLabel = "Run at"
+    override val scheduleDelay15m = "In 15 minutes"
+    override val scheduleDelay1h = "In 1 hour"
+    override val scheduleDelayTomorrow8 = "Tomorrow 8:00"
+    override val scheduleDelayCustomMin: (Int) -> String = { n -> "In $n min" }
+    override val scheduleTaskDone: (String) -> String = { t -> "Task scheduled for $t" }
+    override val scheduleTaskFailed = "Failed to schedule: "
+    override val scheduleTaskNotifyDone = "Scheduled task finished"
+    override val scheduleTaskNotifyFail = "Scheduled task failed"
 
     // ===== Round 40: workspace storage location =====
     override val workspaceLocationLabel = "Workspace storage location"

@@ -42,6 +42,13 @@
             android:name="com.bamboomosaic.llmchat.feature.chat.AgentForegroundService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- 45 轮：WorkManager 改走 MyApplication 的 Configuration.Provider（HiltWorkerFactory），
+             移除默认初始化器防重复初始化 -->
+        <meta-data
+            android:name="androidx.work.impl.WorkManagerInitializer"
+            android:value="androidx.startup"
+            tools:node="remove" />
     </application>
 
 </manifest>

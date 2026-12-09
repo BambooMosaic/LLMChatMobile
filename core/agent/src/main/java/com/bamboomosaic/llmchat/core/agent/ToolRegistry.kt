@@ -1,5 +1,6 @@
 package com.bamboomosaic.llmchat.core.agent
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -31,8 +32,14 @@ class ToolRegistry(private val tools: List<AgentTool>) {
         withContext(Dispatchers.IO) {
             val tool = byName[name]
                 ?: return@withContext ToolExecutionResult(false, "未知工具：$name（可用工具：${byName.keys.joinToString("、")}）")
-            runCatching { tool.execute(argsJson, context) }
-                .getOrElse { ToolExecutionResult(false, "工具执行异常：${it.message ?: it.javaClass.simpleName}") }
+            try {
+                tool.execute(argsJson, context)
+            } catch (ce: CancellationException) {
+                // ask_user 挂起中任务被停止：取消必须向上传播，不得吞成失败结果
+                throw ce
+            } catch (e: Exception) {
+                ToolExecutionResult(false, "工具执行异常：${e.message ?: e.javaClass.simpleName}")
+            }
         }
 
     private companion object {

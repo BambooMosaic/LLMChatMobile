@@ -52,6 +52,10 @@ dependencies {
     implementation(libs.hilt.android)
     ksp(libs.hilt.android.compiler)
     implementation(libs.androidx.hilt.navigation.compose)
+    // 45 轮：定时智能体任务——WorkManager 一次性排程 + @HiltWorker 注入
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
+    implementation("androidx.hilt:hilt-work:1.2.0")
+    ksp("androidx.hilt:hilt-compiler:1.2.0")
     implementation(libs.compose.markdown.m3)
     implementation(libs.compose.markdown.code)
     implementation(libs.kotlinx.coroutines.android)

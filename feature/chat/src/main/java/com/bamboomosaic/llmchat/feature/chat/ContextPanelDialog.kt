@@ -134,6 +134,19 @@ fun ContextPanelDialog(
                     style = MaterialTheme.typography.bodyMedium,
                 )
 
+                // 缓存命中率提示行：仅在有输入 token 且确有缓存命中时展示
+                val hitRate = if (sessionTotals.promptTokens > 0) {
+                    (sessionTotals.cacheHitTokens * 100 / sessionTotals.promptTokens).coerceIn(0L, 100L)
+                } else 0L
+                if (sessionTotals.promptTokens > 0 && sessionTotals.cacheHitTokens > 0) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = s.tokenHitRateLabel + "：" + hitRate + "%",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+
                 Spacer(Modifier.height(20.dp))
                 Button(onClick = onManualCompress, modifier = Modifier.fillMaxWidth()) {
                     Text(s.manualCompressButton)

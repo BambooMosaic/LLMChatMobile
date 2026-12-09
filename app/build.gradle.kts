@@ -25,9 +25,9 @@ android {
         applicationId = "com.bamboomosaic.llmchat"
         minSdk = 24
         targetSdk = 35
-        // 43 轮：自动化 Agent 断链根治（自动续推 / 重新生成路由 / 解除 4096 限制 / edit_file / 轮次上限放宽）+ 未命中输入统计修复
-        versionCode = 45
-        versionName = "1.1.0-snapshot.7"
+        // 45 轮：ask_user 提问 / download_file / exec_ssh / exec_termux / docx / xlsx / svg_to_png / 定时任务 / 研究员报告技能
+        versionCode = 46
+        versionName = "1.1.0-snapshot.8"
     }
 
     compileOptions {
@@ -95,4 +95,9 @@ dependencies {
 
     implementation(libs.hilt.android)
     ksp(libs.hilt.android.compiler)
+
+    // 45 轮：MyApplication 实现 WorkManager Configuration.Provider（注入 HiltWorkerFactory）；
+    // feature/chat 里是 implementation 依赖，不会传递，这里需自行声明
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
+    implementation("androidx.hilt:hilt-work:1.2.0")
 }
