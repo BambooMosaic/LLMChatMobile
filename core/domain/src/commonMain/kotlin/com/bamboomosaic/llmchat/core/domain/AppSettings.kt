@@ -304,6 +304,13 @@ interface SettingsRepository {
     /** 写会话绑定的多选技能列表（空列表 = 清除该会话技能选择）。 */
     suspend fun setAgentSkillsFor(conversationId: String, ids: List<String>)
 
+    // ===== 45 轮：SSH 预置主机（「执行环境」设置页；exec_ssh 工具数据源）=====
+    /** SSH 预置主机列表（读出为明文；密码在存储层按实现决定加密）。 */
+    fun observeSshHosts(): kotlinx.coroutines.flow.Flow<List<SshHostConfig>>
+
+    /** 覆盖保存 SSH 预置主机列表。 */
+    suspend fun setSshHosts(hosts: List<SshHostConfig>)
+
     /** 28 轮：会话草稿（空串清除）。 */
     suspend fun setDraft(conversationId: String, text: String)
 

@@ -281,7 +281,12 @@ class AgentEngine @Inject constructor(
                 val result = toolRegistry.execute(
                     call.name,
                     call.argumentsJson,
-                    ToolContext(workspaceRoot = params.workspaceRoot, sessionId = params.sessionId, askUser = params.onAskUser),
+                    ToolContext(
+                        workspaceRoot = params.workspaceRoot,
+                        sessionId = params.sessionId,
+                        askUser = params.onAskUser,
+                        sshHosts = params.sshHosts,
+                    ),
                 )
                 val trimmedResult = result.output.take(MAX_TOOL_RESULT_CHARS)
                 val info = ToolCallInfo(
@@ -452,7 +457,7 @@ class AgentEngine @Inject constructor(
             "svg_to_png（把工作区 SVG 渲染成 PNG 图片）、" +
             "ask_user（任务遇到歧义/信息不足/需要用户决策时，暂停并向用户提问，等回答后继续；也可在长等待场景用于卡点确认）、" +
             "run_code（在工作区 JavaScript 沙箱中执行代码，返回 console 输出）、" +
-            "create_file / write_file / edit_file（精准局部替换已有文件，修改大文件优先使用） / read_file / list_files / delete_file（工作区文件操作，只能访问当前工作区）。" +
+            "create_file / write_file / edit_file（精准局部替换已有文件，修改大文件优先使用） / read_file / list_files / delete_file / search_files（工作区全文/文件名搜索，写大项目前先搜再改）（工作区文件操作，只能访问当前工作区）。" +
             "规则：写代码/开发类任务必须把文件真实写入工作区（write_file/create_file/edit_file），不要只贴在回答里；" +
             "生成简单图像：直接用 write_file/create_file 写 .svg 矢量图文件（可用 svg_to_png 转 PNG），不要尝试生成照片级图像；" +
             "写完代码后必须用 run_code 验证核心逻辑（非 JavaScript 语言先翻译成等价 JS 验证算法），" +

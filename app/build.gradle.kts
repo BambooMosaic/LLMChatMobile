@@ -25,9 +25,9 @@ android {
         applicationId = "com.bamboomosaic.llmchat"
         minSdk = 24
         targetSdk = 35
-        // 45 轮：ask_user 提问 / download_file / exec_ssh / exec_termux / docx / xlsx / svg_to_png / 定时任务 / 研究员报告技能
-        versionCode = 46
-        versionName = "1.1.0-snapshot.8"
+        // 46 轮：search_files 工具（18 工具）+ exec_ssh alias 预置主机 + 执行环境设置页（Termux 向导/SSH 主机管理）
+        versionCode = 47
+        versionName = "1.1.0-snapshot.9"
     }
 
     compileOptions {

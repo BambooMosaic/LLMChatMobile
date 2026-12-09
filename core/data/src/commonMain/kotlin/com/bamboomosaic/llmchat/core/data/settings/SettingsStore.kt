@@ -10,13 +10,18 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.bamboomosaic.llmchat.core.data.ApiKeyCrypto
 import com.bamboomosaic.llmchat.core.domain.AppLanguage
 import com.bamboomosaic.llmchat.core.domain.AppSettings
 import com.bamboomosaic.llmchat.core.domain.SettingsRepository
+import com.bamboomosaic.llmchat.core.domain.SshHostConfig
 import com.bamboomosaic.llmchat.core.domain.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
 
 /**
  * 系统是否深色模式（桌面端第 2 轮抽象）。
@@ -83,6 +88,8 @@ class SettingsStore(
     private val agentSkillKey = stringPreferencesKey("agent_skill")
     // 40 轮：智能体技能多选——agent_skills / agent_skills_conv_<id>，值为逗号连接的技能 id 列表
     private val agentSkillsKey = stringPreferencesKey("agent_skills")
+    // 45 轮：SSH 预置主机列表（JSON 数组；密码经 ApiKeyCrypto 加密后入 JSON，Android = Keystore AES-GCM）
+    private val sshHostsKey = stringPreferencesKey("ssh_hosts_json")
 
     override fun observeSettings(): Flow<AppSettings> = dataStore.data.map { prefs ->
         val language = AppLanguage.fromTag(prefs[languageKey])
@@ -417,6 +424,66 @@ class SettingsStore(
         }
     }
 
+    // ===== 45 轮：SSH 预置主机（列表 JSON 存 stringPreferencesKey；密码复用 ApiKeyCrypto 加密）=====
+
+    /** SshHostConfig 的 JSON DTO（core/domain 是纯 Kotlin 无序列化插件，DTO 收敛在此，模式同 ToolCallDto）。 */
+    @Serializable
+    private data class SshHostDto(
+        val id: String,
+        val alias: String,
+        val host: String,
+        val port: Int = 22,
+        val username: String,
+        val password: String = "",
+        val isDefault: Boolean = false,
+    )
+
+    private val sshHostsJson = Json { ignoreUnknownKeys = true }
+
+    /** SSH 主机密码加密决策：复用 [ApiKeyCrypto]（Android = AES-256/GCM + Keystore 不可导出密钥，
+     *  桌面端为恒等明文——与 API Key 存储现状一致）；密文带 "enc:v1:" 前缀，历史明文平滑兼容。
+     *  Keystore 被清后解密返回空串，用户需在设置页重填密码（与 API Key 同策略）。 */
+
+    override fun observeSshHosts(): Flow<List<SshHostConfig>> = dataStore.data.map { prefs ->
+        prefs[sshHostsKey]
+            ?.let { stored ->
+                runCatching {
+                    sshHostsJson.decodeFromString(ListSerializer(SshHostDto.serializer()), stored)
+                }.getOrNull()
+            }
+            ?.map {
+                SshHostConfig(
+                    id = it.id,
+                    alias = it.alias,
+                    host = it.host,
+                    port = it.port,
+                    username = it.username,
+                    password = ApiKeyCrypto.decrypt(it.password),
+                    isDefault = it.isDefault,
+                )
+            }
+            ?: emptyList()
+    }
+
+    override suspend fun setSshHosts(hosts: List<SshHostConfig>) {
+        dataStore.edit { prefs ->
+            prefs[sshHostsKey] = sshHostsJson.encodeToString(
+                ListSerializer(SshHostDto.serializer()),
+                hosts.map {
+                    SshHostDto(
+                        id = it.id,
+                        alias = it.alias,
+                        host = it.host,
+                        port = it.port,
+                        username = it.username,
+                        password = ApiKeyCrypto.encrypt(it.password),
+                        isDefault = it.isDefault,
+                    )
+                },
+            )
+        }
+    }
+
     /** 28 轮：会话草稿（空串 = 清除键）。 */
     override suspend fun setDraft(conversationId: String, text: String) {
         dataStore.edit { prefs ->
@@ -514,11 +581,17 @@ class SettingsStore(
     /** 备份导出：全部设置键编码为字符串映射（"b:/i:/f:/l:/d:/s:" 类型前缀 + 值）。
      *  34 轮：排除 legacy `api_key`（29 轮已迁入配置表但旧键一直残留 DataStore，
      *  原样导出会把明文密钥写进备份 JSON，违背"API Key 不导出"约定）与 `draft_`
-     *  前缀键（会话草稿属本机运行态，跨设备无意义）。 */
+     *  前缀键（会话草稿属本机运行态，跨设备无意义）。
+     *  45 轮：排除 `ssh_hosts_json`（桌面端密码为明文，导出即泄漏；Android 密文绑 Keystore
+     *  跨设备不可解，导入只会得到空密码，导出无意义）。 */
     suspend fun backupSettings(): Map<String, String> {
         val prefs = dataStore.data.first()
         return prefs.asMap().entries
-            .filter { it.key.name != apiKeyKey.name && !it.key.name.startsWith("draft_") }
+            .filter {
+                it.key.name != apiKeyKey.name &&
+                    it.key.name != sshHostsKey.name &&
+                    !it.key.name.startsWith("draft_")
+            }
             .associate { (key, value) ->
                 key.name to when (value) {
                     is Boolean -> "b:$value"

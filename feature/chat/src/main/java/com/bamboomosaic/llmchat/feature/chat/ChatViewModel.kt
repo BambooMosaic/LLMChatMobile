@@ -1549,6 +1549,12 @@ class ChatViewModel @Inject constructor(
                         skillNames = skillNames,
                         skillPrompts = skillPrompts,
                         allowedTools = allowedTools,
+                        // 45 轮：SSH 主机表（exec_ssh 别名查表；读出即明文）
+                        sshHosts = settingsRepository.observeSshHosts().first().associate {
+                            it.alias to com.bamboomosaic.llmchat.core.agent.SshHostCredential(
+                                it.host, it.port, it.username, it.password,
+                            )
+                        },
                         // 45 轮：ask_user 工具回调 → coordinator 挂起中枢（UI 提问卡片回答后继续）
                         onAskUser = { prompt, options -> agentCoordinator.askUser(conversationId, prompt, options) },
                     ),
@@ -2879,6 +2885,92 @@ class ChatViewModel @Inject constructor(
     /** 27 轮修正：自动朗读开关。 */
     fun setTtsAutoRead(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setTtsAutoRead(enabled) }
+    }
+
+    // ===== 45 轮：执行环境（SSH 主机管理 + Termux/SSH 连通性测试）=====
+
+    /** SSH 主机列表（读出即明文；exec_ssh 别名查表与设置页管理共用）。 */
+    val sshHosts: StateFlow<List<com.bamboomosaic.llmchat.core.domain.SshHostConfig>> =
+        settingsRepository.observeSshHosts()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** 保存（新增或更新）一台 SSH 主机；isDefault=true 时清掉其他主机默认标记，列表为空时第一台自动成默认。 */
+    fun saveSshHost(host: com.bamboomosaic.llmchat.core.domain.SshHostConfig) {
+        viewModelScope.launch {
+            val list = settingsRepository.observeSshHosts().first().toMutableList()
+            val idx = list.indexOfFirst { it.id == host.id }
+            var newHost = host
+            if (host.isDefault) list.replaceAll { it.copy(isDefault = false) }
+            if (idx >= 0) {
+                list[idx] = newHost
+            } else {
+                if (list.isEmpty()) newHost = newHost.copy(isDefault = true)
+                list.add(newHost)
+            }
+            settingsRepository.setSshHosts(list)
+            val s = com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.value.language)
+            _backupEvent.value = s.sshHostSaved(host.alias)
+        }
+    }
+
+    /** 删除一台 SSH 主机（免二次确认；删默认主机后剩余主机均不再默认）。 */
+    fun deleteSshHost(id: String) {
+        viewModelScope.launch {
+            settingsRepository.setSshHosts(
+                settingsRepository.observeSshHosts().first().filterNot { it.id == id },
+            )
+        }
+    }
+
+    /** 执行环境连通性测试回执（Termux / SSH 共用一个槽位，页面按最后触发对象回显；页面打开期间不清空）。 */
+    private val _execEnvTestResult = MutableStateFlow<String?>(null)
+    val execEnvTestResult: StateFlow<String?> = _execEnvTestResult.asStateFlow()
+
+    /** 本机 Termux 连通性测试：经 RUN_COMMAND 跑一条 echo 验证整条链路。 */
+    fun testTermux() {
+        val s = com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.value.language)
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                com.bamboomosaic.llmchat.core.agent.tools.ExecTermuxTool(appContext).execute(
+                    """{"command":"echo llmchat_ok"}""",
+                    com.bamboomosaic.llmchat.core.agent.ToolContext(
+                        workspaceRoot = null,
+                        sessionId = "exec_env_test",
+                    ),
+                )
+            }.getOrNull()
+            _execEnvTestResult.value = when {
+                result == null -> s.sshTestFailed + "unexpected error"
+                result.success -> s.sshTestOk
+                else -> s.sshTestFailed + result.output
+            }
+        }
+    }
+
+    /** SSH 主机连通性测试（连接/认证握手，不执行命令）。 */
+    fun testSshHost(host: com.bamboomosaic.llmchat.core.domain.SshHostConfig) {
+        val s = com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.value.language)
+        viewModelScope.launch(Dispatchers.IO) {
+            val (ok, msg) = com.bamboomosaic.llmchat.core.agent.tools.SshProbe.probe(
+                host = host.host,
+                port = host.port,
+                username = host.username,
+                password = host.password,
+            )
+            _execEnvTestResult.value = if (ok) s.sshTestOk else s.sshTestFailed + msg
+        }
+    }
+
+    /** 拉起本机 Termux 应用（未安装或拉起失败均静默）。 */
+    fun openTermux() {
+        viewModelScope.launch {
+            runCatching {
+                appContext.packageManager.getLaunchIntentForPackage("com.termux")?.let { intent ->
+                    intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    appContext.startActivity(intent)
+                }
+            }
+        }
     }
 
     // ===== 29 轮：一键导出 / 导入全量数据 =====

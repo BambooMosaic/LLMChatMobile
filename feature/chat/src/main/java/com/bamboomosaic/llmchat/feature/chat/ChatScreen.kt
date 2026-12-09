@@ -409,6 +409,13 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
         }
     }
 
+    // ===== 45 轮：执行环境（SSH 主机管理 + Termux 开通测试）=====
+    val sshHosts by viewModel.sshHosts.collectAsState()
+    val execEnvTestResult by viewModel.execEnvTestResult.collectAsState()
+    val termuxInstalled = remember {
+        runCatching { screenContext.packageManager.getPackageInfo("com.termux", 0) }.isSuccess
+    }
+
     // 27 轮：会话流程图面板
     var showFlowPanel by remember { mutableStateOf(false) }
 
@@ -919,6 +926,15 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             onImportWorkspace = {
                 importWorkspaceLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
             },
+            // 45 轮：执行环境（Termux 开通 + SSH 主机管理）
+            termuxInstalled = termuxInstalled,
+            sshHosts = sshHosts,
+            execEnvTestResult = execEnvTestResult,
+            onSaveSshHost = viewModel::saveSshHost,
+            onDeleteSshHost = viewModel::deleteSshHost,
+            onTestSshHost = viewModel::testSshHost,
+            onOpenTermux = viewModel::openTermux,
+            onTestTermux = viewModel::testTermux,
             onDownloadLatest = viewModel::downloadLatestApk,
             onSetColorPreset = viewModel::setColorPreset,
             onSetFollowSystemTheme = viewModel::setFollowSystemTheme,

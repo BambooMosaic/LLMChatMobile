@@ -15,6 +15,7 @@ import com.bamboomosaic.llmchat.core.agent.tools.ExecTermuxTool
 import com.bamboomosaic.llmchat.core.agent.tools.ListFilesTool
 import com.bamboomosaic.llmchat.core.agent.tools.ReadFileTool
 import com.bamboomosaic.llmchat.core.agent.tools.RunCodeTool
+import com.bamboomosaic.llmchat.core.agent.tools.SearchTool
 import com.bamboomosaic.llmchat.core.agent.tools.SvgToPngTool
 import com.bamboomosaic.llmchat.core.agent.tools.WebReadTool
 import com.bamboomosaic.llmchat.core.agent.tools.WebSearchTool
@@ -57,6 +58,8 @@ object AgentModule {
             ReadFileTool(),
             ListFilesTool(),
             DeleteFileTool(),
+            // snapshot.9 轮：工作区全文/文件名搜索（写大项目先搜再改）
+            SearchTool(),
             // ===== 45 轮：新增 7 工具（ask_user 提问桥 / 下载 / 远程与本机执行 / Office 文档 / SVG 渲染）=====
             AskUserTool(),
             DownloadFileTool(),

@@ -25,6 +25,8 @@ import javax.inject.Inject
  * exec_termux：通过 Termux RUN_COMMAND 服务在本机 Termux 环境执行真实 Linux 命令，
  * 输出经 /sdcard 桥文件轮询回收（Termux 无法直接写本应用私有目录）。
  * 两者全部失败路径都返回 success=false + 原因/引导，不抛异常。
+ * snapshot.9 轮：exec_ssh 支持 alias 引用应用内「执行环境」预置主机（ToolContext.sshHosts，免传密码）；
+ * 连接核心抽成 SshProbe（exec=连接并执行 / probe=只测连通）供工具与设置页「测试连接」共用。
  */
 
 /** 解析 JSON 对象参数；非法 JSON / 非对象返回 null。 */
@@ -40,36 +42,35 @@ private fun JsonObject.scalar(key: String): String = (this[key] as? JsonPrimitiv
 
 // ==================== exec_ssh ====================
 
-/** SSH 远程执行（JSch，密码认证）。 */
-class ExecSshTool : AgentTool {
+/**
+ * SSH 连接核心（连接并执行命令 / 只测连通），供 exec_ssh 工具与设置页「测试连接」共用。
+ * 非挂起实现：JSch 本身即阻塞式 API，工具执行运行在 Dispatchers.IO（ToolRegistry），
+ * 轮询等待用 Thread.sleep；设置页调用方自行放在协程/IO 线程即可。
+ */
+object SshProbe {
 
-    override val name = "exec_ssh"
+    const val DEFAULT_TIMEOUT_SEC = 30
+    const val MAX_TIMEOUT_SEC = 120
+    const val MAX_OUTPUT_CHARS = 8000
+    const val POLL_INTERVAL_MS = 200L
 
-    override val description =
-        "通过 SSH 连接远程电脑/服务器并执行 shell 命令，返回合并后的 stdout/stderr 与退出码。" +
-            "当前仅支持密码认证；适合操作用户的其他机器（构建、部署、查日志、远程运维等）。"
-
-    override val parametersJson =
-        """{"type":"object","properties":{"host":{"type":"string","description":"SSH 主机地址（IP 或域名）"},"port":{"type":"string","description":"可选：端口，默认 22"},"username":{"type":"string","description":"SSH 用户名"},"password":{"type":"string","description":"SSH 密码（当前仅支持密码认证）"},"command":{"type":"string","description":"要在远程主机上执行的命令行"},"timeout_sec":{"type":"string","description":"可选：连接与执行超时秒数，1~120，默认 30"}},"required":["host","username","password","command"]}"""
-
-    override suspend fun execute(argsJson: String, context: ToolContext): ToolExecutionResult {
-        val obj = parseArgs(argsJson)
-            ?: return ToolExecutionResult(false, "参数解析失败，需要 host、username、password、command")
-        val host = obj.scalar("host")
-        val username = obj.scalar("username")
-        val password = obj.scalar("password")
-        val command = obj.scalar("command")
-        if (host.isEmpty() || username.isEmpty() || password.isEmpty() || command.isEmpty()) {
-            return ToolExecutionResult(false, "参数缺失：host、username、password、command 均为必填（port/timeout_sec 可选）")
-        }
-        val port = obj.scalar("port").toIntOrNull()?.takeIf { it in 1..65535 } ?: 22
-        val timeoutSec = obj.scalar("timeout_sec").toIntOrNull()?.coerceIn(1, MAX_TIMEOUT_SEC) ?: DEFAULT_TIMEOUT_SEC
+    /**
+     * 连接并执行命令。返回 (exit==0 且通道正常关闭, "[exit=N] 输出" 文本)；
+     * 失败路径返回 (false, 原因文本)，不抛异常。
+     */
+    fun exec(
+        host: String,
+        port: Int,
+        username: String,
+        password: String,
+        command: String,
+        timeoutSec: Int,
+    ): Pair<Boolean, String> {
         val timeoutMs = timeoutSec * 1000
-
         val session: Session = try {
             JSch().getSession(username, host, port)
         } catch (e: Exception) {
-            return ToolExecutionResult(false, "SSH 会话创建失败：${e.message ?: e.javaClass.simpleName}")
+            return false to "SSH 会话创建失败：${e.message ?: e.javaClass.simpleName}"
         }
         var channel: ChannelExec? = null
         try {
@@ -78,40 +79,109 @@ class ExecSshTool : AgentTool {
             session.setConfig("StrictHostKeyChecking", "no")
             session.connect(timeoutMs)
             channel = session.openChannel("exec") as? ChannelExec
-                ?: return ToolExecutionResult(false, "无法打开 SSH exec 通道")
+                ?: return false to "无法打开 SSH exec 通道"
             channel.setCommand(command)
             val stdout = ByteArrayOutputStream()
             val stderr = ByteArrayOutputStream()
             channel.setOutputStream(stdout)
             channel.setErrStream(stderr)
             channel.connect(timeoutMs)
-            // 等通道关闭或超时（工具运行在 Dispatchers.IO，delay 挂起不占线程）
+            // 等通道关闭或超时（调用方在 IO 线程，阻塞等待即可）
             val deadline = System.currentTimeMillis() + timeoutMs
             while (!channel.isClosed && System.currentTimeMillis() < deadline) {
-                delay(POLL_INTERVAL_MS)
+                Thread.sleep(POLL_INTERVAL_MS)
             }
             val exit = if (channel.isClosed) channel.exitStatus else -1
             val combined = (stdout.toString("UTF-8") + stderr.toString("UTF-8")).trim()
             val output = if (combined.isEmpty()) "（无输出）" else combined.take(MAX_OUTPUT_CHARS)
             val text = "[exit=$exit]\n$output" + if (!channel.isClosed) "\n（等待超时，以上为已捕获的部分输出）" else ""
-            return if (exit == 0 && channel.isClosed) {
-                ToolExecutionResult(true, text)
-            } else {
-                ToolExecutionResult(false, text)
-            }
+            return (exit == 0 && channel.isClosed) to text
         } catch (e: Exception) {
-            return ToolExecutionResult(false, "SSH 执行失败：${e.message ?: e.javaClass.simpleName}")
+            return false to "SSH 执行失败：${e.message ?: e.javaClass.simpleName}"
         } finally {
             runCatching { channel?.disconnect() }
             runCatching { session.disconnect() }
         }
     }
 
-    private companion object {
-        const val DEFAULT_TIMEOUT_SEC = 30
-        const val MAX_TIMEOUT_SEC = 120
-        const val MAX_OUTPUT_CHARS = 8000
-        const val POLL_INTERVAL_MS = 200L
+    /** 只连接验证：connect 成功即断开。返回 (是否成功, ok 文本/失败原因)，不抛异常。 */
+    fun probe(
+        host: String,
+        port: Int,
+        username: String,
+        password: String,
+        timeoutMs: Int = 8000,
+    ): Pair<Boolean, String> {
+        val session: Session = try {
+            JSch().getSession(username, host, port)
+        } catch (e: Exception) {
+            return false to "SSH 会话创建失败：${e.message ?: e.javaClass.simpleName}"
+        }
+        return try {
+            session.setPassword(password)
+            session.setConfig("StrictHostKeyChecking", "no")
+            session.connect(timeoutMs)
+            true to "连接成功：${session.host}:${session.port}（${session.userName}）"
+        } catch (e: Exception) {
+            false to "连接失败：${e.message ?: e.javaClass.simpleName}"
+        } finally {
+            runCatching { session.disconnect() }
+        }
+    }
+}
+
+/** SSH 远程执行（JSch，密码认证）。支持 alias 引用应用内「执行环境」预置主机（免传密码）。 */
+class ExecSshTool : AgentTool {
+
+    override val name = "exec_ssh"
+
+    override val description =
+        "通过 SSH 连接远程电脑/服务器并执行 shell 命令，返回合并后的 stdout/stderr 与退出码。" +
+            "当前仅支持密码认证；连接参数可用 alias 引用应用内「执行环境」保存的 SSH 主机（免传密码），" +
+            "或显式传 host/username/password，二者二选一；适合操作用户的其他机器（构建、部署、查日志、远程运维等）。"
+
+    override val parametersJson =
+        """{"type":"object","properties":{"alias":{"type":"string","description":"使用应用内「执行环境」保存的 SSH 主机（免传 host/username/password）；提供时忽略显式连接参数"},"host":{"type":"string","description":"SSH 主机地址（IP 或域名）；alias 与显式参数二选一"},"port":{"type":"string","description":"可选：端口，默认 22（仅显式连接时生效，alias 主机使用保存的端口）"},"username":{"type":"string","description":"SSH 用户名；alias 与显式参数二选一"},"password":{"type":"string","description":"SSH 密码（当前仅支持密码认证）；alias 与显式参数二选一"},"command":{"type":"string","description":"要在远程主机上执行的命令行"},"timeout_sec":{"type":"string","description":"可选：连接与执行超时秒数，1~120，默认 30"}},"required":["command"]}"""
+
+    override suspend fun execute(argsJson: String, context: ToolContext): ToolExecutionResult {
+        val obj = parseArgs(argsJson)
+            ?: return ToolExecutionResult(false, "参数解析失败，需要 command（连接参数用 alias 或显式 host/username/password 二选一）")
+        val command = obj.scalar("command")
+        if (command.isEmpty()) {
+            return ToolExecutionResult(false, "缺少 command：请提供要在远程主机上执行的命令行")
+        }
+        val alias = obj.scalar("alias")
+        val timeoutSec = obj.scalar("timeout_sec").toIntOrNull()?.coerceIn(1, SshProbe.MAX_TIMEOUT_SEC) ?: SshProbe.DEFAULT_TIMEOUT_SEC
+
+        val host: String
+        val port: Int
+        val username: String
+        val password: String
+        if (alias.isNotEmpty()) {
+            val credential = context.sshHosts[alias]
+                ?: return ToolExecutionResult(
+                    false,
+                    "未找到 SSH 主机「$alias」（可用：${context.sshHosts.keys.joinToString("、").ifEmpty { "无，请在设置 → 偏好设置 → 执行环境 添加" }}）",
+                )
+            // alias 命中：host/port/username/password 全部取自预置凭据，忽略显式连接参数
+            host = credential.host
+            port = credential.port
+            username = credential.username
+            password = credential.password
+        } else {
+            host = obj.scalar("host")
+            username = obj.scalar("username")
+            password = obj.scalar("password")
+            if (host.isEmpty() || username.isEmpty() || password.isEmpty()) {
+                return ToolExecutionResult(
+                    false,
+                    "参数缺失：连接参数请二选一——alias（应用内「执行环境」已保存的主机）或显式 host + username + password",
+                )
+            }
+            port = obj.scalar("port").toIntOrNull()?.takeIf { it in 1..65535 } ?: 22
+        }
+        val (ok, text) = SshProbe.exec(host, port, username, password, command, timeoutSec)
+        return ToolExecutionResult(ok, text)
     }
 }
 

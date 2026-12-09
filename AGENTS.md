@@ -9,10 +9,10 @@
 - 子 Agent 规格里的行号可能有偏移——按内容定位而非盲跟行号（多次实测）。
 - 模拟器 e2e 也派子 Agent 做（费上下文）：规格里写清 adb 命令、坐标技巧、截图路径。
 
-## 当前版本线（45 轮完成后）
-- **移动端**：1.1.0-snapshot.8（versionCode 46）已发布 prerelease；稳定通道仍 1.0.0
+## 当前版本线（46 轮完成后）
+- **移动端**：1.1.0-snapshot.9（versionCode 47）已发布 prerelease；稳定通道仍 1.0.0
 - **桌面端**：Desktop beta0.1.0 已发布 prerelease（tag desktop-beta0.1.0，首个桌面 GH release）
-- 手机 f5673eee（22021211RC / munch）已无线覆盖安装 snapshot.8 终版（versionCode 46）
+- 手机 f5673eee（22021211RC / munch）已无线覆盖安装 snapshot.9 终版（versionCode 47）
 
 ## 架构关键决策（防止遗忘）
 - 31 轮起 release 启用 R8 + 资源收缩，正式包 ~2.1~2.3MB 正常（1.0.0 = 2.13MB，ss7 = 2.3MB）
@@ -40,6 +40,7 @@
 - 43 轮：自动化 Agent 断链根治——AgentEngine 接住 `SseEvent.Finished(length)` 截断与过渡预告空承诺自动续推（最多连续 3 次，调工具即清零）+ `AGENT_PREAMBLE` 未完成一步绝不输出最终结果硬规则；`regenerateLast`/`editAndResend` 补齐 Agent 路由；解除普通聊天默认 4096 `maxTokens` 限制；新增 `edit_file`（CODER/ORGANIZER 白名单同步开放）；写/删操作清空只读去重缓存；默认轮次 15→25（上限 100）、Token 预算 15 万→50 万；上下文/Token 统计 UI 输入项扣除 `cacheHitTokens` 对齐账单
 - 44 轮：Agent 切对话/切后台/锁屏持续运行（`AgentRunCoordinator` 应用级按会话隔离 + `AgentForegroundService` `dataSync` 前台保活 + 30min `PARTIAL_WAKE_LOCK` + 侧边栏运行中主色圆点）；新增「设置 → 偏好设置 → 工作区管理」三级菜单（`WorkspaceFileManager` + `WorkspaceManagePage`：全文件列表/只读预览+复制/克隆/导出 zip/导入 zip 含 Zip Slip & Zip Bomb 防护与单顶层去壳/二次确认删除）；共 28 个 JVM 单元测试（`AgentEngineTest` 16 + `WorkspaceFileManagerTest` 12）
 - 45 轮：智能体工具 10 → **17**——新增 ask_user（提问桥 `ToolContext.askUser` + Coordinator `CompletableDeferred` 挂起/`answerQuestion` 恢复，ChatScreen 提问卡片选项即点即答+输入兜底）/ download_file（50MB 上限+协议门禁）/ exec_ssh（JSch 密码认证）/ exec_termux（RUN_COMMAND Intent + /sdcard 桥文件轮询）/ create_docx + create_xlsx（纯 Kotlin OOXML）/ svg_to_png（WebView 渲染）；新增 RESEARCH_MD 研究员报告技能；ask_user 挂起不消耗 token、切会话保留、停止即取消；MUTATING_TOOLS 扩至全部 7 个新工具（副作用类不入只读缓存）；**定时任务**：`AgentScheduleManager`（WorkManager 唯一任务名 REPLACE）+ `AgentRunWorker`（静态桥 AgentWorkerDeps 取依赖）+ 智能体面板「定时任务 ›」三档时间；折叠语义显式化：思考步骤永远默认折叠、步骤时间线完成沿（isStreaming true→false）自动收起并清用户覆盖；上下文统计加缓存命中率行；统计卡片标签简化「输入/输出」；智能体重新生成加确认弹窗（GlassAlertDialog）；单测 37（AgentEngine 16 + OfficeTools 9 + WorkspaceFileManager 12）
+- 46 轮：工具 17 → **18**——新增 `search_files`（content/filename 双模式 + regex + 大小写开关 + max_results 50/200 + 跳过 .git/node_modules 等目录与二进制/大文件，零匹配 success=true 引导调整）；**exec_ssh 支持 alias 查表免传密码**（`ToolContext.sshHosts` + `AgentRunParams.sshHosts`，VM 每次 Agent 运行注入解密后的主机表，required 收敛为仅 command）；**SSH 主机持久化**（`SshHostConfig` domain 模型 + SettingsRepository observeSshHosts/setSshHosts + DataStore JSON，密码复用通用 `ApiKeyCrypto` Keystore 加密且排除备份导出）；**设置 → 偏好设置 → 「执行环境」三级页**（`ExecEnvPage`：Termux 状态卡/开通三步/打开应用/发送测试命令 + SSH 主机增删改/设为默认/测试连接 `SshProbe.probe`）；单测 48（+SearchToolTest 11）
 
 ## 发布约定
 - 移动端：tag=裸版本号（如 1.1.0-snapshot.7）；资产 LLMChat_<版本>_android_release.apk
@@ -76,8 +77,10 @@
   默认反射工厂，e2e 两轮实锤）——Worker 依赖一律走静态桥（`AgentWorkerDeps` + `AgentWorkerDepsRegistrar`
   由 MyApplication @Inject 注册）；AgentRunWorker 构造现为标准 (Context, WorkerParameters) 双保险。
 - 定时任务端到端验证只能真等时钟（排 15 分钟档纯等待，装包/杀进程会清 JobScheduler 任务）。
+- 46 轮：SSH 密码存储复用通用 `ApiKeyCrypto`（字符串级 Keystore 加解密，enc:v1: 前缀兼容明文），
+  SettingsStore 读写时加解密、repository 读出即明文；ssh_hosts_json 已排除备份导出（同 API Key 约定）。
 
 ## 下一轮计划（用户指定）
-- 已完成：ask_user / download_file / exec_ssh / exec_termux / docx / xlsx / svg_to_png / 定时任务 / 研究员报告（45 轮，snapshot.8）
-- 待办：exec_termux/exec_ssh 真机实测（需装 Termux / SSH 主机）；看守任务周期化演进；
-  Office 样式增强；SVG 进阶（Canvas API 出 PNG）；1.1.0 正式版整合发布评估
+- 47 轮起：**优化 + 修 BUG 专项**（用户指定方向）；exec_termux/exec_ssh 待用户真机开通后实测
+  （Termux 安装 + termux-setup-storage + 允许外部应用；SSH 任一可达主机），「执行环境」页已备好
+  状态检测与测试连接；候选增强：SSH 免密钥认证、看守任务周期化、1.1.0 正式版整合评估

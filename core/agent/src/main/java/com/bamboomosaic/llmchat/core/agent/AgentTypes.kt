@@ -3,6 +3,14 @@ package com.bamboomosaic.llmchat.core.agent
 import com.bamboomosaic.llmchat.core.domain.ChatMessage
 import com.bamboomosaic.llmchat.core.domain.ToolCallInfo
 
+/** SSH 预置主机凭据（应用内「执行环境」设置保存，VM 层解密后注入）。 */
+data class SshHostCredential(
+    val host: String,
+    val port: Int,
+    val username: String,
+    val password: String,
+)
+
 /**
  * 37 轮：工具执行上下文——工作区根目录（文件工具的唯一可及范围，防越权）+
  * 会话 id（联网搜索等需要归属 token 用量的工具使用）。
@@ -14,6 +22,8 @@ data class ToolContext(
     val sessionId: String,
     /** ask_user 提问桥：由运行环境注入；null = 当前环境不支持向用户提问。 */
     val askUser: (suspend (prompt: String, options: List<String>) -> String)? = null,
+    /** SSH 预置主机表（alias → 凭据），exec_ssh 按 alias 免传密码。 */
+    val sshHosts: Map<String, SshHostCredential> = emptyMap(),
 )
 
 /**
@@ -70,6 +80,8 @@ data class AgentRunParams(
     val allowedTools: Set<String>? = null,
     /** ask_user 提问桥（透传给 ToolContext.askUser）；null = 不支持提问。 */
     val onAskUser: (suspend (prompt: String, options: List<String>) -> String)? = null,
+    /** SSH 预置主机表（alias → 凭据），透传给 ToolContext.sshHosts。 */
+    val sshHosts: Map<String, SshHostCredential> = emptyMap(),
 )
 
 /** 引擎事件流：VM 据此更新流式气泡/工具卡片/用量，Done/Failed 携带落库所需全部数据。 */

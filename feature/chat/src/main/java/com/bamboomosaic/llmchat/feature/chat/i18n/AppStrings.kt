@@ -458,6 +458,33 @@ interface AppStrings {
     val workspaceFileCopied: String
     val workspaceSummaryMeta: (Int, String) -> String
 
+    // ===== 45 轮：执行环境（Termux 开通 + SSH 主机管理）=====
+    /** 设置入口（偏好设置内）。 */
+    val execEnvTitle: String
+    val execEnvEntryHint: String
+    /** Termux 区块。 */
+    val termuxSectionTitle: String
+    val termuxStatusInstalled: String
+    val termuxStatusMissing: String
+    val termuxOpenApp: String
+    val termuxSetupSteps: String
+    val termuxSendTest: String
+    /** SSH 主机区块。 */
+    val sshSectionTitle: String
+    val sshAddHost: String
+    val sshEmptyList: String
+    val sshAliasLabel: String
+    val sshHostLabel: String
+    val sshPortLabel: String
+    val sshUserLabel: String
+    val sshPasswordLabel: String
+    val sshTestConnection: String
+    val sshDefaultBadge: String
+    val sshTestOk: String
+    val sshTestFailed: String
+    /** 保存 SSH 主机回执。 */
+    val sshHostSaved: (String) -> String
+
     fun thisRound(prompt: Long, completion: Long, total: Long): String =
         String.format(thisRoundFormat, total, prompt, completion)
 
@@ -836,6 +863,30 @@ private val ZhCN = object : AppStrings {
     override val workspaceFileTruncatedHint = "文件较长，已截断展示前 200KB 内容"
     override val workspaceFileCopied = "已复制文件内容"
     override val workspaceSummaryMeta: (Int, String) -> String = { count, size -> "$count 个文件 · $size" }
+
+    // ===== 45 轮：执行环境（Termux 开通 + SSH 主机管理）=====
+    override val execEnvTitle = "执行环境"
+    override val execEnvEntryHint = "SSH 主机管理与 Termux 开通状态"
+    override val termuxSectionTitle = "Termux（本机真实命令）"
+    override val termuxStatusInstalled = "已安装"
+    override val termuxStatusMissing = "未安装"
+    override val termuxOpenApp = "打开 Termux"
+    override val termuxSetupSteps =
+        "开通三步：1) 在 Termux 内执行 termux-setup-storage 授存储权限；2) Termux 设置里开启「允许外部应用」；3) 回来点「发送测试命令」验证"
+    override val termuxSendTest = "发送测试命令"
+    override val sshSectionTitle = "SSH 主机（远程电脑/服务器）"
+    override val sshAddHost = "添加主机"
+    override val sshEmptyList = "暂无 SSH 主机"
+    override val sshAliasLabel = "别名（模型调用用，如 mypc）"
+    override val sshHostLabel = "主机地址"
+    override val sshPortLabel = "端口"
+    override val sshUserLabel = "用户名"
+    override val sshPasswordLabel = "密码"
+    override val sshTestConnection = "测试连接"
+    override val sshDefaultBadge = "默认"
+    override val sshTestOk = "连接成功"
+    override val sshTestFailed = "连接失败："
+    override val sshHostSaved: (String) -> String = { alias -> "已保存 SSH 主机：$alias" }
 }
 
 private val ZhTW = object : AppStrings {
@@ -1197,6 +1248,30 @@ private val ZhTW = object : AppStrings {
     override val workspaceFileTruncatedHint = "檔案較長，已截斷顯示前 200KB 內容"
     override val workspaceFileCopied = "已複製檔案內容"
     override val workspaceSummaryMeta: (Int, String) -> String = { count, size -> "$count 個檔案 · $size" }
+
+    // ===== 45 輪：執行環境（Termux 開通 + SSH 主機管理）=====
+    override val execEnvTitle = "執行環境"
+    override val execEnvEntryHint = "SSH 主機管理與 Termux 開通狀態"
+    override val termuxSectionTitle = "Termux（本機真實命令）"
+    override val termuxStatusInstalled = "已安裝"
+    override val termuxStatusMissing = "未安裝"
+    override val termuxOpenApp = "打開 Termux"
+    override val termuxSetupSteps =
+        "開通三步：1) 在 Termux 內執行 termux-setup-storage 授儲存權限；2) Termux 設定裡開啟「允許外部應用」；3) 回來點「發送測試命令」驗證"
+    override val termuxSendTest = "發送測試命令"
+    override val sshSectionTitle = "SSH 主機（遠端電腦/伺服器）"
+    override val sshAddHost = "新增主機"
+    override val sshEmptyList = "暫無 SSH 主機"
+    override val sshAliasLabel = "別名（模型呼叫用，如 mypc）"
+    override val sshHostLabel = "主機地址"
+    override val sshPortLabel = "埠"
+    override val sshUserLabel = "使用者名稱"
+    override val sshPasswordLabel = "密碼"
+    override val sshTestConnection = "測試連線"
+    override val sshDefaultBadge = "預設"
+    override val sshTestOk = "連線成功"
+    override val sshTestFailed = "連線失敗："
+    override val sshHostSaved: (String) -> String = { alias -> "已儲存 SSH 主機：$alias" }
 }
 
 private val EnUS = object : AppStrings {
@@ -1558,6 +1633,32 @@ private val EnUS = object : AppStrings {
     override val workspaceFileTruncatedHint = "File is large; showing first 200KB only"
     override val workspaceFileCopied = "File content copied"
     override val workspaceSummaryMeta: (Int, String) -> String = { count, size -> "$count file(s) · $size" }
+
+    // ===== Round 45: execution environment (Termux setup + SSH hosts) =====
+    override val execEnvTitle = "Execution environment"
+    override val execEnvEntryHint = "SSH hosts and Termux setup"
+    override val termuxSectionTitle = "Termux (real on-device commands)"
+    override val termuxStatusInstalled = "Installed"
+    override val termuxStatusMissing = "Not installed"
+    override val termuxOpenApp = "Open Termux"
+    override val termuxSetupSteps =
+        "Three setup steps: 1) run termux-setup-storage in Termux to grant storage access; " +
+            "2) enable \"Allow external apps\" in Termux settings; " +
+            "3) come back and tap \"Send test command\" to verify"
+    override val termuxSendTest = "Send test command"
+    override val sshSectionTitle = "SSH hosts (remote machines)"
+    override val sshAddHost = "Add host"
+    override val sshEmptyList = "No SSH hosts yet"
+    override val sshAliasLabel = "Alias (used by the agent, e.g. mypc)"
+    override val sshHostLabel = "Host"
+    override val sshPortLabel = "Port"
+    override val sshUserLabel = "Username"
+    override val sshPasswordLabel = "Password"
+    override val sshTestConnection = "Test connection"
+    override val sshDefaultBadge = "Default"
+    override val sshTestOk = "Connected"
+    override val sshTestFailed = "Connection failed: "
+    override val sshHostSaved: (String) -> String = { alias -> "SSH host saved: $alias" }
 }
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

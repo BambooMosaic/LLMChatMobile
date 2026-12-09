@@ -73,9 +73,10 @@ import com.bamboomosaic.llmchat.core.domain.Conversation
 import com.bamboomosaic.llmchat.core.domain.Providers
 import com.bamboomosaic.llmchat.feature.chat.i18n.LocalAppStrings
 
-private enum class SettingsPage { HOME, API, PREFERENCES, WORKSPACES, APPEARANCE, LANGUAGE, OTHER, TTS, ARCHIVED, TUTORIAL, ABOUT }
+private enum class SettingsPage { HOME, API, PREFERENCES, EXEC_ENV, WORKSPACES, APPEARANCE, LANGUAGE, OTHER, TTS, ARCHIVED, TUTORIAL, ABOUT }
 
 private fun SettingsPage.parentPage(): SettingsPage = when (this) {
+    SettingsPage.EXEC_ENV -> SettingsPage.PREFERENCES
     SettingsPage.WORKSPACES -> SettingsPage.PREFERENCES
     SettingsPage.TTS -> SettingsPage.OTHER
     else -> SettingsPage.HOME
@@ -84,6 +85,7 @@ private fun SettingsPage.parentPage(): SettingsPage = when (this) {
 private fun isForwardSettingsTransition(from: SettingsPage, to: SettingsPage): Boolean =
     (from == SettingsPage.HOME && to != SettingsPage.HOME) ||
         (from == SettingsPage.PREFERENCES && to == SettingsPage.WORKSPACES) ||
+        (from == SettingsPage.PREFERENCES && to == SettingsPage.EXEC_ENV) ||
         (from == SettingsPage.OTHER && to == SettingsPage.TTS)
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -129,6 +131,18 @@ fun SettingsDialog(
     onDeleteWorkspace: (String) -> Unit = {},
     onExportNamedWorkspace: (String) -> Unit = {},
     onImportWorkspace: () -> Unit = {},
+    // ===== 45 轮：执行环境（Termux 开通 + SSH 主机管理）=====
+    /** 本机是否已安装 Termux（宿主 remember 计算一次传入）。 */
+    termuxInstalled: Boolean = false,
+    /** SSH 主机列表（读出即明文）。 */
+    sshHosts: List<com.bamboomosaic.llmchat.core.domain.SshHostConfig> = emptyList(),
+    /** 最近一次 Termux/SSH 连通性测试结果（成功/失败文本；null = 无）。 */
+    execEnvTestResult: String? = null,
+    onSaveSshHost: (com.bamboomosaic.llmchat.core.domain.SshHostConfig) -> Unit = {},
+    onDeleteSshHost: (String) -> Unit = {},
+    onTestSshHost: (com.bamboomosaic.llmchat.core.domain.SshHostConfig) -> Unit = {},
+    onOpenTermux: () -> Unit = {},
+    onTestTermux: () -> Unit = {},
     onSetCompressSummaryLimit: (Int) -> Unit,
     onSetGlassLevel: (Int) -> Unit,
     onSetTtsEnabled: (Boolean) -> Unit,
@@ -180,6 +194,7 @@ fun SettingsDialog(
         SettingsPage.APPEARANCE -> s.appearance
         SettingsPage.LANGUAGE -> s.languageSetting
         SettingsPage.PREFERENCES -> s.preferencesSetting
+        SettingsPage.EXEC_ENV -> s.execEnvTitle
         SettingsPage.WORKSPACES -> s.workspaceManageTitle
         SettingsPage.OTHER -> s.otherSettings
         SettingsPage.TTS -> s.ttsSection
@@ -228,6 +243,7 @@ fun SettingsDialog(
                     onRefreshWorkspaces()
                     go(SettingsPage.WORKSPACES)
                 },
+                onOpenExecEnv = { go(SettingsPage.EXEC_ENV) },
             )
 
             SettingsPage.WORKSPACES -> {
@@ -243,6 +259,17 @@ fun SettingsDialog(
                     onReadFilePreview = onReadWorkspaceFilePreview,
                 )
             }
+
+            SettingsPage.EXEC_ENV -> ExecEnvPage(
+                termuxInstalled = termuxInstalled,
+                testResult = execEnvTestResult,
+                sshHosts = sshHosts,
+                onOpenTermux = onOpenTermux,
+                onTestTermux = onTestTermux,
+                onSaveHost = onSaveSshHost,
+                onDeleteHost = onDeleteSshHost,
+                onTestHost = onTestSshHost,
+            )
 
                         SettingsPage.APPEARANCE -> AppearancePage(
                             colorPreset = settings.colorPreset,
@@ -336,6 +363,7 @@ fun SettingsDialog(
                         ) {
                             val sidebarSelected = when (page) {
                                 SettingsPage.HOME -> null
+                                SettingsPage.EXEC_ENV -> SettingsPage.PREFERENCES
                                 SettingsPage.WORKSPACES -> SettingsPage.PREFERENCES
                                 SettingsPage.TTS -> SettingsPage.OTHER
                                 else -> page
@@ -381,7 +409,7 @@ fun SettingsDialog(
                                     .verticalScroll(rememberScrollState())
                                     .padding(16.dp),
                             ) {
-                                if (target == SettingsPage.WORKSPACES || target == SettingsPage.TTS) {
+                                if (target == SettingsPage.WORKSPACES || target == SettingsPage.TTS || target == SettingsPage.EXEC_ENV) {
                                     val parent = target.parentPage()
                                     val parentLabel = if (parent == SettingsPage.PREFERENCES) {
                                         s.preferencesSetting
@@ -1114,6 +1142,8 @@ private fun PreferencesPage(
     onExportWorkspace: () -> Unit,
     onRequestPublicStorage: () -> Unit,
     onOpenWorkspaceManage: () -> Unit = {},
+    /** 45 轮：执行环境三级页入口。 */
+    onOpenExecEnv: () -> Unit = {},
 ) {
     val s = LocalAppStrings.current
 
@@ -1369,6 +1399,18 @@ private fun PreferencesPage(
     )
     Text(
         text = s.workspaceManageEntryHint,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 10.dp),
+    )
+    // 45 轮：执行环境三级页入口（Termux 开通状态 + SSH 主机管理）
+    Spacer(Modifier.height(8.dp))
+    MenuRow(
+        label = s.execEnvTitle,
+        onClick = onOpenExecEnv,
+    )
+    Text(
+        text = s.execEnvEntryHint,
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 10.dp),
