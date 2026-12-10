@@ -9,10 +9,10 @@
 - 子 Agent 规格里的行号可能有偏移——按内容定位而非盲跟行号（多次实测）。
 - 模拟器 e2e 也派子 Agent 做（费上下文）：规格里写清 adb 命令、坐标技巧、截图路径。
 
-## 当前版本线（46 轮完成后）
-- **移动端**：1.1.0-snapshot.9（versionCode 47）已发布 prerelease；稳定通道仍 1.0.0
+## 当前版本线（47 轮完成后）
+- **移动端**：1.1.0-snapshot.10（versionCode 48）已发布 prerelease；稳定通道仍 1.0.0
 - **桌面端**：Desktop beta0.1.0 已发布 prerelease（tag desktop-beta0.1.0，首个桌面 GH release）
-- 手机 f5673eee（22021211RC / munch）已无线覆盖安装 snapshot.9 终版（versionCode 47）
+- 手机 f5673eee（22021211RC / munch）待无线调试重开后推送 snapshot.10（或自 Release 页下载）
 
 ## 架构关键决策（防止遗忘）
 - 31 轮起 release 启用 R8 + 资源收缩，正式包 ~2.1~2.3MB 正常（1.0.0 = 2.13MB，ss7 = 2.3MB）
@@ -41,6 +41,7 @@
 - 44 轮：Agent 切对话/切后台/锁屏持续运行（`AgentRunCoordinator` 应用级按会话隔离 + `AgentForegroundService` `dataSync` 前台保活 + 30min `PARTIAL_WAKE_LOCK` + 侧边栏运行中主色圆点）；新增「设置 → 偏好设置 → 工作区管理」三级菜单（`WorkspaceFileManager` + `WorkspaceManagePage`：全文件列表/只读预览+复制/克隆/导出 zip/导入 zip 含 Zip Slip & Zip Bomb 防护与单顶层去壳/二次确认删除）；共 28 个 JVM 单元测试（`AgentEngineTest` 16 + `WorkspaceFileManagerTest` 12）
 - 45 轮：智能体工具 10 → **17**——新增 ask_user（提问桥 `ToolContext.askUser` + Coordinator `CompletableDeferred` 挂起/`answerQuestion` 恢复，ChatScreen 提问卡片选项即点即答+输入兜底）/ download_file（50MB 上限+协议门禁）/ exec_ssh（JSch 密码认证）/ exec_termux（RUN_COMMAND Intent + /sdcard 桥文件轮询）/ create_docx + create_xlsx（纯 Kotlin OOXML）/ svg_to_png（WebView 渲染）；新增 RESEARCH_MD 研究员报告技能；ask_user 挂起不消耗 token、切会话保留、停止即取消；MUTATING_TOOLS 扩至全部 7 个新工具（副作用类不入只读缓存）；**定时任务**：`AgentScheduleManager`（WorkManager 唯一任务名 REPLACE）+ `AgentRunWorker`（静态桥 AgentWorkerDeps 取依赖）+ 智能体面板「定时任务 ›」三档时间；折叠语义显式化：思考步骤永远默认折叠、步骤时间线完成沿（isStreaming true→false）自动收起并清用户覆盖；上下文统计加缓存命中率行；统计卡片标签简化「输入/输出」；智能体重新生成加确认弹窗（GlassAlertDialog）；单测 37（AgentEngine 16 + OfficeTools 9 + WorkspaceFileManager 12）
 - 46 轮：工具 17 → **18**——新增 `search_files`（content/filename 双模式 + regex + 大小写开关 + max_results 50/200 + 跳过 .git/node_modules 等目录与二进制/大文件，零匹配 success=true 引导调整）；**exec_ssh 支持 alias 查表免传密码**（`ToolContext.sshHosts` + `AgentRunParams.sshHosts`，VM 每次 Agent 运行注入解密后的主机表，required 收敛为仅 command）；**SSH 主机持久化**（`SshHostConfig` domain 模型 + SettingsRepository observeSshHosts/setSshHosts + DataStore JSON，密码复用通用 `ApiKeyCrypto` Keystore 加密且排除备份导出）；**设置 → 偏好设置 → 「执行环境」三级页**（`ExecEnvPage`：Termux 状态卡/开通三步/打开应用/发送测试命令 + SSH 主机增删改/设为默认/测试连接 `SshProbe.probe`）；单测 48（+SearchToolTest 11）
+- 47 轮：**内置技能全删**（DEFAULT/CODER/RESEARCHER/ORGANIZER/RESEARCH_MD 全移除——`AgentSkill` 模型平移独立文件，技能注册表=仅用户导入/保存技能，空表 allowedTools=null 全工具天然成立）；**智能体设置独立菜单**（LANGUAGE 与 PREFERENCES 之间的 SettingsPage.AGENT：开关/迭代轮次/工作区位置/导出/工作区管理/执行环境/模式管理全迁入，PreferencesPage 仅剩环境注入/称呼/默认模式）；**Agent 五模式**（`AgentModes`：standard 默认无附加 / dev 开发 / file 文件 / max 迭代×2 / econ 迭代 max(3,÷2)，`agentModePrompt` 追加在技能之后，`adjustedIterations` 调整轮次；绑定会话+全局双写同 workspace 口径，对话开始后随 agentPromptEditable 锁定）；**DIY Agent**：`save_skill`（复用导入机制写 filesDir/skills/<id>.md，去重后缀必须进 frontmatter name）+ `save_agent_mode`（UserAgentMode 列表）两工具；删除在用自定义模式回退 standard 并清理绑定；单测 72（AgentEngine 17 + AgentModes 6 + SaveSkill 10 + SaveAgentMode 7 + Office 9 + Search 11 + WorkspaceFileMgr 12）
 
 ## 发布约定
 - 移动端：tag=裸版本号（如 1.1.0-snapshot.7）；资产 LLMChat_<版本>_android_release.apk

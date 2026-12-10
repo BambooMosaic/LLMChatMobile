@@ -16,6 +16,7 @@ import com.bamboomosaic.llmchat.core.domain.AppSettings
 import com.bamboomosaic.llmchat.core.domain.SettingsRepository
 import com.bamboomosaic.llmchat.core.domain.SshHostConfig
 import com.bamboomosaic.llmchat.core.domain.ThemeMode
+import com.bamboomosaic.llmchat.core.domain.UserAgentMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -90,6 +91,11 @@ class SettingsStore(
     private val agentSkillsKey = stringPreferencesKey("agent_skills")
     // 45 轮：SSH 预置主机列表（JSON 数组；密码经 ApiKeyCrypto 加密后入 JSON，Android = Keystore AES-GCM）
     private val sshHostsKey = stringPreferencesKey("ssh_hosts_json")
+    // 47 轮：智能体模式——全局默认 + 会话级绑定（agent_mode_conv_<id>，命名模式照抄工作区/技能）
+    private val agentModeKey = stringPreferencesKey("agent_mode")
+    private val agentModeConvPrefix = "agent_mode_conv_"
+    // 47 轮：用户 DIY 智能体模式列表（JSON 数组；name/prompt 非敏感，随备份导出，同技能多选级别）
+    private val agentModesUserKey = stringPreferencesKey("agent_modes_user_json")
 
     override fun observeSettings(): Flow<AppSettings> = dataStore.data.map { prefs ->
         val language = AppLanguage.fromTag(prefs[languageKey])
@@ -480,6 +486,61 @@ class SettingsStore(
                         isDefault = it.isDefault,
                     )
                 },
+            )
+        }
+    }
+
+    // ===== 47 轮：智能体模式（全局默认 + 会话级绑定，命名模式照抄工作区/技能双键）=====
+
+    override fun observeAgentMode(): Flow<String> = dataStore.data.map { prefs ->
+        prefs[agentModeKey] ?: "standard"
+    }
+
+    override suspend fun setAgentMode(modeId: String) {
+        dataStore.edit { it[agentModeKey] = modeId }
+    }
+
+    override fun observeAgentModeFor(conversationId: String): Flow<String?> =
+        dataStore.data.map { prefs ->
+            prefs[stringPreferencesKey(agentModeConvPrefix + conversationId)]
+        }
+
+    /** 会话绑定：空串 = 清除绑定（回退全局默认），同工作区/技能的 null-or-blank 语义。 */
+    override suspend fun setAgentModeFor(conversationId: String, modeId: String) {
+        dataStore.edit { prefs ->
+            val key = stringPreferencesKey(agentModeConvPrefix + conversationId)
+            if (modeId.isBlank()) prefs.remove(key) else prefs[key] = modeId
+        }
+    }
+
+    /** UserAgentMode 的 JSON DTO（core/domain 无序列化插件，DTO 收敛在此，模式同 SshHostDto）。 */
+    @Serializable
+    private data class UserAgentModeDto(
+        val id: String,
+        val name: String,
+        val prompt: String = "",
+    )
+
+    private val userAgentModesJson = Json { ignoreUnknownKeys = true }
+
+    /** 空键或 JSON 损坏 → emptyList()（不抛异常，观察流保持安全）。 */
+    override fun observeUserAgentModes(): Flow<List<UserAgentMode>> = dataStore.data.map { prefs ->
+        prefs[agentModesUserKey]
+            ?.let { stored ->
+                runCatching {
+                    userAgentModesJson.decodeFromString(ListSerializer(UserAgentModeDto.serializer()), stored)
+                }.getOrNull()
+            }
+            ?.map { UserAgentMode(id = it.id, name = it.name, prompt = it.prompt) }
+            ?: emptyList()
+    }
+
+    /** prompt 非密钥：不加密、不排除备份（与技能多选同级别，可随备份走）。 */
+    override suspend fun setUserAgentModes(modes: List<UserAgentMode>) {
+        dataStore.edit { prefs ->
+            prefs[agentModesUserKey] = userAgentModesJson.encodeToString(
+                ListSerializer(UserAgentModeDto.serializer()),
+                modes.map { UserAgentModeDto(id = it.id, name = it.name, prompt = it.prompt) },
             )
         }
     }

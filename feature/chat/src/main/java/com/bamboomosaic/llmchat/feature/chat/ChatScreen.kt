@@ -135,6 +135,9 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     var showWorkspacePicker by remember { mutableStateOf(false) }
     // 40 轮：智能体技能多选——超级菜单（模式弹窗内）数据源；技能选择弹窗已移除
     val skillSelection by viewModel.skillSelection.collectAsState()
+    // 47 轮：智能体模式（当前会话生效 id）+ 用户自定义模式列表（模式弹窗选择器 / 设置页模式管理）
+    val agentMode by viewModel.agentMode.collectAsState()
+    val userAgentModes by viewModel.userAgentModes.collectAsState()
     // 45 轮：智能体 ask_user 待回答提问（coordinator 挂起时写入；combine 保证仅当前会话显示）
     val pendingAgentQuestion by viewModel.pendingAgentQuestion.collectAsState()
 
@@ -926,6 +929,9 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             onImportWorkspace = {
                 importWorkspaceLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
             },
+            // 47 轮：智能体设置页——用户自定义模式管理
+            userAgentModes = userAgentModes,
+            onDeleteUserAgentMode = viewModel::deleteUserAgentMode,
             // 45 轮：执行环境（Termux 开通 + SSH 主机管理）
             termuxInstalled = termuxInstalled,
             sshHosts = sshHosts,
@@ -1011,6 +1017,10 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             agentWorkspace = workspaceSelection.selected,
             onPickAgentWorkspace = viewModel::selectWorkspace,
             onCreateAgentWorkspace = { viewModel.createAndSelectWorkspace("") },
+            // 47 轮：智能体模式选择器（绑定当前会话 + 设为全局默认）
+            agentMode = agentMode,
+            userAgentModes = userAgentModes,
+            onSetAgentMode = viewModel::setAgentMode,
             // 40 轮：技能超级菜单（多选 + 导入 + 删除）
             agentSkillsAll = skillSelection.all,
             agentSelectedIds = skillSelection.selectedIds,
@@ -1065,6 +1075,10 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             agentWorkspace = workspaceSelection.selected,
             onPickAgentWorkspace = viewModel::selectWorkspace,
             onCreateAgentWorkspace = { viewModel.createAndSelectWorkspace("") },
+            // 47 轮：智能体模式选择器（已开始对话由弹窗内锁定）
+            agentMode = agentMode,
+            userAgentModes = userAgentModes,
+            onSetAgentMode = viewModel::setAgentMode,
             // 40 轮：技能超级菜单（多选 + 导入 + 删除）
             agentSkillsAll = skillSelection.all,
             agentSelectedIds = skillSelection.selectedIds,

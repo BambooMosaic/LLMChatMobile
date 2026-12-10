@@ -44,7 +44,15 @@ class AgentEngine @Inject constructor(
                     append(prompt)
                 }
             }
-            working[sysIdx] = working[sysIdx].copy(content = working[sysIdx].content + AGENT_PREAMBLE + skillSuffix)
+            // 47 轮：智能体模式附加提示词（VM 按 AgentModes 解析后传入；空串 = 标准模式不附加）
+            val modeSuffix = if (params.agentModePrompt.isNotBlank()) {
+                "\n\n[智能体模式指令]\n" + params.agentModePrompt
+            } else {
+                ""
+            }
+            working[sysIdx] = working[sysIdx].copy(
+                content = working[sysIdx].content + AGENT_PREAMBLE + skillSuffix + modeSuffix,
+            )
         }
 
         // 39 轮：技能白名单非 null 时只声明子集给模型（模型看不到未授权工具就不会调用）
@@ -392,6 +400,8 @@ class AgentEngine @Inject constructor(
         private val MUTATING_TOOLS = setOf(
             "create_file", "write_file", "edit_file", "delete_file",
             "download_file", "exec_ssh", "exec_termux", "create_docx", "create_xlsx", "svg_to_png", "ask_user",
+            // 47 轮：DIY 工具——写技能/模式列表属于外部状态变更，不入只读缓存
+            "save_skill", "save_agent_mode",
         )
 
         /** 明显完结信号：命中时视为正常最终回答，不触发过渡预告自动续推。 */
@@ -468,6 +478,7 @@ class AgentEngine @Inject constructor(
             "回答中的代码用带语言标识的 Markdown 代码块展示；" +
             "需要实时信息先 web_search、需要网页内容先 web_read，严禁编造工具结果；" +
             "遇到关键歧义（多种实现方向、缺必要参数、破坏性操作确认）优先用 ask_user 问一次再继续，不要擅自假设；提问要给出可选项；" +
+            "当用户想自定义技能或智能体模式时，可用 save_skill / save_agent_mode 直接创建，创建后立即在菜单可用；" +
             "可以一次声明多个相互独立的工具调用；拿到结果后继续推理；" +
             "全部工作完成后用简洁的 Markdown 输出最终回答并简述改动。"
 

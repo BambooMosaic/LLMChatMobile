@@ -485,6 +485,19 @@ interface AppStrings {
     /** 保存 SSH 主机回执。 */
     val sshHostSaved: (String) -> String
 
+    // ===== 47 轮：智能体设置独立页 + 智能体模式选择器 =====
+    /** 设置主页「智能体设置」入口 / AGENT 页标题。 */
+    val agentSettingsTitle: String
+    /** 智能体面板模式选择行标签。 */
+    val agentModeLabel: String
+    /** 智能体设置页「模式管理」区块标题与说明。 */
+    val agentModeManageTitle: String
+    val agentModeManageHint: String
+    /** 智能体已开始对话后模式选择行锁定提示。 */
+    val agentModeLockedHint: String
+    /** 删除自定义模式回执 toast。 */
+    val userAgentModeDeleted: String
+
     fun thisRound(prompt: Long, completion: Long, total: Long): String =
         String.format(thisRoundFormat, total, prompt, completion)
 
@@ -887,6 +900,15 @@ private val ZhCN = object : AppStrings {
     override val sshTestOk = "连接成功"
     override val sshTestFailed = "连接失败："
     override val sshHostSaved: (String) -> String = { alias -> "已保存 SSH 主机：$alias" }
+
+    // ===== 47 轮：智能体设置独立页 + 智能体模式选择器 =====
+    override val agentSettingsTitle = "智能体设置"
+    override val agentModeLabel = "模式"
+    override val agentModeManageTitle = "模式管理"
+    override val agentModeManageHint =
+        "标准/开发/文件/最大/节能为内置模式；自定义模式由智能体经 save_agent_mode 创建，可在此删除"
+    override val agentModeLockedHint = "已开始对话，模式不可更改"
+    override val userAgentModeDeleted = "已删除自定义模式"
 }
 
 private val ZhTW = object : AppStrings {
@@ -1272,6 +1294,15 @@ private val ZhTW = object : AppStrings {
     override val sshTestOk = "連線成功"
     override val sshTestFailed = "連線失敗："
     override val sshHostSaved: (String) -> String = { alias -> "已儲存 SSH 主機：$alias" }
+
+    // ===== 47 輪：智能體設置獨立頁 + 智能體模式選擇器 =====
+    override val agentSettingsTitle = "智能體設置"
+    override val agentModeLabel = "模式"
+    override val agentModeManageTitle = "模式管理"
+    override val agentModeManageHint =
+        "標準/開發/檔案/最大/節能為內建模式；自訂模式由智能體經 save_agent_mode 建立，可在此刪除"
+    override val agentModeLockedHint = "已開始對話，模式不可更改"
+    override val userAgentModeDeleted = "已刪除自訂模式"
 }
 
 private val EnUS = object : AppStrings {
@@ -1659,6 +1690,15 @@ private val EnUS = object : AppStrings {
     override val sshTestOk = "Connected"
     override val sshTestFailed = "Connection failed: "
     override val sshHostSaved: (String) -> String = { alias -> "SSH host saved: $alias" }
+
+    // ===== Round 47: standalone agent settings page + agent mode selector =====
+    override val agentSettingsTitle = "Agent settings"
+    override val agentModeLabel = "Mode"
+    override val agentModeManageTitle = "Mode management"
+    override val agentModeManageHint =
+        "Standard/Dev/File/Max/Eco are built-in modes; custom modes are created by the agent via save_agent_mode and can be deleted here"
+    override val agentModeLockedHint = "Mode cannot be changed after conversation starts"
+    override val userAgentModeDeleted = "Custom mode deleted"
 }
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

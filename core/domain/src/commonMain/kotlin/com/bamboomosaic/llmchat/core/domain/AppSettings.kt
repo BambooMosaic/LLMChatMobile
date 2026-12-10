@@ -311,6 +311,25 @@ interface SettingsRepository {
     /** 覆盖保存 SSH 预置主机列表。 */
     suspend fun setSshHosts(hosts: List<SshHostConfig>)
 
+    // ===== 47 轮：智能体模式 =====
+    /** 全局默认智能体模式 id（standard/dev/file/max/econ 或 user:<uuid>）。 */
+    fun observeAgentMode(): kotlinx.coroutines.flow.Flow<String>
+
+    /** 会话绑定智能体模式（跟随上下文，对话开始后不可改）。 */
+    fun observeAgentModeFor(conversationId: String): kotlinx.coroutines.flow.Flow<String?>
+
+    /** 设置全局默认智能体模式。 */
+    suspend fun setAgentMode(modeId: String)
+
+    /** 设置会话绑定智能体模式（空串 = 清除该会话绑定，回退全局默认）。 */
+    suspend fun setAgentModeFor(conversationId: String, modeId: String)
+
+    /** 用户 DIY 智能体模式列表（智能体经 save_agent_mode 创建）。 */
+    fun observeUserAgentModes(): kotlinx.coroutines.flow.Flow<List<UserAgentMode>>
+
+    /** 覆盖保存用户 DIY 智能体模式列表。 */
+    suspend fun setUserAgentModes(modes: List<UserAgentMode>)
+
     /** 28 轮：会话草稿（空串清除）。 */
     suspend fun setDraft(conversationId: String, text: String)
 

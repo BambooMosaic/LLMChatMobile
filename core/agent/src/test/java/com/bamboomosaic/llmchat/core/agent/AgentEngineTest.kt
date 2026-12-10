@@ -1,6 +1,5 @@
 package com.bamboomosaic.llmchat.core.agent
 
-import com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills
 import com.bamboomosaic.llmchat.core.agent.tools.CreateFileTool
 import com.bamboomosaic.llmchat.core.agent.tools.EditFileTool
 import com.bamboomosaic.llmchat.core.agent.tools.ReadFileTool
@@ -32,7 +31,7 @@ class AgentEngineTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
 
-    // ==================== AgentRunParams & BuiltInSkills ====================
+    // ==================== AgentRunParams & 模式/技能提示词注入 ====================
 
     @Test
     fun agentRunParamsDefaultsAreRaised() {
@@ -44,14 +43,63 @@ class AgentEngineTest {
         )
         assertEquals(25, params.maxIterations)
         assertEquals(500_000L, params.tokenBudget)
+        assertEquals("", params.agentModePrompt)
     }
 
     @Test
-    fun builtInSkillsWhitelistIncludesEditFileAppropriately() {
-        assertTrue("edit_file" in BuiltInSkills.CODER.allowedTools!!)
-        assertTrue("edit_file" in BuiltInSkills.ORGANIZER.allowedTools!!)
-        assertFalse("edit_file" in BuiltInSkills.RESEARCHER.allowedTools!!)
-        assertEquals(null, BuiltInSkills.DEFAULT.allowedTools)
+    fun engineAppendsAgentModePromptAfterSkillPrompts() = runBlocking {
+        val requests = mutableListOf<String>()
+        val responses = ArrayDeque(listOf(sseText("已完成。", finishReason = "stop")))
+        val engine = AgentEngine(
+            sseClient = fakeSseClient(requests, responses),
+            toolRegistry = ToolRegistry(listOf(ReadFileTool())),
+        )
+
+        engine.run(
+            AgentRunParams(
+                baseUrl = "https://mock.local/v1",
+                apiKey = "k",
+                model = "m",
+                messages = listOf(
+                    ChatMessage(role = MessageRole.SYSTEM, content = "sys"),
+                    ChatMessage(role = MessageRole.USER, content = "做一个页面"),
+                ),
+                skillNames = listOf("代码助手"),
+                skillPrompts = listOf("先用 read_file 摸清现状再改"),
+                agentModePrompt = "开发模式：改完必须 run_code 验证",
+            ),
+        ).toList()
+
+        assertTrue(requests[0].contains("[技能 1：代码助手]"))
+        assertTrue(requests[0].contains("先用 read_file 摸清现状再改"))
+        assertTrue(requests[0].contains("[智能体模式指令]"))
+        assertTrue(requests[0].contains("开发模式：改完必须 run_code 验证"))
+        // 顺序契约：模式指令追加在技能之后
+        assertTrue(requests[0].indexOf("[技能 1") < requests[0].indexOf("[智能体模式指令]"))
+    }
+
+    @Test
+    fun engineOmitsModeSectionWhenAgentModePromptBlank() = runBlocking {
+        val requests = mutableListOf<String>()
+        val responses = ArrayDeque(listOf(sseText("已完成。", finishReason = "stop")))
+        val engine = AgentEngine(
+            sseClient = fakeSseClient(requests, responses),
+            toolRegistry = ToolRegistry(listOf(ReadFileTool())),
+        )
+
+        engine.run(
+            AgentRunParams(
+                baseUrl = "https://mock.local/v1",
+                apiKey = "k",
+                model = "m",
+                messages = listOf(
+                    ChatMessage(role = MessageRole.SYSTEM, content = "sys"),
+                    ChatMessage(role = MessageRole.USER, content = "hi"),
+                ),
+            ),
+        ).toList()
+
+        assertFalse(requests[0].contains("[智能体模式指令]"))
     }
 
     // ==================== EditFileTool ====================

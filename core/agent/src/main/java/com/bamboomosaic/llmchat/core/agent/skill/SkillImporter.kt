@@ -102,6 +102,38 @@ object SkillImporter {
     }
 
     /**
+     * 47 轮：save_skill 工具用——按导入同一套规则（[sanitizeIdPart]）推导技能 id。
+     * 规整后为空（名称全是标点/符号，无法做文件名）返回 null，由调用方拒绝创建；
+     * 与 [parse] 的 id 唯一差别是不走内容哈希兜底（save 场景 name 必填，空规整直接报错更明确）。
+     */
+    fun idFor(name: String): String? {
+        val suffix = sanitizeIdPart(name)
+        return if (suffix.isEmpty()) null else ID_PREFIX + suffix
+    }
+
+    /**
+     * 47 轮：save_skill 工具用——组 SKILL.md 格式文本（frontmatter name/description/allowed-tools +
+     * 正文提示词），落盘后可被 [parse] 原样解析回 AgentSkill（持久化机制与导入技能完全一致）。
+     * [allowedTools] 为 null/空集合时省略 allowed-tools 行（= 不限制工具）。
+     */
+    fun buildMarkdown(
+        name: String,
+        description: String,
+        prompt: String,
+        allowedTools: Set<String>?,
+    ): String = buildString {
+        appendLine("---")
+        appendLine("name: $name")
+        if (description.isNotBlank()) appendLine("description: $description")
+        if (!allowedTools.isNullOrEmpty()) {
+            appendLine("allowed-tools: " + allowedTools.joinToString(","))
+        }
+        appendLine("---")
+        appendLine()
+        append(prompt)
+    }
+
+    /**
      * id = `import_` + 规整后的 name；name 规整为空 → fallbackName 同规则；仍为空 → 内容哈希兜底。
      */
     private fun buildId(name: String, fallbackName: String, rawText: String): String {

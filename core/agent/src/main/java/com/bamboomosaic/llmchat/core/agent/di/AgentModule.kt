@@ -15,6 +15,8 @@ import com.bamboomosaic.llmchat.core.agent.tools.ExecTermuxTool
 import com.bamboomosaic.llmchat.core.agent.tools.ListFilesTool
 import com.bamboomosaic.llmchat.core.agent.tools.ReadFileTool
 import com.bamboomosaic.llmchat.core.agent.tools.RunCodeTool
+import com.bamboomosaic.llmchat.core.agent.tools.SaveAgentModeTool
+import com.bamboomosaic.llmchat.core.agent.tools.SaveSkillTool
 import com.bamboomosaic.llmchat.core.agent.tools.SearchTool
 import com.bamboomosaic.llmchat.core.agent.tools.SvgToPngTool
 import com.bamboomosaic.llmchat.core.agent.tools.WebReadTool
@@ -22,6 +24,8 @@ import com.bamboomosaic.llmchat.core.agent.tools.WebSearchTool
 import com.bamboomosaic.llmchat.core.agent.tools.WriteFileTool
 import com.bamboomosaic.llmchat.core.domain.ChatRepository
 import com.bamboomosaic.llmchat.core.domain.ConfigRepository
+import com.bamboomosaic.llmchat.core.domain.SettingsRepository
+import java.io.File
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -44,8 +48,12 @@ object AgentModule {
         @ApplicationContext context: Context,
         chatRepository: ChatRepository,
         configRepository: ConfigRepository,
-    ): ToolRegistry = ToolRegistry(
-        listOf(
+        settingsRepository: SettingsRepository,
+    ): ToolRegistry {
+        // 47 轮：save_skill 校验 allowed_tools 需要引用注册表，而它自身又是注册表成员——
+        // 构造期直接注入会成环，用 holder 在注册表建好后回填引用（执行期才读取，无时序问题）
+        val registryRef = arrayOfNulls<ToolRegistry>(1)
+        val tools = listOf(
             WebSearchTool(chatRepository, configRepository),
             WebReadTool(),
             // 40 轮：无头 WebView 真实浏览器渲染（SPA/动态页面）——独立 WebView 实例、允许网络
@@ -68,6 +76,10 @@ object AgentModule {
             CreateDocxTool(),
             CreateXlsxTool(),
             SvgToPngTool(context),
-        ),
-    )
+            // ===== 47 轮：DIY 工具——Agent 可自建技能（复用导入技能 filesDir/skills 持久化）与智能体模式 =====
+            SaveSkillTool(File(context.filesDir, "skills")) { registryRef[0] },
+            SaveAgentModeTool(settingsRepository),
+        )
+        return ToolRegistry(tools).also { registryRef[0] = it }
+    }
 }

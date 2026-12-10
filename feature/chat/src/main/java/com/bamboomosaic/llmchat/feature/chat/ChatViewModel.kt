@@ -465,6 +465,68 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    // ===== 47 轮：智能体模式（DIY 模式）选择 =====
+
+    /**
+     * 当前会话生效的智能体模式 id：会话绑定 > 全局默认 > standard。
+     * 模式弹窗选择器用；绑定变化 / 改全局 / 切会话自动重算（口径同 agentWorkspaceName）。
+     * 47 轮修正：引用的自定义模式被删除时回退 standard（e2e 实测曾显示裸 user:<uuid>）。
+     */
+    val agentMode: StateFlow<String> = combine(
+        _currentConversationId.flatMapLatest { settingsRepository.observeAgentModeFor(it) },
+        settingsRepository.observeAgentMode(),
+        settingsRepository.observeUserAgentModes(),
+    ) { bound, global, userModes ->
+        val resolved = bound?.takeIf { it.isNotBlank() } ?: global.ifBlank { "standard" }
+        if (com.bamboomosaic.llmchat.core.agent.skill.AgentModes.isBuiltIn(resolved) ||
+            userModes.any { "user:${it.id}" == resolved }
+        ) {
+            resolved
+        } else {
+            "standard"
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "standard")
+
+    /** 用户自定义智能体模式列表（智能体设置页「模式管理」/ 模式弹窗选择器用）。 */
+    val userAgentModes: StateFlow<List<com.bamboomosaic.llmchat.core.domain.UserAgentMode>> =
+        settingsRepository.observeUserAgentModes()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** 选择智能体模式：绑定当前会话 + 设为全局默认（照抄 selectWorkspace 双写口径）。 */
+    fun setAgentMode(modeId: String) {
+        viewModelScope.launch {
+            settingsRepository.setAgentMode(modeId)
+            settingsRepository.setAgentModeFor(_currentConversationId.value, modeId)
+        }
+    }
+
+    /** 删除一个用户自定义模式（智能体设置页「模式管理」删除按钮）；同时清理指向它的默认/会话绑定。 */
+    fun deleteUserAgentMode(id: String) {
+        viewModelScope.launch {
+            val modes = settingsRepository.observeUserAgentModes().first().filterNot { it.id == id }
+            settingsRepository.setUserAgentModes(modes)
+            val victim = "user:$id"
+            if (settingsRepository.observeAgentMode().first() == victim) {
+                settingsRepository.setAgentMode("standard")
+            }
+            conversations.value.forEach { conversation ->
+                if (settingsRepository.observeAgentModeFor(conversation.id).first() == victim) {
+                    settingsRepository.setAgentModeFor(conversation.id, "")
+                }
+            }
+        }
+    }
+
+    /** 一次性解析智能体模式 id（Agent 发送时取值：会话绑定 > 全局默认 > standard；失效引用回退 standard）。 */
+    private suspend fun resolveAgentModeId(conversationId: String): String {
+        val bound = runCatching { settingsRepository.observeAgentModeFor(conversationId).first() }.getOrNull()
+        val global = runCatching { settingsRepository.observeAgentMode().first() }.getOrNull().orEmpty()
+        val resolved = bound?.takeIf { it.isNotBlank() } ?: global.ifBlank { "standard" }
+        if (com.bamboomosaic.llmchat.core.agent.skill.AgentModes.isBuiltIn(resolved)) return resolved
+        val userModes = runCatching { settingsRepository.observeUserAgentModes().first() }.getOrDefault(emptyList())
+        return if (userModes.any { "user:${it.id}" == resolved }) resolved else "standard"
+    }
+
     /**
      * 模式弹窗/选择弹窗的工作区 UI 快照（列表 + 当前选中）。
      * 独立于 agentWorkspaceName——草稿会话还是对话模式时弹窗也要能看到实时选中值。
@@ -676,14 +738,9 @@ class ChatViewModel @Inject constructor(
     /** 打开模式弹窗技能菜单前调用：扫描导入目录 + 读当前多选集合（会话绑定 > 全局默认 > 空）。 */
     fun refreshSkillSelection() {
         viewModelScope.launch {
-            val language = settings.value.language
-            val entries = buildList {
-                com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.ALL.forEach {
-                    add(SkillEntry(it.id, it.label(language), it.description(language), deletable = false))
-                }
-                importedSkills().forEach {
-                    add(SkillEntry(it.id, it.nameZhCN, it.descZhCN, deletable = true))
-                }
+            // 47 轮：内置技能已移除——技能列表仅剩用户导入技能
+            val entries = importedSkills().map {
+                SkillEntry(it.id, it.nameZhCN, it.descZhCN, deletable = true)
             }
             _skillSelection.value = SkillSelection(entries, resolveSelectedSkillIds())
         }
@@ -818,12 +875,10 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    /** 合并注册表查找：内置 → 导入列表 → 回退 default（沿用 find 语义：永不返回 null）。 */
-    private suspend fun findSkill(id: String?): com.bamboomosaic.llmchat.core.agent.skill.AgentSkill {
-        if (id.isNullOrBlank()) return com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.DEFAULT
-        return com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.ALL.firstOrNull { it.id == id }
-            ?: importedSkills().firstOrNull { it.id == id }
-            ?: com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills.DEFAULT
+    /** 导入技能注册表查找：仅用户导入技能；未知/脏 id（技能已删但仍在列表）返回 null 由调用方跳过。 */
+    private suspend fun findSkill(id: String?): com.bamboomosaic.llmchat.core.agent.skill.AgentSkill? {
+        if (id.isNullOrBlank()) return null
+        return importedSkills().firstOrNull { it.id == id }
     }
 
     /**
@@ -839,25 +894,24 @@ class ChatViewModel @Inject constructor(
             settings,
         ) { mode, bound, global, currentSettings ->
             if (mode != ModeConfig.AGENT) return@combine ""
-            // 43 轮：合并注册表（内置 + 导入）查找，与 resolveAgentSkills 同口径；
-            // 脏 id（技能已删但仍在列表）不匹配时跳过
+            // 47 轮：仅导入技能注册表查找，与 resolveAgentSkills 同口径；脏 id 直接跳过
             val names = (bound.filter { it.isNotBlank() }.takeIf { it.isNotEmpty() }
                 ?: global.filter { it.isNotBlank() })
-                .mapNotNull { id -> findSkill(id).takeIf { it.id == id } }
+                .mapNotNull { id -> findSkill(id) }
                 .map { it.label(currentSettings.language) }
             names.joinToString("、")
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
     }
 
     /**
-     * 解析当前会话生效技能列表（多选，绑定 > 全局默认 > 空）；40 轮起走合并注册表（内置+导入）
-     * 按 id 逐个查找，未知/脏 id（findSkill 回退 default 但请求 id 并非 default）直接跳过。
+     * 解析当前会话生效技能列表（多选，绑定 > 全局默认 > 空）；47 轮起仅用户导入技能
+     * 按 id 逐个查找，未知/脏 id（findSkill 返回 null）直接跳过。
      */
     private suspend fun resolveAgentSkills(
         conversationId: String = _currentConversationId.value,
     ): List<com.bamboomosaic.llmchat.core.agent.skill.AgentSkill> =
         resolveSelectedSkillIds(conversationId).mapNotNull { id ->
-            findSkill(id).takeIf { it.id == id }
+            findSkill(id)
         }
 
     init {
@@ -1504,8 +1558,11 @@ class ChatViewModel @Inject constructor(
                 // 37 轮：智能体模式强制深度思考（用户不可关闭）；联网交给模型自主调用 web_search
                 val workspaceName = resolveAgentWorkspace(conversationId)
                 val workspaceRoot = java.io.File(resolveWorkspacesRoot(), workspaceName).absolutePath
-                // 40 轮：多选技能解析（会话绑定 > 全局默认 > 空），按合并注册表逐个查找
+                // 40 轮：多选技能解析（会话绑定 > 全局默认 > 空）；47 轮起仅导入技能注册表逐个查找
                 val skills = resolveAgentSkills(conversationId)
+                // 47 轮：智能体模式（会话绑定 > 全局默认 > standard）→ 模式提示词 + 轮次档位调整
+                val agentModeId = resolveAgentModeId(conversationId)
+                val userModes = settingsRepository.observeUserAgentModes().first()
                 // 同序双列表：skillNames = 各技能 label（界面语言），skillPrompts = 各 skill.systemPrompt；
                 // 跳过空白提示词的技能（内置 default 无提示词，不注入）
                 val namedSkills = skills.filter { it.systemPrompt.isNotBlank() }
@@ -1543,12 +1600,19 @@ class ChatViewModel @Inject constructor(
                         maxTokens = agentMaxTokens,
                         temperature = bundle.temperature,
                         topP = bundle.topP,
-                        maxIterations = currentSettings.agentMaxIterations,
+                        // 47 轮：模式档位调整轮次（如节能档降轮次），上限仍 100
+                        maxIterations = com.bamboomosaic.llmchat.core.agent.skill.AgentModes.adjustedIterations(
+                            currentSettings.agentMaxIterations, agentModeId,
+                        ),
                         workspaceRoot = workspaceRoot,
                         sessionId = conversationId,
                         skillNames = skillNames,
                         skillPrompts = skillPrompts,
                         allowedTools = allowedTools,
+                        // 47 轮：智能体模式提示词（内置模式或用户 DIY 模式，空串 = 标准）
+                        agentModePrompt = com.bamboomosaic.llmchat.core.agent.skill.AgentModes.promptFor(
+                            agentModeId, userModes,
+                        ),
                         // 45 轮：SSH 主机表（exec_ssh 别名查表；读出即明文）
                         sshHosts = settingsRepository.observeSshHosts().first().associate {
                             it.alias to com.bamboomosaic.llmchat.core.agent.SshHostCredential(

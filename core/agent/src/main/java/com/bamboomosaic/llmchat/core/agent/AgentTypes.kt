@@ -82,6 +82,8 @@ data class AgentRunParams(
     val onAskUser: (suspend (prompt: String, options: List<String>) -> String)? = null,
     /** SSH 预置主机表（alias → 凭据），透传给 ToolContext.sshHosts。 */
     val sshHosts: Map<String, SshHostCredential> = emptyMap(),
+    /** 智能体模式附加提示词（VM 按 AgentModes 解析后传入；空串 = 标准模式无附加）。 */
+    val agentModePrompt: String = "",
 )
 
 /** 引擎事件流：VM 据此更新流式气泡/工具卡片/用量，Done/Failed 携带落库所需全部数据。 */

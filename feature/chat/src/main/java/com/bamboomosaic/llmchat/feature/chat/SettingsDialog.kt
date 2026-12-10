@@ -73,19 +73,23 @@ import com.bamboomosaic.llmchat.core.domain.Conversation
 import com.bamboomosaic.llmchat.core.domain.Providers
 import com.bamboomosaic.llmchat.feature.chat.i18n.LocalAppStrings
 
-private enum class SettingsPage { HOME, API, PREFERENCES, EXEC_ENV, WORKSPACES, APPEARANCE, LANGUAGE, OTHER, TTS, ARCHIVED, TUTORIAL, ABOUT }
+private enum class SettingsPage { HOME, API, PREFERENCES, EXEC_ENV, WORKSPACES, APPEARANCE, LANGUAGE, AGENT, OTHER, TTS, ARCHIVED, TUTORIAL, ABOUT }
 
 private fun SettingsPage.parentPage(): SettingsPage = when (this) {
-    SettingsPage.EXEC_ENV -> SettingsPage.PREFERENCES
-    SettingsPage.WORKSPACES -> SettingsPage.PREFERENCES
+    // 47 轮：工作区管理 / 执行环境改为「智能体设置」子页
+    SettingsPage.EXEC_ENV -> SettingsPage.AGENT
+    SettingsPage.WORKSPACES -> SettingsPage.AGENT
     SettingsPage.TTS -> SettingsPage.OTHER
     else -> SettingsPage.HOME
 }
 
 private fun isForwardSettingsTransition(from: SettingsPage, to: SettingsPage): Boolean =
     (from == SettingsPage.HOME && to != SettingsPage.HOME) ||
-        (from == SettingsPage.PREFERENCES && to == SettingsPage.WORKSPACES) ||
-        (from == SettingsPage.PREFERENCES && to == SettingsPage.EXEC_ENV) ||
+        // 47 轮：主页顺序 语言设置 → 智能体设置 → 偏好设置
+        (from == SettingsPage.LANGUAGE && to == SettingsPage.AGENT) ||
+        (from == SettingsPage.AGENT && to == SettingsPage.PREFERENCES) ||
+        (from == SettingsPage.AGENT && to == SettingsPage.WORKSPACES) ||
+        (from == SettingsPage.AGENT && to == SettingsPage.EXEC_ENV) ||
         (from == SettingsPage.OTHER && to == SettingsPage.TTS)
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -131,6 +135,11 @@ fun SettingsDialog(
     onDeleteWorkspace: (String) -> Unit = {},
     onExportNamedWorkspace: (String) -> Unit = {},
     onImportWorkspace: () -> Unit = {},
+    // ===== 47 轮：智能体设置页——用户自定义模式管理 =====
+    /** 用户自定义智能体模式（save_agent_mode 创建）。 */
+    userAgentModes: List<com.bamboomosaic.llmchat.core.domain.UserAgentMode> = emptyList(),
+    /** 删除一个用户自定义模式。 */
+    onDeleteUserAgentMode: (String) -> Unit = {},
     // ===== 45 轮：执行环境（Termux 开通 + SSH 主机管理）=====
     /** 本机是否已安装 Termux（宿主 remember 计算一次传入）。 */
     termuxInstalled: Boolean = false,
@@ -193,6 +202,7 @@ fun SettingsDialog(
         SettingsPage.API -> s.apiConfig
         SettingsPage.APPEARANCE -> s.appearance
         SettingsPage.LANGUAGE -> s.languageSetting
+        SettingsPage.AGENT -> s.agentSettingsTitle
         SettingsPage.PREFERENCES -> s.preferencesSetting
         SettingsPage.EXEC_ENV -> s.execEnvTitle
         SettingsPage.WORKSPACES -> s.workspaceManageTitle
@@ -212,6 +222,7 @@ fun SettingsDialog(
                 onApi = { go(SettingsPage.API) },
                 onAppearance = { go(SettingsPage.APPEARANCE) },
                 onLanguage = { go(SettingsPage.LANGUAGE) },
+                onAgent = { go(SettingsPage.AGENT) },
                 onPreferences = { go(SettingsPage.PREFERENCES) },
                 onOther = { go(SettingsPage.OTHER) },
                 onArchived = { go(SettingsPage.ARCHIVED) },
@@ -227,11 +238,8 @@ fun SettingsDialog(
                 onSetDefault = onSetDefaultConfig,
             )
 
-            SettingsPage.PREFERENCES -> PreferencesPage(
+            SettingsPage.AGENT -> AgentSettingsPage(
                 settings = settings,
-                onSetDefaultModeId = onSetDefaultModeId,
-                onSetContextInjectionEnabled = onSetContextInjectionEnabled,
-                onSetUserNickname = onSetUserNickname,
                 onSetAgentEnabled = onSetAgentEnabled,
                 onSetAgentMaxIterations = onSetAgentMaxIterations,
                 workspaceLocation = workspaceLocation,
@@ -244,6 +252,15 @@ fun SettingsDialog(
                     go(SettingsPage.WORKSPACES)
                 },
                 onOpenExecEnv = { go(SettingsPage.EXEC_ENV) },
+                userAgentModes = userAgentModes,
+                onDeleteUserAgentMode = onDeleteUserAgentMode,
+            )
+
+            SettingsPage.PREFERENCES -> PreferencesPage(
+                settings = settings,
+                onSetDefaultModeId = onSetDefaultModeId,
+                onSetContextInjectionEnabled = onSetContextInjectionEnabled,
+                onSetUserNickname = onSetUserNickname,
             )
 
             SettingsPage.WORKSPACES -> {
@@ -363,8 +380,8 @@ fun SettingsDialog(
                         ) {
                             val sidebarSelected = when (page) {
                                 SettingsPage.HOME -> null
-                                SettingsPage.EXEC_ENV -> SettingsPage.PREFERENCES
-                                SettingsPage.WORKSPACES -> SettingsPage.PREFERENCES
+                                SettingsPage.EXEC_ENV -> SettingsPage.AGENT
+                                SettingsPage.WORKSPACES -> SettingsPage.AGENT
                                 SettingsPage.TTS -> SettingsPage.OTHER
                                 else -> page
                             }
@@ -374,6 +391,7 @@ fun SettingsDialog(
                                 onApi = { go(SettingsPage.API) },
                                 onAppearance = { go(SettingsPage.APPEARANCE) },
                                 onLanguage = { go(SettingsPage.LANGUAGE) },
+                                onAgent = { go(SettingsPage.AGENT) },
                                 onPreferences = { go(SettingsPage.PREFERENCES) },
                                 onOther = { go(SettingsPage.OTHER) },
                                 onArchived = { go(SettingsPage.ARCHIVED) },
@@ -411,10 +429,10 @@ fun SettingsDialog(
                             ) {
                                 if (target == SettingsPage.WORKSPACES || target == SettingsPage.TTS || target == SettingsPage.EXEC_ENV) {
                                     val parent = target.parentPage()
-                                    val parentLabel = if (parent == SettingsPage.PREFERENCES) {
-                                        s.preferencesSetting
-                                    } else {
-                                        s.otherSettings
+                                    val parentLabel = when (parent) {
+                                        SettingsPage.AGENT -> s.agentSettingsTitle
+                                        SettingsPage.OTHER -> s.otherSettings
+                                        else -> s.preferencesSetting
                                     }
                                     TextButton(
                                         onClick = { go(parent) },
@@ -492,6 +510,8 @@ private fun HomePage(
     onApi: () -> Unit,
     onAppearance: () -> Unit,
     onLanguage: () -> Unit,
+    /** 47 轮：智能体设置独立页（语言设置与偏好设置之间）。 */
+    onAgent: () -> Unit,
     onPreferences: () -> Unit,
     onOther: () -> Unit,
     onArchived: () -> Unit,
@@ -501,6 +521,8 @@ private fun HomePage(
     MenuRow(s.apiConfig, onApi, selected == SettingsPage.API)
     MenuRow(s.appearance, onAppearance, selected == SettingsPage.APPEARANCE)
     MenuRow(s.languageSetting, onLanguage, selected == SettingsPage.LANGUAGE)
+    // 47 轮：智能体设置——语言设置与偏好设置之间
+    MenuRow(s.agentSettingsTitle, onAgent, selected == SettingsPage.AGENT)
     MenuRow(s.preferencesSetting, onPreferences, selected == SettingsPage.PREFERENCES)
     MenuRow(s.otherSettings, onOther, selected == SettingsPage.OTHER)
     MenuRow(s.archivedConversations, onArchived, selected == SettingsPage.ARCHIVED)
@@ -569,8 +591,9 @@ private fun ArchivedPage(
     }
 }
 
+/** 47 轮：改为 internal——AgentSettingsPage（智能体设置页）复用同一菜单行样式。 */
 @Composable
-private fun MenuRow(label: String, onClick: () -> Unit, selected: Boolean = false) {
+internal fun MenuRow(label: String, onClick: () -> Unit, selected: Boolean = false) {
     val interaction = androidx.compose.foundation.interaction.MutableInteractionSource()
     Row(
         modifier = Modifier
@@ -1126,24 +1149,13 @@ private fun OtherPage(
         )
     }
 }
-/** 偏好设置：环境注入开关、用户称呼、新对话默认模式。 */
+/** 偏好设置：环境注入开关、用户称呼、新对话默认模式。（47 轮：Agent 条目整体迁入「智能体设置」页） */
 @Composable
 private fun PreferencesPage(
     settings: AppSettings,
     onSetDefaultModeId: (String) -> Unit,
     onSetContextInjectionEnabled: (Boolean) -> Unit,
     onSetUserNickname: (String) -> Unit,
-    onSetAgentEnabled: (Boolean) -> Unit,
-    onSetAgentMaxIterations: (Int) -> Unit,
-    // ===== 40 轮：工作区存储位置 =====
-    workspaceLocation: String,
-    publicStorageGranted: Boolean,
-    onSetWorkspaceLocationAndMigrate: (String) -> Unit,
-    onExportWorkspace: () -> Unit,
-    onRequestPublicStorage: () -> Unit,
-    onOpenWorkspaceManage: () -> Unit = {},
-    /** 45 轮：执行环境三级页入口。 */
-    onOpenExecEnv: () -> Unit = {},
 ) {
     val s = LocalAppStrings.current
 
@@ -1269,152 +1281,6 @@ private fun PreferencesPage(
             }
         }
     }
-
-    // ===== 37 轮：Agent 试点（实验功能区块）=====
-    Spacer(Modifier.height(16.dp))
-    Text(s.agentSectionTitle, style = MaterialTheme.typography.bodyLarge)
-    Spacer(Modifier.height(8.dp))
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(s.agentEnableLabel, style = MaterialTheme.typography.bodyMedium)
-        Switch(checked = settings.agentEnabled, onCheckedChange = { onSetAgentEnabled(it) })
-    }
-    Text(
-        text = s.agentEnableHint,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Spacer(Modifier.height(12.dp))
-    Text(s.agentMaxIterationsLabel, style = MaterialTheme.typography.bodyMedium)
-    Spacer(Modifier.height(4.dp))
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton(
-            onClick = { onSetAgentMaxIterations((settings.agentMaxIterations - 1).coerceIn(1, 100)) },
-            enabled = settings.agentMaxIterations > 1,
-            contentPadding = PaddingValues(horizontal = 12.dp),
-            modifier = Modifier.width(40.dp),
-        ) { Text("−") }
-        Text(
-            text = "${settings.agentMaxIterations}",
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.width(40.dp),
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        )
-        TextButton(
-            onClick = { onSetAgentMaxIterations((settings.agentMaxIterations + 1).coerceIn(1, 100)) },
-            enabled = settings.agentMaxIterations < 100,
-            contentPadding = PaddingValues(horizontal = 12.dp),
-            modifier = Modifier.width(40.dp),
-        ) { Text("+") }
-    }
-    Text(
-        text = s.agentMaxIterationsHint,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-
-    // ===== 40 轮：工作区存储位置（private = 应用私有 / public = 根目录 workspace/）=====
-    Spacer(Modifier.height(12.dp))
-    Text(s.workspaceLocationLabel, style = MaterialTheme.typography.bodyMedium)
-    Spacer(Modifier.height(4.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        // 胶囊样式仿模式弹窗 tabRow 的 Surface 双选（选中 primaryContainer 高亮）
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = if (workspaceLocation == "private") MaterialTheme.colorScheme.primaryContainer
-            else MaterialTheme.colorScheme.surfaceVariant,
-            modifier = Modifier.clickable {
-                if (workspaceLocation != "private") onSetWorkspaceLocationAndMigrate("private")
-            },
-        ) {
-            Text(
-                text = s.workspaceLocPrivate,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (workspaceLocation == "private") MaterialTheme.colorScheme.onPrimaryContainer
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
-            )
-        }
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = if (workspaceLocation == "public") MaterialTheme.colorScheme.primaryContainer
-            else MaterialTheme.colorScheme.surfaceVariant,
-            modifier = Modifier.clickable {
-                if (workspaceLocation == "public") return@clickable
-                // 未授权时不允许切换：拉起系统授权页并提示，授权回来再点一次生效
-                if (publicStorageGranted) onSetWorkspaceLocationAndMigrate("public")
-                else onRequestPublicStorage()
-            },
-        ) {
-            Text(
-                text = s.workspaceLocPublic,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (workspaceLocation == "public") MaterialTheme.colorScheme.onPrimaryContainer
-                else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp),
-            )
-        }
-    }
-    Text(
-        text = if (workspaceLocation == "public") s.workspaceLocPublicHint else s.workspaceLocPrivateHint,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    // public 档授权状态行：未授权红色按钮拉起授权页；已授权普通文字
-    if (workspaceLocation == "public") {
-        Spacer(Modifier.height(4.dp))
-        if (publicStorageGranted) {
-            Text(
-                text = s.workspacePublicPermGranted,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else {
-            Text(
-                text = s.workspacePublicPermMissing,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { onRequestPublicStorage() }
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-            )
-        }
-    }
-    // 导出当前工作区（SAF zip）
-    Spacer(Modifier.height(8.dp))
-    TextButton(onClick = onExportWorkspace) {
-        Text(s.workspaceExportCurrent, style = MaterialTheme.typography.bodyMedium)
-    }
-    // 45 轮：工作区管理三级页入口（浏览全部工作区与文件 / 克隆 / 导出 / 导入 / 删除）
-    Spacer(Modifier.height(8.dp))
-    MenuRow(
-        label = s.workspaceManageTitle,
-        onClick = onOpenWorkspaceManage,
-    )
-    Text(
-        text = s.workspaceManageEntryHint,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 10.dp),
-    )
-    // 45 轮：执行环境三级页入口（Termux 开通状态 + SSH 主机管理）
-    Spacer(Modifier.height(8.dp))
-    MenuRow(
-        label = s.execEnvTitle,
-        onClick = onOpenExecEnv,
-    )
-    Text(
-        text = s.execEnvEntryHint,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 10.dp),
-    )
 }
 
 @Composable

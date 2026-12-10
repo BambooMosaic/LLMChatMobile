@@ -88,6 +88,13 @@ fun ModeEditorDialog(
     onPickAgentWorkspace: (String) -> Unit = {},
     /** 新建工作区（自动命名「工作区N」并选中）。 */
     onCreateAgentWorkspace: () -> Unit = {},
+    // ===== 47 轮：智能体模式选择器 =====
+    /** 当前生效的智能体模式 id（内置 standard/dev/file/max/econ，或 user:<uuid>）。 */
+    agentMode: String = "standard",
+    /** 用户自定义智能体模式列表（智能体经 save_agent_mode 创建）。 */
+    userAgentModes: List<com.bamboomosaic.llmchat.core.domain.UserAgentMode> = emptyList(),
+    /** 选择智能体模式（绑定当前会话 + 设为全局默认）。 */
+    onSetAgentMode: (String) -> Unit = {},
     // ===== 40 轮：技能二级菜单（勾选即时持久化：绑会话 + 全局默认）=====
     /** 全部可选技能（内置 + 导入合并条目，label/description 已按界面语言取好）。 */
     agentSkillsAll: List<ChatViewModel.SkillEntry> = emptyList(),
@@ -299,7 +306,123 @@ fun ModeEditorDialog(
     // ===== 37 轮：智能体面板（模式说明 + 工作区选择）=====
     // 注意：保持竖向紧凑——模式弹窗窗口高度有限（~554dp），内容超高会被裁剪且滚动不可靠
     var agentWsDropdown by remember { mutableStateOf(false) }
+    // ===== 47 轮：智能体模式选择下拉状态 =====
+    var agentModeDropdown by remember { mutableStateOf(false) }
+    // 模式选择行锁定：与补充提示词同口径（已开始对话不可改）
+    val agentModeSelectorLocked = !agentPromptEditable
+    // 触发框显示的当前模式名：内置走 AgentModes.modeName，用户模式取 UserAgentMode.name
+    val currentAgentModeName = if (com.bamboomosaic.llmchat.core.agent.skill.AgentModes.isBuiltIn(agentMode)) {
+        com.bamboomosaic.llmchat.core.agent.skill.AgentModes.modeName(agentMode)
+    } else {
+        userAgentModes.firstOrNull { it.id == agentMode || "user:" + it.id == agentMode }?.name ?: agentMode
+    }
     val agentPanel: @Composable () -> Unit = {
+        Spacer(Modifier.height(10.dp))
+        // ===== 47 轮：「模式」行——照抄 LLM 模式的折叠下拉触发框；已开始对话锁定 =====
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(if (agentModeSelectorLocked) 0.5f else 1f)
+                .clickable(enabled = !agentModeSelectorLocked) { agentModeDropdown = !agentModeDropdown },
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = s.agentModeLabel + "：" + currentAgentModeName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = if (agentModeDropdown) "▾" else "▸",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (agentModeSelectorLocked) {
+            Text(
+                text = s.agentModeLockedHint,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+        androidx.compose.foundation.layout.BoxWithConstraints {
+            val menuWidth = maxWidth
+            androidx.compose.material3.DropdownMenu(
+                expanded = agentModeDropdown,
+                onDismissRequest = { agentModeDropdown = false },
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.width(menuWidth),
+            ) {
+                // 内置 5 模式（radio + 中文名）
+                listOf(
+                    com.bamboomosaic.llmchat.core.agent.skill.AgentModes.STANDARD,
+                    com.bamboomosaic.llmchat.core.agent.skill.AgentModes.DEV,
+                    com.bamboomosaic.llmchat.core.agent.skill.AgentModes.FILE,
+                    com.bamboomosaic.llmchat.core.agent.skill.AgentModes.MAX,
+                    com.bamboomosaic.llmchat.core.agent.skill.AgentModes.ECON,
+                ).forEach { id ->
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                androidx.compose.material3.RadioButton(
+                                    selected = agentMode == id,
+                                    onClick = {
+                                        onSetAgentMode(id)
+                                        agentModeDropdown = false
+                                    },
+                                    colors = RadioButtonDefaults.colors(
+                                        selectedColor = MaterialTheme.colorScheme.primary,
+                                    ),
+                                )
+                                Text(
+                                    text = com.bamboomosaic.llmchat.core.agent.skill.AgentModes.modeName(id),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                        },
+                        onClick = {
+                            onSetAgentMode(id)
+                            agentModeDropdown = false
+                        },
+                    )
+                }
+                // 用户自定义模式（radio + name）
+                userAgentModes.forEach { mode ->
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                androidx.compose.material3.RadioButton(
+                                    selected = agentMode == mode.id || agentMode == "user:" + mode.id,
+                                    onClick = {
+                                        onSetAgentMode("user:" + mode.id)
+                                        agentModeDropdown = false
+                                    },
+                                    colors = RadioButtonDefaults.colors(
+                                        selectedColor = MaterialTheme.colorScheme.primary,
+                                    ),
+                                )
+                                Text(
+                                    text = mode.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                        },
+                        onClick = {
+                            onSetAgentMode("user:" + mode.id)
+                            agentModeDropdown = false
+                        },
+                    )
+                }
+            }
+        }
         Spacer(Modifier.height(10.dp))
         Text(
             text = s.agentModeHint,
