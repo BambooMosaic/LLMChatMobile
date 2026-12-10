@@ -25,3 +25,9 @@
 # ================= 其他 =================
 # SSE 流式与 TTS 响应基于 kotlinx JsonObject 手动解析（非数据类反射），
 # @Serializable DTO 自动被上方序列化规则覆盖。
+
+# ================= JSch（exec_ssh，47 轮） =================
+# JSch 运行期反射加载 jce 实现（com.jcraft.jsch.jce.Random 等），R8 裁剪后
+# SSH 连接必抛 ClassNotFoundException——整包保留（真机 release 实测踩坑）。
+-keep class com.jcraft.jsch.** { *; }
+-dontwarn com.jcraft.jsch.**

@@ -1,6 +1,5 @@
 package com.bamboomosaic.llmchat.feature.chat
 
-import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,17 +19,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.PaddingValues
 import com.bamboomosaic.llmchat.core.domain.AppSettings
-import com.bamboomosaic.llmchat.core.domain.UserAgentMode
 import com.bamboomosaic.llmchat.feature.chat.i18n.LocalAppStrings
 
 /**
- * 47 轮：智能体设置二级页（原「偏好设置」内 Agent 区块整体迁入）+ 用户自定义模式管理。
- * 区块顺序：开关与迭代轮次 → 工作区存储位置 → 导出当前工作区 → 工作区管理/执行环境入口 → 模式管理。
+ * 47 轮：智能体设置二级页（原「偏好设置」内 Agent 区块整体迁入）。
+ * 48 轮：原内联「模式管理」区块迁出为三级页——本页改为「技能管理」「模式管理」两个入口 MenuRow。
+ * 区块顺序：开关与迭代轮次 → 工作区存储位置 → 导出当前工作区 →
+ * 工作区管理/执行环境/技能管理/模式管理入口。
  */
 @Composable
 internal fun AgentSettingsPage(
@@ -47,9 +45,10 @@ internal fun AgentSettingsPage(
     onOpenWorkspaceManage: () -> Unit = {},
     /** 跳执行环境三级页（EXEC_ENV）。 */
     onOpenExecEnv: () -> Unit = {},
-    // ===== 47 轮：用户自定义智能体模式管理 =====
-    userAgentModes: List<UserAgentMode> = emptyList(),
-    onDeleteUserAgentMode: (String) -> Unit = {},
+    /** 48 轮：跳技能管理三级页（SKILL_MANAGE）。 */
+    onOpenSkillManage: () -> Unit = {},
+    /** 48 轮：跳模式管理三级页（MODE_MANAGE）。 */
+    onOpenModeManage: () -> Unit = {},
 ) {
     val s = LocalAppStrings.current
 
@@ -198,59 +197,27 @@ internal fun AgentSettingsPage(
         modifier = Modifier.padding(horizontal = 10.dp),
     )
 
-    // ===== 47 轮：模式管理（内置 5 模式固定；用户模式由 save_agent_mode 创建，可删除）=====
-    Spacer(Modifier.height(16.dp))
-    Text(s.agentModeManageTitle, style = MaterialTheme.typography.bodyLarge)
-    Spacer(Modifier.height(4.dp))
+    // ===== 48 轮：技能管理 / 模式管理三级页入口（列表与删除导出迁至独立子页渲染）=====
+    Spacer(Modifier.height(8.dp))
+    MenuRow(
+        label = s.skillManageTitle,
+        onClick = onOpenSkillManage,
+    )
     Text(
-        text = s.agentModeManageHint,
+        text = s.skillManageEntryHint,
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 10.dp),
     )
     Spacer(Modifier.height(8.dp))
-    val context = LocalContext.current
-    if (userAgentModes.isEmpty()) {
-        Text(
-            text = s.noConfig,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(vertical = 8.dp),
-        )
-    } else {
-        userAgentModes.forEach { mode ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = mode.name,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = mode.prompt,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                TextButton(onClick = {
-                    onDeleteUserAgentMode(mode.id)
-                    Toast.makeText(context, s.userAgentModeDeleted, Toast.LENGTH_SHORT).show()
-                }) {
-                    Text(
-                        text = s.delete,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
-            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        }
-    }
+    MenuRow(
+        label = s.agentModeManageTitle,
+        onClick = onOpenModeManage,
+    )
+    Text(
+        text = s.modeManageEntryHint,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 10.dp),
+    )
 }

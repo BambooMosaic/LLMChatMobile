@@ -73,12 +73,14 @@ import com.bamboomosaic.llmchat.core.domain.Conversation
 import com.bamboomosaic.llmchat.core.domain.Providers
 import com.bamboomosaic.llmchat.feature.chat.i18n.LocalAppStrings
 
-private enum class SettingsPage { HOME, API, PREFERENCES, EXEC_ENV, WORKSPACES, APPEARANCE, LANGUAGE, AGENT, OTHER, TTS, ARCHIVED, TUTORIAL, ABOUT }
+private enum class SettingsPage { HOME, API, PREFERENCES, EXEC_ENV, WORKSPACES, APPEARANCE, LANGUAGE, AGENT, SKILL_MANAGE, MODE_MANAGE, OTHER, TTS, ARCHIVED, TUTORIAL, ABOUT }
 
 private fun SettingsPage.parentPage(): SettingsPage = when (this) {
-    // 47 轮：工作区管理 / 执行环境改为「智能体设置」子页
+    // 47 轮：工作区管理 / 执行环境改为「智能体设置」子页；48 轮：技能 / 模式管理同级子页
     SettingsPage.EXEC_ENV -> SettingsPage.AGENT
     SettingsPage.WORKSPACES -> SettingsPage.AGENT
+    SettingsPage.SKILL_MANAGE -> SettingsPage.AGENT
+    SettingsPage.MODE_MANAGE -> SettingsPage.AGENT
     SettingsPage.TTS -> SettingsPage.OTHER
     else -> SettingsPage.HOME
 }
@@ -90,6 +92,9 @@ private fun isForwardSettingsTransition(from: SettingsPage, to: SettingsPage): B
         (from == SettingsPage.AGENT && to == SettingsPage.PREFERENCES) ||
         (from == SettingsPage.AGENT && to == SettingsPage.WORKSPACES) ||
         (from == SettingsPage.AGENT && to == SettingsPage.EXEC_ENV) ||
+        // 48 轮：智能体设置 → 技能管理 / 模式管理
+        (from == SettingsPage.AGENT && to == SettingsPage.SKILL_MANAGE) ||
+        (from == SettingsPage.AGENT && to == SettingsPage.MODE_MANAGE) ||
         (from == SettingsPage.OTHER && to == SettingsPage.TTS)
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -140,6 +145,15 @@ fun SettingsDialog(
     userAgentModes: List<com.bamboomosaic.llmchat.core.domain.UserAgentMode> = emptyList(),
     /** 删除一个用户自定义模式。 */
     onDeleteUserAgentMode: (String) -> Unit = {},
+    // ===== 48 轮：技能管理 / 模式管理三级页 =====
+    /** 技能管理页条目（内置 + 导入技能快照）。 */
+    skillManageEntries: List<ChatViewModel.SkillEntry> = emptyList(),
+    /** 导出一个技能（SAF launcher 在 ChatScreen 持有）。 */
+    onExportSkill: (String) -> Unit = {},
+    /** 删除一个导入技能。 */
+    onDeleteSkill: (String) -> Unit = {},
+    /** 导出一个用户自定义模式（SAF launcher 在 ChatScreen 持有）。 */
+    onExportMode: (String) -> Unit = {},
     // ===== 45 轮：执行环境（Termux 开通 + SSH 主机管理）=====
     /** 本机是否已安装 Termux（宿主 remember 计算一次传入）。 */
     termuxInstalled: Boolean = false,
@@ -203,6 +217,8 @@ fun SettingsDialog(
         SettingsPage.APPEARANCE -> s.appearance
         SettingsPage.LANGUAGE -> s.languageSetting
         SettingsPage.AGENT -> s.agentSettingsTitle
+        SettingsPage.SKILL_MANAGE -> s.skillManageTitle
+        SettingsPage.MODE_MANAGE -> s.agentModeManageTitle
         SettingsPage.PREFERENCES -> s.preferencesSetting
         SettingsPage.EXEC_ENV -> s.execEnvTitle
         SettingsPage.WORKSPACES -> s.workspaceManageTitle
@@ -252,8 +268,20 @@ fun SettingsDialog(
                     go(SettingsPage.WORKSPACES)
                 },
                 onOpenExecEnv = { go(SettingsPage.EXEC_ENV) },
-                userAgentModes = userAgentModes,
-                onDeleteUserAgentMode = onDeleteUserAgentMode,
+                onOpenSkillManage = { go(SettingsPage.SKILL_MANAGE) },
+                onOpenModeManage = { go(SettingsPage.MODE_MANAGE) },
+            )
+
+            SettingsPage.SKILL_MANAGE -> SkillManagePage(
+                entries = skillManageEntries,
+                onExport = onExportSkill,
+                onDelete = onDeleteSkill,
+            )
+
+            SettingsPage.MODE_MANAGE -> ModeManagePage(
+                modes = userAgentModes,
+                onExport = onExportMode,
+                onDelete = onDeleteUserAgentMode,
             )
 
             SettingsPage.PREFERENCES -> PreferencesPage(
@@ -382,6 +410,8 @@ fun SettingsDialog(
                                 SettingsPage.HOME -> null
                                 SettingsPage.EXEC_ENV -> SettingsPage.AGENT
                                 SettingsPage.WORKSPACES -> SettingsPage.AGENT
+                                SettingsPage.SKILL_MANAGE -> SettingsPage.AGENT
+                                SettingsPage.MODE_MANAGE -> SettingsPage.AGENT
                                 SettingsPage.TTS -> SettingsPage.OTHER
                                 else -> page
                             }
@@ -427,7 +457,10 @@ fun SettingsDialog(
                                     .verticalScroll(rememberScrollState())
                                     .padding(16.dp),
                             ) {
-                                if (target == SettingsPage.WORKSPACES || target == SettingsPage.TTS || target == SettingsPage.EXEC_ENV) {
+                                if (target == SettingsPage.WORKSPACES || target == SettingsPage.TTS ||
+                                    target == SettingsPage.EXEC_ENV ||
+                                    target == SettingsPage.SKILL_MANAGE || target == SettingsPage.MODE_MANAGE
+                                ) {
                                     val parent = target.parentPage()
                                     val parentLabel = when (parent) {
                                         SettingsPage.AGENT -> s.agentSettingsTitle

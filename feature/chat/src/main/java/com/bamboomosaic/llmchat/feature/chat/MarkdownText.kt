@@ -40,6 +40,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bamboomosaic.llmchat.feature.chat.i18n.LocalAppStrings
@@ -289,6 +290,9 @@ private fun buildHighlightedCode(code: String, highlights: Highlights): Annotate
  * 20 轮：适合聊天的表格——无外框无竖线，行间横线，表头分隔加粗。
  * 列宽按各列内容的自然宽度计算（52~320dp）；自然总宽 ≤ 消息宽度时撑满消息宽度，
  * 超出时保持自然宽度并横向滚动（列宽不被挤压）。
+ * 48 轮 BUG-4 重构：滚动容器与表格内容分离——外层容器固定占满消息宽度并持有横向滚动，
+ * 表格内容（行/列）按自身宽度测量（widthIn min/max 约束），不再被外层宽度约束压成视口宽，
+ * 保证宽表最右列始终经横滑可达。
  */
 @Composable
 private fun BorderedTable(model: MarkdownComponentModel) {
@@ -321,41 +325,52 @@ private fun BorderedTable(model: MarkdownComponentModel) {
         val totalNatural = naturals.sum()
         // 自然总宽超出消息宽度 → 横向滚动模式（列宽保持自然值，不再挤压）
         val scrollable = totalNatural > availablePx
+        // 视口宽作为表格内容的最小宽（窄表撑满观感）；无界宽度宿主退化为纯内容宽
+        val viewportDp = if (maxWidth.value.isFinite()) maxWidth else Dp.Unspecified
+        val scrollState = rememberScrollState()
 
+        // 外层：占满消息宽度 + 持有横向滚动（内容可溢出容器，右缘经横滑可达）
         Column(
             modifier = Modifier
+                .fillMaxWidth()
                 .padding(vertical = 6.dp)
-                .then(if (scrollable) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
-                .then(
-                    if (scrollable) Modifier.width(with(density) { totalNatural.toDp() })
-                    else Modifier.fillMaxWidth(),
-                ),
+                .horizontalScroll(scrollState),
         ) {
-            rows.forEachIndexed { rowIndex, row ->
-                Row(modifier = if (scrollable) Modifier else Modifier.fillMaxWidth()) {
-                    (0 until columnCount).forEach { col ->
-                        Text(
-                            text = parseCellText(row.getOrElse(col) { "" }),
-                            style = cellStyle,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier =
-                                if (scrollable) {
-                                    Modifier
-                                        .width(with(density) { naturals[col].toDp() })
-                                        .padding(horizontal = 8.dp, vertical = 10.dp)
-                                } else {
-                                    Modifier
-                                        .weight(naturals[col])
-                                        .padding(horizontal = 8.dp, vertical = 10.dp)
-                                },
+            // 内层：表格内容按自身宽度测量——宽表保持自然总宽（min 不生效）；
+            // 窄表 min/max 钉在视口宽（加权列需要有界宽度才能按比例分配）
+            Column(
+                modifier = if (scrollable) {
+                    Modifier.widthIn(min = viewportDp)
+                } else {
+                    Modifier.widthIn(min = viewportDp, max = viewportDp)
+                },
+            ) {
+                rows.forEachIndexed { rowIndex, row ->
+                    Row(modifier = if (scrollable) Modifier else Modifier.fillMaxWidth()) {
+                        (0 until columnCount).forEach { col ->
+                            Text(
+                                text = parseCellText(row.getOrElse(col) { "" }),
+                                style = cellStyle,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier =
+                                    if (scrollable) {
+                                        Modifier
+                                            .width(with(density) { naturals[col].toDp() })
+                                            .padding(horizontal = 8.dp, vertical = 10.dp)
+                                    } else {
+                                        Modifier
+                                            .weight(naturals[col])
+                                            .padding(horizontal = 8.dp, vertical = 10.dp)
+                                    },
+                            )
+                        }
+                    }
+                    if (rowIndex < rows.lastIndex) {
+                        HorizontalDivider(
+                            color = if (rowIndex == 0) borderColor else borderColor.copy(alpha = 0.5f),
+                            thickness = if (rowIndex == 0) 1.dp else 0.5.dp,
                         )
                     }
-                }
-                if (rowIndex < rows.lastIndex) {
-                    HorizontalDivider(
-                        color = if (rowIndex == 0) borderColor else borderColor.copy(alpha = 0.5f),
-                        thickness = if (rowIndex == 0) 1.dp else 0.5.dp,
-                    )
                 }
             }
         }

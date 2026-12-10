@@ -498,6 +498,25 @@ interface AppStrings {
     /** 删除自定义模式回执 toast。 */
     val userAgentModeDeleted: String
 
+    // ===== 48 轮：技能管理 / 模式管理三级页（智能体设置内，删除 + 导出）=====
+    /** 「技能管理」入口与三级页标题。 */
+    val skillManageTitle: String
+    /** 智能体设置页技能管理入口说明。 */
+    val skillManageEntryHint: String
+    /** 技能管理页空态。 */
+    val skillManageEmpty: String
+    /** 智能体设置页模式管理入口说明。 */
+    val modeManageEntryHint: String
+    /** 模式管理页空态。 */
+    val modeManageEmpty: String
+    /** 技能/模式导出成功回执（SAF 写入完成）。 */
+    val skillExported: (String) -> String
+    val modeExported: (String) -> String
+    /** 导出失败回执前缀。 */
+    val exportFailed: String
+    /** 技能/模式管理删除二次确认正文（条目名插值）。 */
+    val deleteEntryConfirm: (String) -> String
+
     fun thisRound(prompt: Long, completion: Long, total: Long): String =
         String.format(thisRoundFormat, total, prompt, completion)
 
@@ -909,6 +928,17 @@ private val ZhCN = object : AppStrings {
         "标准/开发/文件/最大/节能为内置模式；自定义模式由智能体经 save_agent_mode 创建，可在此删除"
     override val agentModeLockedHint = "已开始对话，模式不可更改"
     override val userAgentModeDeleted = "已删除自定义模式"
+
+    // ===== 48 轮：技能管理 / 模式管理三级页 =====
+    override val skillManageTitle = "技能管理"
+    override val skillManageEntryHint = "已保存技能的删除与导出（SKILL.md）"
+    override val skillManageEmpty = "暂无技能：可在对话中让智能体经 save_skill 创建，或导入 SKILL.md"
+    override val modeManageEntryHint = "自定义模式的删除与导出（JSON）"
+    override val modeManageEmpty = "暂无自定义模式：可在对话中让智能体经 save_agent_mode 创建"
+    override val skillExported: (String) -> String = { n -> "已导出技能：$n" }
+    override val modeExported: (String) -> String = { n -> "已导出模式：$n" }
+    override val exportFailed = "导出失败："
+    override val deleteEntryConfirm: (String) -> String = { n -> "确定删除「$n」？此操作不可撤销。" }
 }
 
 private val ZhTW = object : AppStrings {
@@ -1303,6 +1333,17 @@ private val ZhTW = object : AppStrings {
         "標準/開發/檔案/最大/節能為內建模式；自訂模式由智能體經 save_agent_mode 建立，可在此刪除"
     override val agentModeLockedHint = "已開始對話，模式不可更改"
     override val userAgentModeDeleted = "已刪除自訂模式"
+
+    // ===== 48 輪：技能管理 / 模式管理三級頁 =====
+    override val skillManageTitle = "技能管理"
+    override val skillManageEntryHint = "已儲存技能的刪除與匯出（SKILL.md）"
+    override val skillManageEmpty = "暫無技能：可在對話中讓智能體經 save_skill 建立，或匯入 SKILL.md"
+    override val modeManageEntryHint = "自訂模式的刪除與匯出（JSON）"
+    override val modeManageEmpty = "暫無自訂模式：可在對話中讓智能體經 save_agent_mode 建立"
+    override val skillExported: (String) -> String = { n -> "已匯出技能：$n" }
+    override val modeExported: (String) -> String = { n -> "已匯出模式：$n" }
+    override val exportFailed = "匯出失敗："
+    override val deleteEntryConfirm: (String) -> String = { n -> "確定刪除「$n」？此操作無法復原。" }
 }
 
 private val EnUS = object : AppStrings {
@@ -1699,6 +1740,17 @@ private val EnUS = object : AppStrings {
         "Standard/Dev/File/Max/Eco are built-in modes; custom modes are created by the agent via save_agent_mode and can be deleted here"
     override val agentModeLockedHint = "Mode cannot be changed after conversation starts"
     override val userAgentModeDeleted = "Custom mode deleted"
+
+    // ===== Round 48: skill / mode management sub-pages =====
+    override val skillManageTitle = "Skill management"
+    override val skillManageEntryHint = "Delete or export saved skills (SKILL.md)"
+    override val skillManageEmpty = "No skills yet: ask the agent to create one via save_skill, or import a SKILL.md"
+    override val modeManageEntryHint = "Delete or export custom modes (JSON)"
+    override val modeManageEmpty = "No custom modes yet: ask the agent to create one via save_agent_mode"
+    override val skillExported: (String) -> String = { n -> "Skill exported: $n" }
+    override val modeExported: (String) -> String = { n -> "Mode exported: $n" }
+    override val exportFailed = "Export failed: "
+    override val deleteEntryConfirm: (String) -> String = { n -> "Delete \"$n\"? This cannot be undone." }
 }
 
 fun stringsFor(language: AppLanguage): AppStrings = when (language) {

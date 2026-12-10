@@ -25,9 +25,9 @@ android {
         applicationId = "com.bamboomosaic.llmchat"
         minSdk = 24
         targetSdk = 35
-        // 47 轮：智能体设置独立菜单 / 删全部内置技能 / Agent 五模式（标准/开发/文件/最大/节能，锁定会话）/ save_skill+save_agent_mode DIY（20 工具）
-        versionCode = 48
-        versionName = "1.1.0-snapshot.10"
+        // 48 轮收口：快照线转正发布线——1.1.0-prerelease.1（JSch 修复 / 管理三级页 / 5 bug 修复）
+        versionCode = 50
+        versionName = "1.1.0-prerelease.1"
     }
 
     compileOptions {

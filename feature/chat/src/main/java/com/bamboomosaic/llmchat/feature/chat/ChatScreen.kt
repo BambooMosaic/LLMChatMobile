@@ -105,6 +105,10 @@ private val BubbleRadius = 8.dp
 /** 44 轮：本进程是否已请求过 Android 13+ 通知权限（仅触发一次，用户拒绝也不影响后台保活）。 */
 private var notifPermissionRequestedInProcess = false
 
+/** 48 轮：导出建议文件名清洗——Windows/Android 非法文件名字符替换为下划线。 */
+private fun String.sanitizedFileName(): String =
+    replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifBlank { "export" }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
@@ -140,6 +144,8 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     val userAgentModes by viewModel.userAgentModes.collectAsState()
     // 45 轮：智能体 ask_user 待回答提问（coordinator 挂起时写入；combine 保证仅当前会话显示）
     val pendingAgentQuestion by viewModel.pendingAgentQuestion.collectAsState()
+    // 48 轮 BUG-1：发送 / 重新生成 / 编辑重发后的滚底信号（tick 递增触发一次强制滚底）
+    val scrollToBottomTick by viewModel.scrollToBottomTick.collectAsState()
 
     // 34 轮：rememberSaveable——旋转/折叠屏展开重建 Activity 时正在输入的文字不再丢失
     var input by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
@@ -260,6 +266,16 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                 lastFirstIndex = idx
             }
     }
+    // 48 轮 BUG-1：发送 / 重新生成 / 编辑重发后强制滚到最新回合——从顶部/中部发送时
+    // userScrolledUp 已锁死 nearBottom 跟随，必须显式解除并跳底（单帧直跳，同首次进会话口径）。
+    // 智能体会话同样受益（发送后视口贴新回合），流式跟随逻辑不动。
+    LaunchedEffect(scrollToBottomTick) {
+        if (scrollToBottomTick > 0) {
+            userScrolledUp = false
+            autoScrolledOnce = true
+            listState.scrollToItem(messages.size, BOTTOM_SCROLL_OFFSET)
+        }
+    }
     LaunchedEffect(messages.size, lastTextLength, reasoningLength) {
         if (messages.isEmpty()) return@LaunchedEffect
         // 用户手势滚动进行中：绝不强制滚动
@@ -361,6 +377,24 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) viewModel.importWorkspaceZip(uri, null)
+    }
+    // 48 轮：导出技能 SKILL.md / 自定义模式 JSON（SAF CreateDocument；rememberSaveable 防 SAF
+    // 选择期间 Activity 重建丢状态，模式同 pendingExportWorkspaceName）
+    var pendingExportSkillId by rememberSaveable { mutableStateOf<String?>(null) }
+    val exportSkillLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/markdown"),
+    ) { uri ->
+        val id = pendingExportSkillId
+        pendingExportSkillId = null
+        if (uri != null && id != null) viewModel.exportSkillTo(id, uri)
+    }
+    var pendingExportModeId by rememberSaveable { mutableStateOf<String?>(null) }
+    val exportModeLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        val id = pendingExportModeId
+        pendingExportModeId = null
+        if (uri != null && id != null) viewModel.exportModeTo(id, uri)
     }
     val importBackupLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
@@ -932,6 +966,23 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             // 47 轮：智能体设置页——用户自定义模式管理
             userAgentModes = userAgentModes,
             onDeleteUserAgentMode = viewModel::deleteUserAgentMode,
+            // 48 轮：技能管理 / 模式管理三级页（导出走 SAF launcher，删除直调 VM）
+            skillManageEntries = skillSelection.all,
+            onExportSkill = { id ->
+                pendingExportSkillId = id
+                // 48 轮 BUG-5：建议文件名用技能 label（裸 id 带 import_ 前缀无辨识度）；
+                // 找不到回退 id 并剥掉 import_ 前缀
+                val label = skillSelection.all.firstOrNull { it.id == id }?.label
+                    ?: id.removePrefix("import_")
+                exportSkillLauncher.launch("${label.sanitizedFileName()}.md")
+            },
+            onDeleteSkill = viewModel::deleteImportedSkill,
+            onExportMode = { id ->
+                pendingExportModeId = id
+                // 48 轮 BUG-2：建议文件名用模式名（裸 UUID 无辨识度）；找不到回退 id
+                val name = userAgentModes.firstOrNull { it.id == id }?.name ?: id
+                exportModeLauncher.launch("${name.sanitizedFileName()}.json")
+            },
             // 45 轮：执行环境（Termux 开通 + SSH 主机管理）
             termuxInstalled = termuxInstalled,
             sshHosts = sshHosts,

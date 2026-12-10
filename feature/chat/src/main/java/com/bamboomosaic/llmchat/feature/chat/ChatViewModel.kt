@@ -200,6 +200,11 @@ class ChatViewModel @Inject constructor(
     private val _messages = MutableStateFlow<List<UiMessage>>(emptyList())
     val messages: StateFlow<List<UiMessage>> = _messages.asStateFlow()
 
+    // 48 轮 BUG-1 修复：发送 / 重新生成 / 编辑重发后滚底信号（tick 递增 → ChatScreen 强制滚到
+    // 最新回合）。此前只靠 nearBottom 跟随，用户停在顶部/中部时 userScrolledUp 锁死自动滚动。
+    private val _scrollToBottomTick = MutableStateFlow(0)
+    val scrollToBottomTick: StateFlow<Int> = _scrollToBottomTick.asStateFlow()
+
     private val _error = MutableStateFlow<ApiError?>(null)
     val error: StateFlow<ApiError?> = _error.asStateFlow()
 
@@ -881,6 +886,65 @@ class ChatViewModel @Inject constructor(
         return importedSkills().firstOrNull { it.id == id }
     }
 
+    // ===== 48 轮：技能 / 自定义模式导出（SAF，经 backupEvent 回执）=====
+
+    /** 读取指定技能的 SKILL.md 原文（导出用）；id 非法或文件不存在返回 null（口径同 deleteImportedSkill）。 */
+    fun skillMarkdown(id: String): String? {
+        val safeId = id.isNotBlank() && !id.contains('/') && !id.contains('\\') &&
+            !id.contains("..") && java.io.File(id).name == id
+        if (!safeId) return null
+        val file = java.io.File(skillsDir(), "$id.md")
+        return if (file.isFile) runCatching { file.readText() }.getOrNull() else null
+    }
+
+    /** 按 id 查用户自定义智能体模式（模式导出用；stateIn 快照同步读，订阅在 UI 打开设置时活跃）。 */
+    fun userAgentModeById(id: String): com.bamboomosaic.llmchat.core.domain.UserAgentMode? =
+        userAgentModes.value.firstOrNull { it.id == id }
+
+    /** 导出技能 SKILL.md 到所选 SAF URI；成功回执用技能显示名（从选择快照查，查不到回退 id）。 */
+    fun exportSkillTo(id: String, uri: android.net.Uri) {
+        val s = com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.value.language)
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val markdown = skillMarkdown(id) ?: throw java.io.IOException(s.writeFileFailed)
+                    appContext.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(markdown.toByteArray(Charsets.UTF_8))
+                    } ?: throw java.io.IOException(s.writeFileFailed)
+                }
+            }
+            val label = _skillSelection.value.all.firstOrNull { it.id == id }?.label ?: id
+            _backupEvent.value = result.fold(
+                onSuccess = { s.skillExported(label) },
+                onFailure = { e -> s.exportFailed + (e.message ?: "") },
+            )
+        }
+    }
+
+    /** 导出用户自定义模式为 JSON（name + prompt）到所选 SAF URI，经 backupEvent 回执。 */
+    fun exportModeTo(id: String, uri: android.net.Uri) {
+        val s = com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.value.language)
+        viewModelScope.launch {
+            val mode = userAgentModeById(id)
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val target = mode ?: throw java.io.IOException(s.writeFileFailed)
+                    val json = org.json.JSONObject().apply {
+                        put("name", target.name)
+                        put("prompt", target.prompt)
+                    }.toString()
+                    appContext.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(json.toByteArray(Charsets.UTF_8))
+                    } ?: throw java.io.IOException(s.writeFileFailed)
+                }
+            }
+            _backupEvent.value = result.fold(
+                onSuccess = { s.modeExported(mode?.name ?: id) },
+                onFailure = { e -> s.exportFailed + (e.message ?: "") },
+            )
+        }
+    }
+
     /**
      * 当前会话生效技能名（多选摘要）：按存储顺序顿号连接（如「代码助手、网页研究员」）；
      * 无选中 = 空串；非 AGENT 模式恒空串。
@@ -1131,6 +1195,8 @@ class ChatViewModel @Inject constructor(
                 UiMessage(MessageRole.ASSISTANT, "", isStreaming = true)
         }
         _pendingImages.value = emptyList()
+        // 48 轮：发送即滚底（新回合出现在视口外时不再依赖 nearBottom 跟随）
+        _scrollToBottomTick.value++
 
         if (isAgentMode) {
             // 44 轮：走 Agent 分支绝不置 _streamGenerating = true，由 agentCoordinator.startRun 驱动 isGenerating
@@ -1229,6 +1295,8 @@ class ChatViewModel @Inject constructor(
         _messages.update {
             withoutLastAssistant + UiMessage(MessageRole.ASSISTANT, "", isStreaming = true)
         }
+        // 48 轮：重新生成后视口切到最新回合（同发送滚底口径）
+        _scrollToBottomTick.value++
 
         // 历史消息（不含最后的助手消息），用于拼请求
         val history = withoutLastAssistant
@@ -1364,6 +1432,8 @@ class ChatViewModel @Inject constructor(
                 it + UiMessage(MessageRole.USER, newText) +
                     UiMessage(MessageRole.ASSISTANT, "", isStreaming = true)
             }
+            // 48 轮：编辑重发后视口切到最新回合（同发送滚底口径）
+            _scrollToBottomTick.value++
 
             val outgoing = history.map { ChatMessage(it.role, it.text, images = it.images, toolCalls = it.toolCalls) }
                 .stripOldImages(keepLastForContext = true) +
