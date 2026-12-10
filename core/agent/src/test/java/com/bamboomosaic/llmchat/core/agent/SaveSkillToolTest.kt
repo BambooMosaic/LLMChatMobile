@@ -6,7 +6,11 @@ import com.bamboomosaic.llmchat.core.agent.tools.CreateFileTool
 import com.bamboomosaic.llmchat.core.agent.tools.SaveSkillTool
 import com.bamboomosaic.llmchat.core.agent.tools.SearchTool
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,7 +20,8 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 
-/** 47 轮：save_skill 工具单测——校验/白名单检查/落盘格式与 SkillImporter 回读一致性/重名去重。 */
+/** 47 轮：save_skill 工具单测——校验/白名单检查/落盘格式与 SkillImporter 回读一致性/重名去重。
+ * 48 轮：description 改为必填参数（由智能体自己写、落盘 frontmatter 作技能列表副标题），补校验与落盘断言。 */
 class SaveSkillToolTest {
 
     @get:Rule
@@ -35,9 +40,15 @@ class SaveSkillToolTest {
         ),
     )
 
-    private fun args(name: String, prompt: String, allowedTools: String? = null): String =
+    private fun args(
+        name: String,
+        prompt: String,
+        allowedTools: String? = null,
+        description: String = "一句话描述：单元测试技能用途",
+    ): String =
         buildJsonObject {
             put("name", name)
+            put("description", description)
             put("prompt", prompt)
             if (allowedTools != null) put("allowed_tools", allowedTools)
         }.toString()
@@ -51,24 +62,40 @@ class SaveSkillToolTest {
         assertEquals("save_skill", registry.specs().single().name)
     }
 
+    @Test
+    fun saveSkillSchemaRequiresDescription() {
+        val tool = newTool(tempFolder.newFolder("skills_schema_desc"), registry = null)
+        val schema = Json.parseToJsonElement(tool.parametersJson).jsonObject
+        val required = schema["required"]!!.jsonArray.map { it.jsonPrimitive.content }
+        assertEquals(listOf("name", "description", "prompt"), required)
+        val desc = schema["properties"]!!.jsonObject["description"]!!.jsonObject
+        assertEquals("string", desc["type"]!!.jsonPrimitive.content)
+    }
+
     // ==================== 正常保存 ====================
 
     @Test
     fun saveWritesMarkdownFileThatRoundTripsThroughImporter() = runBlocking {
         val dir = tempFolder.newFolder("skills_ok")
         val prompt = "你当前以「财报分析」技能工作：先 web_search 搜集数据，再输出结构化报告。"
+        val description = "分析上市公司财报数据并输出结构化结论"
         val result = newTool(dir, registry = null).execute(
-            args("财报分析", prompt),
+            args("财报分析", prompt, description = description),
             ToolContext(workspaceRoot = null, sessionId = "s1"),
         )
         assertTrue(result.output, result.success)
         assertTrue(result.output.contains("已创建技能「财报分析」"))
         val file = File(dir, "import_财报分析.md")
         assertTrue(file.isFile)
-        // 与导入技能同一解析路径回读：id/name/prompt 一致，未传 allowed_tools = 不限制
+        // 48 轮：description 落盘 frontmatter（技能列表副标题来源），不再使用统一固定文案
+        assertTrue(file.readText(), file.readText().contains("description: $description"))
+        assertFalse(file.readText().contains("由智能体经 save_skill 创建"))
+        // 与导入技能同一解析路径回读：id/name/description/prompt 一致，未传 allowed_tools = 不限制
         val skill = SkillImporter.parse(file.readText(), fallbackName = "whatever")!!
         assertEquals("import_财报分析", skill.id)
         assertEquals("财报分析", skill.nameZhCN)
+        assertEquals(description, skill.descZhCN)
+        assertEquals(description, skill.descEn)
         assertEquals(prompt, skill.systemPrompt)
         assertEquals(null, skill.allowedTools)
     }
@@ -155,6 +182,53 @@ class SaveSkillToolTest {
         )
         assertFalse(result.success)
         assertTrue(result.output, result.output.contains("无法生成有效标识"))
+    }
+
+    // ==================== description 校验（48 轮） ====================
+
+    @Test
+    fun rejectsMissingBlankOrOversizeDescription() = runBlocking {
+        val dir = tempFolder.newFolder("skills_desc_validate")
+        val tool = newTool(dir, registry = null)
+        val ctx = ToolContext(null, "s1")
+
+        // 缺失 description 键
+        val missing = buildJsonObject {
+            put("name", "技能D")
+            put("prompt", "提示词")
+        }.toString()
+        val missingResult = tool.execute(missing, ctx)
+        assertFalse(missingResult.success)
+        assertTrue(missingResult.output, missingResult.output.contains("description 为必填"))
+        assertTrue(missingResult.output, missingResult.output.contains("一句话描述技能用途"))
+
+        // 空白 description 同样拒绝
+        val blank = tool.execute(args("技能D", "提示词", description = "   "), ctx)
+        assertFalse(blank.success)
+        assertTrue(blank.output, blank.output.contains("description 为必填"))
+
+        // 超长（121 字）拒绝，与 name/prompt 同风格报错
+        val oversize = tool.execute(args("技能D", "提示词", description = "长".repeat(121)), ctx)
+        assertFalse(oversize.success)
+        assertTrue(oversize.output, oversize.output.contains("上限 120 字"))
+
+        // 全部失败：不落盘
+        assertTrue(dir.listFiles().isNullOrEmpty())
+    }
+
+    @Test
+    fun maxLengthDescriptionIsAcceptedAndPersisted() = runBlocking {
+        val dir = tempFolder.newFolder("skills_desc_max")
+        val description = "描".repeat(120)
+        val result = newTool(dir, registry = null).execute(
+            args("满长描述", "提示词", description = description),
+            ToolContext(null, "s1"),
+        )
+        assertTrue(result.output, result.success)
+        val file = File(dir, "import_满长描述.md")
+        assertTrue(file.isFile)
+        val skill = SkillImporter.parse(file.readText(), "x")!!
+        assertEquals(description, skill.descZhCN)
     }
 
     // ==================== 重名去重 ====================

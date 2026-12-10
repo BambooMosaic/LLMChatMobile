@@ -20,6 +20,8 @@ import java.io.File
  * （后缀进 frontmatter name，保证 parse 回读 id 与文件名一致，不产生同 id 双条目）。
  * allowed_tools 逐个校验必须存在于工具注册表（[registryProvider] 延迟取注册表——本工具
  * 自身也在注册表里，构造期引用会成环，故由 AgentModule 用 holder 回填）。
+ * 48 轮：description 改为必填参数，由智能体自己写一句话技能描述，随 frontmatter 落盘
+ * 并显示为技能列表副标题（不再使用统一固定文案）。
  */
 class SaveSkillTool(
     private val skillsDir: File,
@@ -33,7 +35,7 @@ class SaveSkillTool(
             "当用户明确表示「把刚才的做法保存为技能」「我想自定义一个技能」或描述了一个以后要重复使用的固定流程时使用。"
 
     override val parametersJson =
-        """{"type":"object","properties":{"name":{"type":"string","description":"技能名（≤24字，如 财报分析）"},"prompt":{"type":"string","description":"技能提示词（约束 Agent 行为，≤4000字）"},"allowed_tools":{"type":"string","description":"可选：逗号分隔的工具白名单（如 web_search,run_code；省略=不限制工具）"}},"required":["name","prompt"]}"""
+        """{"type":"object","properties":{"name":{"type":"string","description":"技能名（≤24字，如 财报分析）"},"description":{"type":"string","description":"一句话描述技能用途（≤120字，显示为技能列表副标题）"},"prompt":{"type":"string","description":"技能提示词（约束 Agent 行为，≤4000字）"},"allowed_tools":{"type":"string","description":"可选：逗号分隔的工具白名单（如 web_search,run_code；省略=不限制工具）"}},"required":["name","description","prompt"]}"""
 
     override suspend fun execute(argsJson: String, context: ToolContext): ToolExecutionResult = try {
         doExecute(argsJson)
@@ -44,12 +46,20 @@ class SaveSkillTool(
 
     private fun doExecute(argsJson: String): ToolExecutionResult {
         val obj = parseArgs(argsJson)
-            ?: return ToolExecutionResult(false, "参数解析失败，需要 name 与 prompt（allowed_tools 可选）")
+            ?: return ToolExecutionResult(false, "参数解析失败，需要 name、description 与 prompt（allowed_tools 可选）")
 
         val name = obj.scalar("name")
         if (name.isEmpty()) return ToolExecutionResult(false, "缺少 name：请提供技能名（≤24字）")
         if (name.length > MAX_NAME_LENGTH) {
             return ToolExecutionResult(false, "技能名过长（${name.length} 字），上限 $MAX_NAME_LENGTH 字，请缩短后重试")
+        }
+        // 48 轮：description 必填——由智能体自己写一句话描述，落盘 frontmatter 后作为技能列表副标题
+        val description = obj.scalar("description")
+        if (description.isEmpty()) {
+            return ToolExecutionResult(false, "description 为必填：一句话描述技能用途")
+        }
+        if (description.length > MAX_DESC_LENGTH) {
+            return ToolExecutionResult(false, "技能描述过长（${description.length} 字），上限 $MAX_DESC_LENGTH 字，请精简后重试")
         }
         val prompt = obj.scalar("prompt")
         if (prompt.isEmpty()) return ToolExecutionResult(false, "缺少 prompt：请提供技能提示词（约束 Agent 在该技能下的行为）")
@@ -81,7 +91,7 @@ class SaveSkillTool(
 
         val markdown = SkillImporter.buildMarkdown(
             name = finalName,
-            description = SAVED_DESCRIPTION,
+            description = description,
             prompt = prompt,
             allowedTools = allowedTools,
         )
@@ -115,11 +125,9 @@ class SaveSkillTool(
 
     private companion object {
         const val MAX_NAME_LENGTH = 24
+        const val MAX_DESC_LENGTH = 120
         const val MAX_PROMPT_LENGTH = 4000
         const val MAX_NAME_SUFFIX = 99
-
-        /** 保存技能的统一描述（技能菜单显示用）。 */
-        const val SAVED_DESCRIPTION = "由智能体经 save_skill 创建"
     }
 }
 
