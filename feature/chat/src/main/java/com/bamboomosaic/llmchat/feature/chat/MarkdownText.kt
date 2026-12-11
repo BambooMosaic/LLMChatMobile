@@ -1,6 +1,7 @@
 package com.bamboomosaic.llmchat.feature.chat
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.horizontalScroll
@@ -30,6 +31,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.graphics.Color
@@ -328,6 +331,10 @@ private fun BorderedTable(model: MarkdownComponentModel) {
         // 视口宽作为表格内容的最小宽（窄表撑满观感）；无界宽度宿主退化为纯内容宽
         val viewportDp = if (maxWidth.value.isFinite()) maxWidth else Dp.Unspecified
         val scrollState = rememberScrollState()
+        // 49 轮：网格线配色与表头底色（BUG-4 重构时竖向分界线与表头底色丢失，此处补回）
+        val headerBackground = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+        val gridColor = borderColor
+        val gridStroke = with(density) { 0.5.dp.toPx() }
 
         // 外层：占满消息宽度 + 持有横向滚动（内容可溢出容器，右缘经横滑可达）
         Column(
@@ -339,13 +346,27 @@ private fun BorderedTable(model: MarkdownComponentModel) {
             // 内层：表格内容按自身宽度测量——宽表保持自然总宽（min 不生效）；
             // 窄表 min/max 钉在视口宽（加权列需要有界宽度才能按比例分配）
             Column(
-                modifier = if (scrollable) {
+                modifier = (if (scrollable) {
                     Modifier.widthIn(min = viewportDp)
                 } else {
                     Modifier.widthIn(min = viewportDp, max = viewportDp)
-                },
+                })
+                    .border(1.dp, borderColor, RoundedCornerShape(4.dp))
+                    .drawBehind {
+                        // 列间竖向分界线：按自然列宽比例定位（滚动模式 size.width=自然总宽，精确；
+                        // 撑满模式各列按权重分配，比例定位同样精确）
+                        if (totalNatural > 0f) {
+                            var acc = 0f
+                            for (i in 0 until columnCount - 1) {
+                                acc += naturals[i]
+                                val x = acc * (size.width / totalNatural)
+                                drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), gridStroke)
+                            }
+                        }
+                    },
             ) {
                 rows.forEachIndexed { rowIndex, row ->
+                    val isHeader = rowIndex == 0
                     Row(modifier = if (scrollable) Modifier else Modifier.fillMaxWidth()) {
                         (0 until columnCount).forEach { col ->
                             Text(
@@ -353,15 +374,15 @@ private fun BorderedTable(model: MarkdownComponentModel) {
                                 style = cellStyle,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier =
-                                    if (scrollable) {
+                                    (if (scrollable) {
                                         Modifier
                                             .width(with(density) { naturals[col].toDp() })
-                                            .padding(horizontal = 8.dp, vertical = 10.dp)
                                     } else {
                                         Modifier
                                             .weight(naturals[col])
-                                            .padding(horizontal = 8.dp, vertical = 10.dp)
-                                    },
+                                    })
+                                        .then(if (isHeader) Modifier.background(headerBackground) else Modifier)
+                                        .padding(horizontal = 8.dp, vertical = 10.dp),
                             )
                         }
                     }
