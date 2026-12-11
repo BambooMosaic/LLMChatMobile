@@ -11,13 +11,14 @@ package com.bamboomosaic.llmchat.core.agent.skill
  * id 规则：`import_` + name 转小写、空白转下划线、去文件名非法字符、截 40 字符；
  * 规整后为空则用 fallbackName 走同一规则；仍为空则用正文内容哈希兜底（保证可写文件名）。
  *
- * 解析失败（空文件/纯空白文件，或正文与最终 name 全空）返回 null。附加提示词超 8000 字符截断；
- * allowed-tools 为空串/缺失 → null（全部工具）。
+ * 解析失败（空文件/纯空白文件，或正文与最终 name 全空）返回 null。附加提示词超 100000 字符截断
+ * （49 轮：8000 → 100000，与内置技能/自建技能的放宽同步——复杂技能提示词本身可能数千字，
+ * 大文档处理类技能需要携带模板与示例）；allowed-tools 为空串/缺失 → null（全部工具）。
  */
 object SkillImporter {
 
     /** 导入技能附加提示词上限（防止单条导入技能撑爆上下文）。 */
-    private const val MAX_PROMPT_LENGTH = 8000
+    private const val MAX_PROMPT_LENGTH = 100_000
 
     /** id 后缀（import_ 之外部分）最大长度。 */
     private const val MAX_ID_SUFFIX_LENGTH = 40

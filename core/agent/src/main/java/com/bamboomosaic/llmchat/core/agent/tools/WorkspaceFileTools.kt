@@ -221,7 +221,9 @@ class ReadFileTool : AgentTool {
             val capped = text.take(MAX_READ_CHARS)
             ToolExecutionResult(
                 true,
-                if (text.length > MAX_READ_CHARS) "$capped\n\n[过长已截断，共 ${text.length} 字符]" else capped,
+                if (text.length > MAX_READ_CHARS) {
+                    "$capped\n\n[文件过长已截断：显示前 $MAX_READ_CHARS 字符，全文共 ${text.length} 字符]"
+                } else capped,
             )
         } catch (e: Exception) {
             ToolExecutionResult(false, "读取失败：${e.message ?: e.javaClass.simpleName}")
@@ -292,6 +294,7 @@ class DeleteFileTool : AgentTool {
 }
 
 private const val MAX_WRITE_CHARS = 200_000
-private const val MAX_READ_CHARS = 30_000
+// 49 轮：30_000 → 100_000（内置技能重建后长文总结/深度调研等技能需要整篇读入长文档）
+private const val MAX_READ_CHARS = 100_000
 private const val MAX_DEPTH = 6
 private const val MAX_ENTRIES = 200

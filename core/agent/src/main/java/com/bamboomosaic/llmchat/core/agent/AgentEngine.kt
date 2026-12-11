@@ -74,6 +74,8 @@ class AgentEngine @Inject constructor(
         var failure: AgentEvent.Failed? = null
         var round = 0
         var autoContinueCount = 0
+        // 49 轮：预算首次触顶注入一次收尾指令，之后的轮次才允许硬停
+        var budgetWrapUpSent = false
         // 41 轮：最后一轮的正文/思考（每轮成功后更新）——Done/Failed 带出，
         // VM 据此区分「中间汇报」（时间线步骤）与「最终回答」（消息正文）
         var lastRoundText = ""
@@ -296,7 +298,10 @@ class AgentEngine @Inject constructor(
                         sshHosts = params.sshHosts,
                     ),
                 )
-                val trimmedResult = result.output.take(MAX_TOOL_RESULT_CHARS)
+                // 49 轮：read_file 结果上限放宽到与读取上限一致（10 万字符），其余工具维持 6 千
+                // 防网页/命令输出撑爆上下文；截断时附提示，模型不再需要盲猜
+                val maxResultChars = if (call.name == "read_file") MAX_READ_RESULT_CHARS else MAX_TOOL_RESULT_CHARS
+                val trimmedResult = result.output.take(maxResultChars)
                 val info = ToolCallInfo(
                     id = call.id,
                     name = call.name,
@@ -313,18 +318,32 @@ class AgentEngine @Inject constructor(
                         recentCache[cacheKey] = info
                     }
                 }
-                val wireText = if (!result.success && wasLengthTruncated) {
-                    trimmedResult + TRUNCATED_TOOL_CALL_NOTICE
+                val truncationNotice = if (result.output.length > maxResultChars) {
+                    "\n\n[工具结果过长已截断：显示前 $maxResultChars 字符，完整共 ${result.output.length} 字符]"
                 } else {
-                    trimmedResult
+                    ""
+                }
+                val wireText = when {
+                    !result.success && wasLengthTruncated -> trimmedResult + truncationNotice + TRUNCATED_TOOL_CALL_NOTICE
+                    else -> trimmedResult + truncationNotice
                 }
                 appendToolResult(working, info, wireText)
                 emit(AgentEvent.ToolFinished(info))
             }
 
-            // Token 预算闸（工具轮结束后检查，下一轮不再发起）
+            // Token 预算闸（工具轮结束后检查）：首次触顶不再硬停——注入一次收尾指令，
+            // 让模型总结进度与未完成项（49 轮修复「说了要验证却没验证就停」的断头收尾）；
+            // 收尾轮之后再触顶才真正停止
             if (promptTokens + completionTokens > params.tokenBudget) {
-                note = "已达到 Token 预算上限（${params.tokenBudget}），自动停止"
+                if (!budgetWrapUpSent) {
+                    budgetWrapUpSent = true
+                    working += ChatMessage(
+                        role = MessageRole.USER,
+                        content = BUDGET_WRAP_UP_PROMPT,
+                    )
+                    continue
+                }
+                note = "已达到 Token 预算上限（${params.tokenBudget}），已完成收尾总结后自动停止"
                 break
             }
         }
@@ -390,6 +409,9 @@ class AgentEngine @Inject constructor(
 
         /** 单条工具结果回传给模型的长度上限（防超长网页撑爆上下文）。 */
         private const val MAX_TOOL_RESULT_CHARS = 6000
+
+        /** read_file 结果上限（49 轮放宽到与读取上限一致；其余工具仍 6 千防上下文爆炸）。 */
+        private const val MAX_READ_RESULT_CHARS = 100_000
 
         /**
          * 会修改工作区/外部状态或依赖会话现场的工具集合（45 轮扩充）：
@@ -459,7 +481,7 @@ class AgentEngine @Inject constructor(
         /** Agent 行为说明（追加在 system 提示词末尾；中文与现有提示词体系一致）。 */
         private const val AGENT_PREAMBLE = "\n\n[智能体模式说明] 你现在处于智能体模式，可使用的工具：" +
             "web_search（联网搜索，DeepSeek 代理）、" +
-            "web_read（静态抓取，速度快）/ browser_read（真实浏览器渲染，SPA/动态页面用这个）、" +
+            "web_read（静态抓取，速度快）/ browser_read（真实浏览器渲染，SPA/动态页面用这个；也可传工作区 path 渲染本地 HTML 做自检）、" +
             "download_file（下载网络文件到工作区，支持 GitHub raw/release 直链）、" +
             "exec_ssh（通过 SSH 在远程电脑/服务器执行命令并返回输出，需用户已配置主机）、" +
             "exec_termux（调用设备上已安装的 Termux 执行真实 Linux 命令（python/gcc/git 等），未安装时返回引导）、" +
@@ -482,7 +504,10 @@ class AgentEngine @Inject constructor(
             "可以一次声明多个相互独立的工具调用；拿到结果后继续推理；" +
             "全部工作完成后用简洁的 Markdown 输出最终回答并简述改动。"
 
-        /** 长度截断且无工具调用时的内部续推提示。 */
+        /** 49 轮：预算首次触顶时注入的收尾指令（让模型总结进度与未完成项，不硬停）。 */
+        private const val BUDGET_WRAP_UP_PROMPT =
+            "[系统提示] Token 预算已达上限。请立即停止调用任何工具，用一段话总结：1) 已完成的内容与产物位置；" +
+                "2) 尚未完成的步骤（供用户后续让你继续）。不要再发起新的操作。"
         private const val AUTO_CONTINUE_LENGTH_PROMPT =
             "[系统提示] 你上一轮输出因长度上限被截断，尚未完成任务。请直接继续调用工具完成未尽工作；" +
                 "对于较长文件，请先写入主体骨架，再用 edit_file 分步补充。"

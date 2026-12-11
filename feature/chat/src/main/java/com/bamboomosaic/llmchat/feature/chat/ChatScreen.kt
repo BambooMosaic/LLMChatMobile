@@ -967,7 +967,8 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             userAgentModes = userAgentModes,
             onDeleteUserAgentMode = viewModel::deleteUserAgentMode,
             // 48 轮：技能管理 / 模式管理三级页（导出走 SAF launcher，删除直调 VM）
-            skillManageEntries = skillSelection.all,
+            // 49 轮：管理页只管自建/导入技能（导出/删除）——内置条目不入此列表（deletable=false）
+            skillManageEntries = skillSelection.all.filter { it.deletable },
             onExportSkill = { id ->
                 pendingExportSkillId = id
                 // 48 轮 BUG-5：建议文件名用技能 label（裸 id 带 import_ 前缀无辨识度）；

@@ -28,8 +28,11 @@ import kotlin.coroutines.resumeWithException
  * 40 轮：browser_read——无头 WebView 真实渲染网页并提取正文。
  * 与 WebReadTool（OkHttp 静态抓 HTML）互补：本工具跑真实浏览器引擎，
  * 能处理 JavaScript 重度页面（SPA/动态渲染），web_read 打开是乱码/空壳的页面改用本工具。
+ * 49 轮：新增工作区本地 HTML 渲染——传 path（工作区内相对路径）时读取文件用
+ * loadDataWithBaseURL 装载（不走网络），url 与 path 二选一（都传以 path 优先），
+ * 用于 html-dev 等技能「create_file 写 HTML → 渲染自检」闭环。
  * 机制参照 RunCodeTool 的主线程模式（Handler + suspendCancellableCoroutine）但**独立实例**
- * 且允许网络（不做任何请求拦截）；懒创建复用，loadUrl → onPageFinished → 额外等待
+ * 且允许网络（不做任何请求拦截）；懒创建复用，loadUrl/loadDataWithBaseURL → onPageFinished → 额外等待
  * wait_ms → evaluateJavascript 提取 title + body.innerText → 截断回传。
  * 全流程由 withTimeoutOrNull(BROWSER_TIMEOUT_MS) 熔断；execute 保证不抛异常。
  */
@@ -43,10 +46,11 @@ class BrowserTool @Inject constructor(
         "用内置真实浏览器（无头 WebView）打开网页并提取正文。" +
             "支持 JavaScript 重度页面（SPA/动态渲染），区别于 web_read 的静态抓取；" +
             "当 web_read 打开是乱码或空壳页面时改用本工具。返回页面标题与正文纯文本，过长自动截断。" +
-            "限制：需要网络；无登录态（无法读取需要登录的页面）；等待渲染最多约 20 秒。"
+            "也可传工作区 path 参数（与 url 二选一）渲染工作区内的本地 HTML 文件做自检（无需网络）。" +
+            "限制：url 模式需要网络；无登录态（无法读取需要登录的页面）；等待渲染最多约 20 秒。"
 
     override val parametersJson =
-        """{"type":"object","properties":{"url":{"type":"string","description":"要打开的网页地址，http(s):// 开头"},"wait_ms":{"type":"string","description":"可选：页面加载完成后的额外等待毫秒数（SPA 异步渲染场景），100~8000，默认 1500"}},"required":["url"]}"""
+        """{"type":"object","properties":{"url":{"type":"string","description":"要打开的网页地址，http(s):// 开头（与 path 二选一）"},"path":{"type":"string","description":"可选：工作区内 HTML 文件相对路径（与 url 二选一，都传以 path 优先），渲染本地 HTML 做自检，如 about.html"},"wait_ms":{"type":"string","description":"可选：页面加载完成后的额外等待毫秒数（SPA 异步渲染场景），100~8000，默认 1500"}}}"""
 
     /** 主线程调度器：WebView 的创建 / loadUrl / evaluateJavascript 全部经它落在主线程。 */
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -65,20 +69,43 @@ class BrowserTool @Inject constructor(
 
     override suspend fun execute(argsJson: String, context: ToolContext): ToolExecutionResult {
         // 参数解析（IO 线程即可，不碰 WebView）
+        var urlArg: String? = null
+        var pathArg: String? = null
         val url: String
+        val htmlContent: String? // 非 null → path 模式（工作区本地 HTML 渲染，不走网络）
         val waitMs: Long
         try {
             val obj = Json.parseToJsonElement(argsJson) as? JsonObject
                 ?: return ToolExecutionResult(false, "参数不是 JSON 对象")
-            url = obj["url"]?.jsonPrimitive?.content?.trim()
-                ?: return ToolExecutionResult(false, "缺少 url 参数")
+            urlArg = obj["url"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotEmpty() }
+            pathArg = obj["path"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotEmpty() }
             waitMs = obj["wait_ms"]?.jsonPrimitive?.content?.trim()?.toLongOrNull()
                 ?.coerceIn(WAIT_MS_MIN, WAIT_MS_MAX) ?: DEFAULT_WAIT_MS
         } catch (e: Exception) {
             return ToolExecutionResult(false, "参数解析失败：${e.message}")
         }
-        if (!url.startsWith("http://") && !url.startsWith("https://")) {
-            return ToolExecutionResult(false, "url 必须以 http:// 或 https:// 开头：$url")
+        // url 与 path 二选一（都传以 path 优先）；文件校验与读取放在参数解析 catch 之外，错误语义分开
+        if (pathArg != null) {
+            val (file, err) = resolveInWorkspace(context, pathArg)
+            if (err != null) return ToolExecutionResult(false, err)
+            if (!file.exists()) return ToolExecutionResult(false, "工作区文件不存在：$pathArg")
+            if (file.isDirectory) return ToolExecutionResult(false, "path 指向的是目录而非 HTML 文件：$pathArg")
+            if (file.length() > MAX_HTML_BYTES) {
+                return ToolExecutionResult(false, "HTML 文件过大（超过 1MB 上限），无法渲染：$pathArg")
+            }
+            htmlContent = try {
+                file.readText(Charsets.UTF_8)
+            } catch (e: Exception) {
+                return ToolExecutionResult(false, "读取工作区文件失败：${e.message ?: e.javaClass.simpleName}")
+            }
+            url = ""
+        } else {
+            url = urlArg
+                ?: return ToolExecutionResult(false, "url 与 path 二选一，至少传一个（url 为 http(s):// 网址，path 为工作区内 HTML 相对路径）")
+            if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                return ToolExecutionResult(false, "url 必须以 http:// 或 https:// 开头：$url")
+            }
+            htmlContent = null
         }
 
         // 整套流程（load + wait + extract）统一熔断；execute 外层 runCatching 双保险不抛异常。
@@ -94,7 +121,13 @@ class BrowserTool @Inject constructor(
                         try {
                             if (!cont.isActive) return@post
                             pendingPageLoad = cont
-                            ensureWebView().loadUrl(url)
+                            val wv = ensureWebView()
+                            if (htmlContent != null) {
+                                // path 模式：loadDataWithBaseURL 装载本地 HTML（不走网络，单文件全内联，baseUrl=null）
+                                wv.loadDataWithBaseURL(null, htmlContent, "text/html", "utf-8", null)
+                            } else {
+                                wv.loadUrl(url)
+                            }
                         } catch (t: Throwable) {
                             pendingPageLoad = null
                             cont.resumeWithException(t)
@@ -135,7 +168,7 @@ class BrowserTool @Inject constructor(
                 }
                 return ToolExecutionResult(false, "页面加载超时（${BROWSER_TIMEOUT_MS / 1000} 秒）")
             }
-            buildOutput(extracted.first, extracted.second)
+            buildOutput(extracted.first, extracted.second, pathArg?.let { "工作区文件 $it" })
         }.getOrElse { t ->
             ToolExecutionResult(false, "网页渲染读取失败：${t.message ?: t.javaClass.simpleName}")
         }
@@ -212,11 +245,16 @@ class BrowserTool @Inject constructor(
         return title to text
     }
 
-    /** 组装输出：「标题：title\n\n正文」；正文空给占位说明（success=true）；总长截断 8000。 */
-    private fun buildOutput(title: String, text: String): ToolExecutionResult {
+    /** 组装输出：「标题：title\n\n正文」；path 模式附「来源：工作区文件 <path>」；正文空给占位说明（success=true）；总长截断 8000。 */
+    private fun buildOutput(title: String, text: String, source: String? = null): ToolExecutionResult {
         val body = text.trim().takeIf { it.isNotEmpty() }
             ?: "（页面无可提取正文，可能是纯脚本渲染未完成或非内容页）"
         val output = buildString {
+            if (source != null) {
+                append("来源：")
+                append(source)
+                append("\n\n")
+            }
             if (title.isNotBlank()) {
                 append("标题：")
                 append(title.trim())
@@ -245,6 +283,9 @@ class BrowserTool @Inject constructor(
 
         /** 输出长度上限：标题 + 正文合计（与 web_read 同口径）。 */
         const val MAX_OUTPUT_CHARS = 8000
+
+        /** path 模式 HTML 文件大小上限（1MB，防超大 HTML 拖垮 WebView 渲染）。 */
+        const val MAX_HTML_BYTES = 1_000_000L
 
         /** 正文提取脚本：对象字面量表达式 → 回调值直接是 JSON 对象字面量字符串。
          *  body 为 null（非 HTML/未渲染）时 text 回退空串，不抛 JS 异常。 */

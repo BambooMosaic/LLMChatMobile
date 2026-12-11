@@ -169,8 +169,19 @@ class SaveSkillToolTest {
         assertFalse(tool.execute(args("   ", "提示词"), ctx).success)
         assertFalse(tool.execute(args("技能C", "  "), ctx).success)
         assertFalse(tool.execute(args(" ".repeat(25), "提示词"), ctx).success)
-        assertFalse(tool.execute(args("技能C", "长".repeat(4001)), ctx).success)
+        assertFalse(tool.execute(args("技能C", "长".repeat(20_001)), ctx).success)
         assertTrue(dir.listFiles().isNullOrEmpty())
+    }
+
+    @Test
+    fun maxLengthPromptIsAcceptedAt20k() = runBlocking {
+        // 49 轮：prompt 上限 4000 → 20000，边界值必须可保存且完整落盘
+        val dir = tempFolder.newFolder("skills_prompt_max")
+        val prompt = "长".repeat(20_000)
+        val result = newTool(dir, registry = null).execute(args("满长提示", prompt), ToolContext(null, "s1"))
+        assertTrue(result.output, result.success)
+        val skill = SkillImporter.parse(File(dir, "import_满长提示.md").readText(), "x")!!
+        assertEquals(prompt, skill.systemPrompt)
     }
 
     @Test

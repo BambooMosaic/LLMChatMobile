@@ -35,7 +35,7 @@ class SaveSkillTool(
             "当用户明确表示「把刚才的做法保存为技能」「我想自定义一个技能」或描述了一个以后要重复使用的固定流程时使用。"
 
     override val parametersJson =
-        """{"type":"object","properties":{"name":{"type":"string","description":"技能名（≤24字，如 财报分析）"},"description":{"type":"string","description":"一句话描述技能用途（≤120字，显示为技能列表副标题）"},"prompt":{"type":"string","description":"技能提示词（约束 Agent 行为，≤4000字）"},"allowed_tools":{"type":"string","description":"可选：逗号分隔的工具白名单（如 web_search,run_code；省略=不限制工具）"}},"required":["name","description","prompt"]}"""
+        """{"type":"object","properties":{"name":{"type":"string","description":"技能名（≤24字，如 财报分析）"},"description":{"type":"string","description":"一句话描述技能用途（≤120字，显示为技能列表副标题）"},"prompt":{"type":"string","description":"技能提示词（约束 Agent 行为，≤20000字）"},"allowed_tools":{"type":"string","description":"可选：逗号分隔的工具白名单（如 web_search,run_code；省略=不限制工具）"}},"required":["name","description","prompt"]}"""
 
     override suspend fun execute(argsJson: String, context: ToolContext): ToolExecutionResult = try {
         doExecute(argsJson)
@@ -126,7 +126,8 @@ class SaveSkillTool(
     private companion object {
         const val MAX_NAME_LENGTH = 24
         const val MAX_DESC_LENGTH = 120
-        const val MAX_PROMPT_LENGTH = 4000
+        // 49 轮：4000 → 20000（复杂技能提示词含流程/示例/反例，4000 不够写；与 SkillImporter 同步放宽）
+        const val MAX_PROMPT_LENGTH = 20_000
         const val MAX_NAME_SUFFIX = 99
     }
 }

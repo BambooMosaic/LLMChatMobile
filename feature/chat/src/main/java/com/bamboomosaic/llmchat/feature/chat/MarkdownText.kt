@@ -39,10 +39,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -296,11 +301,15 @@ private fun buildHighlightedCode(code: String, highlights: Highlights): Annotate
  * 48 轮 BUG-4 重构：滚动容器与表格内容分离——外层容器固定占满消息宽度并持有横向滚动，
  * 表格内容（行/列）按自身宽度测量（widthIn min/max 约束），不再被外层宽度约束压成视口宽，
  * 保证宽表最右列始终经横滑可达。
+ * 49 轮：单元格支持常用行内 Markdown（加粗/斜体/行内代码/删除线/链接，链接可点击），
+ * 列宽测量改用剥离标记后的可见文本。
  */
 @Composable
 private fun BorderedTable(model: MarkdownComponentModel) {
     val rows = remember(model.node, model.content) { parseTableRows(model) }
     if (rows.isEmpty()) return
+    // 单元格行内 Markdown 一次性解析（token 树），列宽测量与单元格渲染共用
+    val cellTokens = remember(rows) { rows.map { row -> row.map { tokenizeInline(it) } } }
     val columnCount = rows.maxOf { it.size }
     val borderColor = MaterialTheme.colorScheme.outlineVariant
     val cellStyle = MaterialTheme.typography.bodySmall
@@ -311,15 +320,15 @@ private fun BorderedTable(model: MarkdownComponentModel) {
         val availablePx = with(density) { maxWidth.toPx() }
         val minPx = with(density) { 52.dp.toPx() }
         val maxPx = with(density) { 320.dp.toPx() }
-        // 每列自然宽度 = 列内最长单行的像素宽（52~320dp 截断）；测量时去掉 ** 标记，避免宽度虚高
-        val naturals = remember(rows, availablePx) {
+        // 每列自然宽度 = 列内最长单行的像素宽（52~320dp 截断）；测量用剥离行内标记后的可见文本，
+        // 避免宽度虚高（链接只计文本长度）
+        val naturals = remember(cellTokens, availablePx) {
             (0 until columnCount).map { col ->
-                rows.maxOf { row ->
-                    row.getOrElse(col) { "" }.split('\n')
+                cellTokens.maxOf { row ->
+                    cellPlainText(row.getOrElse(col) { emptyList() }).split('\n')
                         .maxOfOrNull { line ->
-                            val plain = line.replace("**", "")
-                            if (plain.isBlank()) 0f
-                            else textMeasurer.measure(plain, cellStyle, maxLines = 1)
+                            if (line.isBlank()) 0f
+                            else textMeasurer.measure(line, cellStyle, maxLines = 1)
                                 .size.width.toFloat()
                         } ?: 0f
                 }.coerceIn(minPx, maxPx)
@@ -369,10 +378,12 @@ private fun BorderedTable(model: MarkdownComponentModel) {
                     val isHeader = rowIndex == 0
                     Row(modifier = if (scrollable) Modifier else Modifier.fillMaxWidth()) {
                         (0 until columnCount).forEach { col ->
-                            Text(
-                                text = parseCellText(row.getOrElse(col) { "" }),
+                            // 49 轮：第一列（行表头）与第一行（列表头）同等表头底色，
+                            // 两类表头形态的观感统一（用户反馈：第一列表头此前无分界/样式）
+                            val isHeaderCell = isHeader || col == 0
+                            CellText(
+                                tokens = cellTokens[rowIndex].getOrElse(col) { emptyList() },
                                 style = cellStyle,
-                                color = MaterialTheme.colorScheme.onSurface,
                                 modifier =
                                     (if (scrollable) {
                                         Modifier
@@ -381,7 +392,7 @@ private fun BorderedTable(model: MarkdownComponentModel) {
                                         Modifier
                                             .weight(naturals[col])
                                     })
-                                        .then(if (isHeader) Modifier.background(headerBackground) else Modifier)
+                                        .then(if (isHeaderCell) Modifier.background(headerBackground) else Modifier)
                                         .padding(horizontal = 8.dp, vertical = 10.dp),
                             )
                         }
@@ -420,26 +431,215 @@ private fun parseTableRows(model: MarkdownComponentModel): List<List<String>> {
 }
 
 /**
- * 22 轮：单元格内联样式——解析 **加粗**（其余语法不展开，保持纯文本行为）。
- * 未闭合的 ** 原样保留；连续段落中的成对 ** 交替生效。
+ * 49 轮：表格单元格行内 Markdown——由 22 轮仅 `**加粗**` 扩展为常用行内语法：
+ * 加粗 `**x**`、斜体 `*x*`、行内代码 `` `x` ``（等宽 + 主色调）、删除线 `~~x~~`、
+ * 链接 `[x](url)`（主色调 + 下划线，点击经 Text 内建的 LinkAnnotation 处理打开浏览器）。
+ * 解析产物为与样式解耦的 token 树（单元格渲染与列宽纯文本测量共用）；
+ * 优先级：转义 > 行内代码 > 链接 > 加粗（先于斜体匹配）> 删除线 > 斜体；
+ * 未闭合或开合不合法（内容为空、内侧紧贴空格）的标记一律原样保留（延续旧 ** 的口径）；
+ * 嵌套：代码内容不再二次解析；其余标记内容可继续嵌套其他标记（链接文本内不再嵌链接）。
  */
-private fun parseCellText(text: String): AnnotatedString = buildAnnotatedString {
-    var cursor = 0
-    while (cursor < text.length) {
-        val start = text.indexOf("**", cursor)
-        if (start < 0) {
-            append(text.substring(cursor))
-            break
+private enum class InlineKind { BOLD, ITALIC, CODE, STRIKE }
+
+/** 单元格行内片段：无样式的字面量 / 单种标记包裹的内容 / 链接（children 已继续解析）。 */
+private sealed interface InlineToken {
+    data class Plain(val text: String) : InlineToken
+    data class Styled(val kind: InlineKind, val children: List<InlineToken>) : InlineToken
+    data class Link(val url: String, val children: List<InlineToken>) : InlineToken
+}
+
+/** 反斜杠可转义为字面量的行内语法字符。 */
+private const val INLINE_ESCAPABLE = "*~`[]\\"
+
+/** 行内 Markdown 扫描解析（单趟逐字符，标记内容递归展开实现嵌套）。 */
+private fun tokenizeInline(text: String, allowLinks: Boolean = true): List<InlineToken> {
+    val tokens = mutableListOf<InlineToken>()
+    val plain = StringBuilder()
+
+    fun flushPlain() {
+        if (plain.isNotEmpty()) {
+            tokens += InlineToken.Plain(plain.toString())
+            plain.clear()
         }
-        val end = text.indexOf("**", start + 2)
-        if (end < 0) {
-            append(text.substring(cursor))
-            break
-        }
-        append(text.substring(cursor, start))
-        pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
-        append(text.substring(start + 2, end))
-        pop()
-        cursor = end + 2
     }
+
+    var i = 0
+    while (i < text.length) {
+        val c = text[i]
+        // 转义：\ + 语法字符 → 字面量
+        if (c == '\\' && i + 1 < text.length && text[i + 1] in INLINE_ESCAPABLE) {
+            plain.append(text[i + 1])
+            i += 2
+            continue
+        }
+        // 行内代码：成对反引号，内容原样（不再解析其他语法）
+        if (c == '`') {
+            val end = text.indexOf('`', i + 1)
+            if (end > i + 1) {
+                flushPlain()
+                tokens += InlineToken.Styled(
+                    InlineKind.CODE,
+                    listOf(InlineToken.Plain(text.substring(i + 1, end))),
+                )
+                i = end + 1
+                continue
+            }
+        }
+        // 链接 [text](url)：优先于加粗/斜体等（旧口径仅解析 **，链接是本次扩展重点）
+        if (c == '[' && allowLinks) {
+            val link = matchLink(text, i)
+            if (link != null) {
+                flushPlain()
+                tokens += link.first
+                i = link.second
+                continue
+            }
+        }
+        // 加粗 **（必须先于单星斜体尝试）
+        if (c == '*' && i + 1 < text.length && text[i + 1] == '*') {
+            val content = matchDelimited(text, i, "**")
+            if (content != null) {
+                flushPlain()
+                tokens += InlineToken.Styled(InlineKind.BOLD, tokenizeInline(content, allowLinks))
+                i += 4 + content.length
+                continue
+            }
+        }
+        // 删除线 ~~
+        if (c == '~' && i + 1 < text.length && text[i + 1] == '~') {
+            val content = matchDelimited(text, i, "~~")
+            if (content != null) {
+                flushPlain()
+                tokens += InlineToken.Styled(InlineKind.STRIKE, tokenizeInline(content, allowLinks))
+                i += 4 + content.length
+                continue
+            }
+        }
+        // 斜体 *（单个星号）
+        if (c == '*') {
+            val content = matchDelimited(text, i, "*")
+            if (content != null) {
+                flushPlain()
+                tokens += InlineToken.Styled(InlineKind.ITALIC, tokenizeInline(content, allowLinks))
+                i += 2 + content.length
+                continue
+            }
+        }
+        plain.append(c)
+        i += 1
+    }
+    flushPlain()
+    return tokens
+}
+
+/**
+ * 成对标记匹配：返回内容子串（不含标记）。
+ * 内容为空、开/合标记内侧紧贴空格视为不匹配；`***x***` 三连星时紧贴 opening 的 * 不吞进内容。
+ * 全部候选失败 → null（未闭合原样保留口径）。
+ */
+private fun matchDelimited(text: String, open: Int, marker: String): String? {
+    val m = marker.length
+    var close = text.indexOf(marker, open + m)
+    while (close != -1) {
+        val content = text.substring(open + m, close)
+        val ok = content.isNotEmpty() &&
+            content.first() != ' ' &&
+            content.last() != ' ' &&
+            !(marker == "**" && content.first() == '*')
+        if (ok) return content
+        close = text.indexOf(marker, close + m)
+    }
+    return null
+}
+
+/**
+ * `[text](url)` 匹配：文本非空、url 非空且不含空白；不满足 → null（`[` 字面量保留）。
+ * 返回 token 与消费结束下标（`)` 之后）。
+ */
+private fun matchLink(text: String, open: Int): Pair<InlineToken.Link, Int>? {
+    val closeBracket = text.indexOf(']', open + 1)
+    if (closeBracket < 0 || closeBracket == open + 1) return null
+    if (closeBracket + 1 >= text.length || text[closeBracket + 1] != '(') return null
+    val closeParen = text.indexOf(')', closeBracket + 2)
+    if (closeParen < 0) return null
+    val url = text.substring(closeBracket + 2, closeParen)
+    if (url.isEmpty() || url.any { it.isWhitespace() }) return null
+    val label = text.substring(open + 1, closeBracket)
+    return InlineToken.Link(url, tokenizeInline(label, allowLinks = false)) to closeParen + 1
+}
+
+/** token 树的可见纯文本（标记剥除、链接取文本，保留 \n），供列宽测量使用。 */
+private fun cellPlainText(tokens: List<InlineToken>): String = buildString {
+    fun walk(list: List<InlineToken>) {
+        for (t in list) {
+            when (t) {
+                is InlineToken.Plain -> append(t.text)
+                is InlineToken.Styled -> walk(t.children)
+                is InlineToken.Link -> walk(t.children)
+            }
+        }
+    }
+    walk(tokens)
+}
+
+private fun InlineKind.spanStyle(codeStyle: SpanStyle): SpanStyle = when (this) {
+    InlineKind.BOLD -> SpanStyle(fontWeight = FontWeight.Bold)
+    InlineKind.ITALIC -> SpanStyle(fontStyle = FontStyle.Italic)
+    InlineKind.CODE -> codeStyle
+    InlineKind.STRIKE -> SpanStyle(textDecoration = TextDecoration.LineThrough)
+}
+
+/**
+ * token 树 → AnnotatedString。链接用 pushLink(LinkAnnotation.Url) 承载样式与点击：
+ * BOM 2024.12.01（Compose UI 1.7.6 ≥ 1.7）下 Text 内建链接手势，点击自动经
+ * LocalUriHandler.openUri 打开，无需 pointerInput 兜底（叠加会双开浏览器）。
+ */
+private fun AnnotatedString.Builder.renderInline(
+    tokens: List<InlineToken>,
+    linkStyles: TextLinkStyles,
+    codeStyle: SpanStyle,
+) {
+    for (token in tokens) {
+        when (token) {
+            is InlineToken.Plain -> append(token.text)
+            is InlineToken.Styled -> {
+                pushStyle(token.kind.spanStyle(codeStyle))
+                renderInline(token.children, linkStyles, codeStyle)
+                pop()
+            }
+            is InlineToken.Link -> {
+                pushLink(LinkAnnotation.Url(token.url, linkStyles))
+                renderInline(token.children, linkStyles, codeStyle)
+                pop()
+            }
+        }
+    }
+}
+
+/** 表格单元格文本：行内 Markdown 渲染；链接点击由 Text 内建处理（见 renderInline 注）。 */
+@Composable
+private fun CellText(
+    tokens: List<InlineToken>,
+    modifier: Modifier = Modifier,
+    style: TextStyle,
+) {
+    // 行内代码：背景色做不进 SpanStyle，降级为等宽 + 主色调文字
+    val codeStyle = SpanStyle(
+        fontFamily = FontFamily.Monospace,
+        color = MaterialTheme.colorScheme.primary,
+    )
+    val linkStyles = TextLinkStyles(
+        style = SpanStyle(
+            color = MaterialTheme.colorScheme.primary,
+            textDecoration = TextDecoration.Underline,
+        ),
+    )
+    Text(
+        text = remember(tokens, codeStyle, linkStyles) {
+            buildAnnotatedString { renderInline(tokens, linkStyles, codeStyle) }
+        },
+        style = style,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = modifier,
+    )
 }

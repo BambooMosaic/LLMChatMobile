@@ -28,7 +28,7 @@ class SaveAgentModeTool(private val settingsRepository: SettingsRepository) : Ag
             "或描述了一套以后要反复套用的固定工作方式时使用。"
 
     override val parametersJson =
-        """{"type":"object","properties":{"name":{"type":"string","description":"模式名（≤24字，如 周报助手）"},"prompt":{"type":"string","description":"模式提示词（追加在智能体系统说明之后，≤4000字）"}},"required":["name","prompt"]}"""
+        """{"type":"object","properties":{"name":{"type":"string","description":"模式名（≤24字，如 周报助手）"},"prompt":{"type":"string","description":"模式提示词（追加在智能体系统说明之后，≤20000字）"}},"required":["name","prompt"]}"""
 
     override suspend fun execute(argsJson: String, context: ToolContext): ToolExecutionResult = try {
         doExecute(argsJson)
@@ -73,7 +73,8 @@ class SaveAgentModeTool(private val settingsRepository: SettingsRepository) : Ag
 
     private companion object {
         const val MAX_NAME_LENGTH = 24
-        const val MAX_PROMPT_LENGTH = 4000
+        // 49 轮：4000 → 20000（与 SaveSkillTool / SkillImporter 同步放宽）
+        const val MAX_PROMPT_LENGTH = 20_000
     }
 }
 

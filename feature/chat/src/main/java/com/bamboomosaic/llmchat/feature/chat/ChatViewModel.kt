@@ -4,6 +4,7 @@ import android.content.Context
 import android.widget.Toast
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.bamboomosaic.llmchat.core.agent.skill.BuiltInSkills
 import com.bamboomosaic.llmchat.core.domain.AgentStep
 import com.bamboomosaic.llmchat.core.domain.ApiConfig
 import com.bamboomosaic.llmchat.core.domain.AppLanguage
@@ -740,11 +741,15 @@ class ChatViewModel @Inject constructor(
     )
     val skillSelection: StateFlow<SkillSelection> = _skillSelection.asStateFlow()
 
-    /** 打开模式弹窗技能菜单前调用：扫描导入目录 + 读当前多选集合（会话绑定 > 全局默认 > 空）。 */
+    /** 打开模式弹窗技能菜单前调用：内置 + 导入合并快照 + 读当前多选集合（会话绑定 > 全局默认 > 空）。 */
     fun refreshSkillSelection() {
         viewModelScope.launch {
-            // 47 轮：内置技能已移除——技能列表仅剩用户导入技能
-            val entries = importedSkills().map {
+            // 49 轮：恢复内置 + 导入双源（内置为全新精选集）；内置条目 deletable=false，
+            // 超级菜单/管理页按该标志隐藏删除（管理页 skillManageEntries 只传 deletable 条目）
+            val language = settings.value.language
+            val entries = BuiltInSkills.ALL.map {
+                SkillEntry(it.id, it.label(language), it.description(language), deletable = false)
+            } + importedSkills().map {
                 SkillEntry(it.id, it.nameZhCN, it.descZhCN, deletable = true)
             }
             _skillSelection.value = SkillSelection(entries, resolveSelectedSkillIds())
@@ -880,10 +885,12 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    /** 导入技能注册表查找：仅用户导入技能；未知/脏 id（技能已删但仍在列表）返回 null 由调用方跳过。 */
+    /** 技能注册表查找：内置注册表优先，再导入目录；未知/脏 id 返回 null 由调用方跳过。 */
     private suspend fun findSkill(id: String?): com.bamboomosaic.llmchat.core.agent.skill.AgentSkill? {
         if (id.isNullOrBlank()) return null
-        return importedSkills().firstOrNull { it.id == id }
+        // 只依赖契约稳定的 BuiltInSkills.ALL（内置辅助查找函数名在并行实现中为 byId，勿硬绑定）
+        return BuiltInSkills.ALL.firstOrNull { it.id == id }
+            ?: importedSkills().firstOrNull { it.id == id }
     }
 
     // ===== 48 轮：技能 / 自定义模式导出（SAF，经 backupEvent 回执）=====
@@ -958,7 +965,7 @@ class ChatViewModel @Inject constructor(
             settings,
         ) { mode, bound, global, currentSettings ->
             if (mode != ModeConfig.AGENT) return@combine ""
-            // 47 轮：仅导入技能注册表查找，与 resolveAgentSkills 同口径；脏 id 直接跳过
+            // 49 轮：内置 + 导入合并注册表查找，与 resolveAgentSkills 同口径；脏 id 直接跳过
             val names = (bound.filter { it.isNotBlank() }.takeIf { it.isNotEmpty() }
                 ?: global.filter { it.isNotBlank() })
                 .mapNotNull { id -> findSkill(id) }
@@ -968,8 +975,8 @@ class ChatViewModel @Inject constructor(
     }
 
     /**
-     * 解析当前会话生效技能列表（多选，绑定 > 全局默认 > 空）；47 轮起仅用户导入技能
-     * 按 id 逐个查找，未知/脏 id（findSkill 返回 null）直接跳过。
+     * 解析当前会话生效技能列表（多选，绑定 > 全局默认 > 空）；内置 + 导入合并注册表
+     * 按 id 逐个查找，未知/脏 id（findSkill 返回 null）直接跳过（含已下线旧内置 id 残留）。
      */
     private suspend fun resolveAgentSkills(
         conversationId: String = _currentConversationId.value,

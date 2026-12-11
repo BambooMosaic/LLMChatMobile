@@ -25,9 +25,9 @@ android {
         applicationId = "com.bamboomosaic.llmchat"
         minSdk = 24
         targetSdk = 35
-        // 48 轮收口：快照线转正发布线——1.1.0-prerelease.1（JSch 修复 / 管理三级页 / 5 bug 修复）
-        versionCode = 50
-        versionName = "1.1.0-prerelease.1"
+        // 49 轮：内置技能回归（12 项热门改装）+ 限制放宽（read_file 100k / 技能 prompt 100k / 自建 20k）
+        versionCode = 51
+        versionName = "1.1.0-prerelease.2"
     }
 
     compileOptions {

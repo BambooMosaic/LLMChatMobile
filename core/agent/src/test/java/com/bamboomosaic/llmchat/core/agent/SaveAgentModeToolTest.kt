@@ -184,8 +184,18 @@ class SaveAgentModeToolTest {
         assertFalse(tool.execute(args("   ", "提示词"), ctx).success)
         assertFalse(tool.execute(args("模式A", "  "), ctx).success)
         assertFalse(tool.execute(args("长".repeat(25), "提示词"), ctx).success)
-        assertFalse(tool.execute(args("模式A", "长".repeat(4001)), ctx).success)
+        assertFalse(tool.execute(args("模式A", "长".repeat(20_001)), ctx).success)
         assertTrue(repo.userModes.value.isEmpty())
+    }
+
+    @Test
+    fun maxLengthPromptIsAcceptedAt20k() = runBlocking {
+        // 49 轮：prompt 上限 4000 → 20000，边界值必须可保存且完整入库
+        val repo = FakeSettingsRepository()
+        val prompt = "长".repeat(20_000)
+        val result = SaveAgentModeTool(repo).execute(args("满长模式", prompt), ToolContext(null, "s1"))
+        assertTrue(result.output, result.success)
+        assertEquals(prompt, repo.userModes.value.single { it.name == "满长模式" }.prompt)
     }
 
     // ==================== 存储异常 ====================

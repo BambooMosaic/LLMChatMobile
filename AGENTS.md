@@ -9,10 +9,10 @@
 - 子 Agent 规格里的行号可能有偏移——按内容定位而非盲跟行号（多次实测）。
 - 模拟器 e2e 也派子 Agent 做（费上下文）：规格里写清 adb 命令、坐标技巧、截图路径。
 
-## 当前版本线（48 轮完成后）
-- **移动端**：1.1.0-prerelease.1（versionCode 50）已发布 prerelease（快照线收口，下一版候选 1.1.0 正式）；稳定通道仍 1.0.0
+## 当前版本线（49 轮完成后）
+- **移动端**：1.1.0-prerelease.2（versionCode 51）已发布 prerelease（内置技能回归+限制放宽）；稳定通道仍 1.0.0
 - **桌面端**：Desktop beta0.1.0 已发布 prerelease（tag desktop-beta0.1.0，首个桌面 GH release）
-- 手机 f5673eee（22021211RC / munch）snapshot.11 已装（vc49），prerelease.1（vc50）待无线调试可用时推送或自 Release 页下载
+- 手机 f5673eee（22021211RC / munch）已装 prerelease.2（vc51，用户验证通过）
 
 ## 架构关键决策（防止遗忘）
 - 31 轮起 release 启用 R8 + 资源收缩，正式包 ~2.1~2.3MB 正常（1.0.0 = 2.13MB，ss7 = 2.3MB）
@@ -55,10 +55,25 @@
   「其他设置」且 5 档改名 关/质量/中等/最大/终极（AGENTS.md 40 轮描述已过时勿引用）；
   发送后不滚底曾两轮 e2e 误判为 bug 未修——本轮 root cause：userScrolledUp 手势标志锁死自动跟随。
 
+- 49 轮：**内置技能回归 12 项**（skills.sh 热门榜 + anthropics/skills 官方仓库调研改装：
+  find-skills/skill-creator/office-docs/summarizer/ui-design/html-dev/polyglot-dev/research/
+  code-review/data-analysis/copywriting/automation-script；白名单逐个对照真实工具名，单测硬编码防漂移）；
+  **限制放宽**：read_file 读取与引擎结果回传双上限 10 万字符（截断附「显示前 N/完整共 M」提示——
+  根因是 37 轮引擎单工具结果 6k 闸，工具层放宽不生效）、导入技能 prompt 10 万、自建 prompt 2 万；
+  **browser_read 新增 path 参数**（工作区 HTML 经 loadDataWithBaseURL 本地渲染自检，html-dev 技能
+  自检链路打通，1MB 上限）；**预算优雅收尾轮**（首次触顶注入收尾指令让模型总结进度后再停）；
+  **表格渲染**：网格线补回（外框+行分隔+列间竖线 drawBehind 按列宽比例定位）+ 表头底色
+  第一行/第一列统一 + 单元格行内 Markdown 扩展（链接 LinkAnnotation.Url 可点击/斜体/行内代码/
+  删除线，tokenizeInline 单趟扫描 + 递归嵌套，列宽测量用解析后纯文本）；单测 84
+
 ## 发布约定
-- 移动端：tag=裸版本号（如 1.1.0-snapshot.7）；资产 LLMChat_<版本>_android_release.apk
+- 移动端：tag=裸版本号（如 1.1.0-test.1）；资产 LLMChat_<版本>_android_release.apk
   + LLMChat_<版本>_source.zip（git archive --prefix=LLMChatMobile-<tag>/，排除 screenshots/指令文件/outputs）；
   正式版标题纯版本号不用中文；prerelease 标 prerelease 不打 Latest
+- **48 轮起发布线命名：test.N**（快照线已收口于 snapshot.11）。实测 GitHub Release 侧栏排序
+  非纯日期非纯 semver：`prerelease.N` 会被插进 snapshot 序列中间（字母序 p<s）；要排最顶标识符
+  字母序必须 > "snapshot"，选 **test**（t>s，语义=内测验证线，最终正式版=1.1.0）。
+  1.1.0-prerelease.1 的 release/tag 已删（功能并入 test.1）
 - 桌面端：tag=desktop-beta0.1.0 格式；资产 exe.zip + jar.zip（jar 以 zip 包裹防杀软隔离）；
   打包命令 cd LLMChatDesktop && ./gradlew createDistributable → zip build/compose/binaries/main/app/LLMChatDesktop/
 
@@ -94,6 +109,9 @@
   SettingsStore 读写时加解密、repository 读出即明文；ssh_hosts_json 已排除备份导出（同 API Key 约定）。
 
 ## 下一轮计划（用户指定）
-- 47 轮 Agent 功能已收口（prerelease.1）；49 轮起：**优化 + 修 BUG 专项**继续（桌面端 beta0.2
-  对齐 snapshot.11 修复线；exec_termux/exec_ssh 用户真机开通后实测；SSH 免密钥认证；
-  看守任务周期化；Markdown 表格样式增强；1.1.0 正式版发布评估）
+- 48 轮进行中（发布 **1.1.0-test.1**，vc51）：**重建内置技能**（联网调研热门改装 12 项，
+  含 find-skills / skill-creator / office / 总结 / UI 制作 / html 开发 / 多语言开发 / 深度调研 /
+  数据分析等）+ 放宽 read_file（30k→100k）与技能导入/自建 prompt 限制（8k/4k→100k/20k）；
+  完成后 bug 查猎一轮 → **交用户验证再发布**（未验证不发）
+- 49 轮起：优化 + 修 BUG 专项（桌面端 beta0.2 对齐；exec_termux/exec_ssh 真机实测；SSH 免密钥；
+  看守任务周期化；Markdown 表格样式增强；1.1.0 正式版评估）
