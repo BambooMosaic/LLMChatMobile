@@ -213,18 +213,29 @@ class ReadFileTool : AgentTool {
         if (!file.exists()) return ToolExecutionResult(false, "文件不存在：${a["path"]}")
         if (file.isDirectory) return ToolExecutionResult(false, "${a["path"]} 是目录，请用 list_files 查看。")
         return try {
-            val bytes = file.inputStream().use { it.readNBytes(1_000_000) }
+            // 50 轮：先取文件真实大小——超过单次读取上限（1MB）时，读到的只是文件前部，
+            // 截断提示必须报 file.length() 真实字节数，不能拿已读部分长度谎称「全文」
+            val fileSizeBytes = file.length()
+            val bytes = file.inputStream().use { it.readNBytes(READ_FILE_MAX_BYTES) }
             if (bytes.size >= 2 && bytes[0] == 0x00.toByte() || bytes.contains(0x00.toByte())) {
                 return ToolExecutionResult(false, "${a["path"]} 疑似二进制文件，无法以文本读取。")
             }
             val text = String(bytes, Charsets.UTF_8)
             val capped = text.take(MAX_READ_CHARS)
-            ToolExecutionResult(
-                true,
-                if (text.length > MAX_READ_CHARS) {
-                    "$capped\n\n[文件过长已截断：显示前 $MAX_READ_CHARS 字符，全文共 ${text.length} 字符]"
-                } else capped,
-            )
+            when {
+                fileSizeBytes > READ_FILE_MAX_BYTES -> ToolExecutionResult(
+                    true,
+                    "$capped\n\n[文件过大已截断：以上仅是文件开头部分（前 $MAX_READ_CHARS 字符），并非全文；" +
+                        "文件总大小 $fileSizeBytes 字节（约 ${fileSizeBytes / 1000} KB，注意字符数与字节数不同），" +
+                        "单次 read_file 无法返回剩余内容，可用 search_files 按内容检索需要的片段，" +
+                        "或评估后告知用户该文件无法在工作区内完整读取]",
+                )
+                text.length > MAX_READ_CHARS -> ToolExecutionResult(
+                    true,
+                    "$capped\n\n[文件过长已截断：显示前 $MAX_READ_CHARS 字符，全文共 ${text.length} 字符]",
+                )
+                else -> ToolExecutionResult(true, capped)
+            }
         } catch (e: Exception) {
             ToolExecutionResult(false, "读取失败：${e.message ?: e.javaClass.simpleName}")
         }
@@ -296,5 +307,7 @@ class DeleteFileTool : AgentTool {
 private const val MAX_WRITE_CHARS = 200_000
 // 49 轮：30_000 → 100_000（内置技能重建后长文总结/深度调研等技能需要整篇读入长文档）
 private const val MAX_READ_CHARS = 100_000
+/** 50 轮：read_file 单次读取的字节上限（超过即截断并报 file.length() 真实大小）。 */
+private const val READ_FILE_MAX_BYTES = 1_000_000
 private const val MAX_DEPTH = 6
 private const val MAX_ENTRIES = 200

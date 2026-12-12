@@ -215,6 +215,7 @@ fun ExecEnvPage(
     if (addingHost || editingHost != null) {
         SshHostEditDialog(
             initial = editingHost,
+            existingHosts = sshHosts,
             onSave = { host ->
                 onSaveHost(host)
                 addingHost = false
@@ -259,10 +260,11 @@ private fun ExecCompactAction(
     }
 }
 
-/** SSH 主机添加/编辑弹窗：alias/host/port/username/password 五项 + 「设为默认」。 */
+/** SSH 主机添加/编辑弹窗：alias/host/port/username/password 五项 + 「设为默认」；50 轮起 alias 与其他主机重复时红字提示且不保存（重名会致 exec_ssh 静默路由到错误主机）。 */
 @Composable
 private fun SshHostEditDialog(
     initial: SshHostConfig?,
+    existingHosts: List<SshHostConfig>,
     onSave: (SshHostConfig) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -273,6 +275,7 @@ private fun SshHostEditDialog(
     var username by remember { mutableStateOf(initial?.username.orEmpty()) }
     var password by remember { mutableStateOf(initial?.password.orEmpty()) }
     var isDefault by remember { mutableStateOf(initial?.isDefault ?: false) }
+    var aliasDuplicate by remember { mutableStateOf(false) }
 
     GlassAlertDialog(
         onDismissRequest = onDismiss,
@@ -285,11 +288,22 @@ private fun SshHostEditDialog(
             ) {
                 OutlinedTextField(
                     value = alias,
-                    onValueChange = { alias = it },
+                    onValueChange = {
+                        alias = it
+                        aliasDuplicate = false
+                    },
                     label = { Text(s.sshAliasLabel) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (aliasDuplicate) {
+                    Text(
+                        text = s.sshAliasDuplicate,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = host,
@@ -337,17 +351,23 @@ private fun SshHostEditDialog(
             TextButton(
                 enabled = alias.isNotBlank() && host.isNotBlank() && username.isNotBlank(),
                 onClick = {
-                    onSave(
-                        SshHostConfig(
-                            id = initial?.id ?: UUID.randomUUID().toString(),
-                            alias = alias.trim(),
-                            host = host.trim(),
-                            port = portText.toIntOrNull()?.takeIf { it in 1..65535 } ?: 22,
-                            username = username.trim(),
-                            password = password,
-                            isDefault = isDefault,
-                        ),
-                    )
+                    val trimmedAlias = alias.trim()
+                    // 50 轮：与「其他主机」（排除正在编辑的这台）alias 重复 → 红字提示，不回调保存
+                    if (existingHosts.any { it.id != initial?.id && it.alias == trimmedAlias }) {
+                        aliasDuplicate = true
+                    } else {
+                        onSave(
+                            SshHostConfig(
+                                id = initial?.id ?: UUID.randomUUID().toString(),
+                                alias = trimmedAlias,
+                                host = host.trim(),
+                                port = portText.toIntOrNull()?.takeIf { it in 1..65535 } ?: 22,
+                                username = username.trim(),
+                                password = password,
+                                isDefault = isDefault,
+                            ),
+                        )
+                    }
                 },
             ) { Text(s.save) }
         },

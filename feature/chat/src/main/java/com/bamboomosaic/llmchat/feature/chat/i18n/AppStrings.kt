@@ -484,6 +484,8 @@ interface AppStrings {
     val sshTestFailed: String
     /** 保存 SSH 主机回执。 */
     val sshHostSaved: (String) -> String
+    /** 50 轮：SSH 别名重复校验提示（保存弹窗红字 / VM 兜底拒绝保存回执共用）。 */
+    val sshAliasDuplicate: String
 
     // ===== 47 轮：智能体设置独立页 + 智能体模式选择器 =====
     /** 设置主页「智能体设置」入口 / AGENT 页标题。 */
@@ -919,6 +921,7 @@ private val ZhCN = object : AppStrings {
     override val sshTestOk = "连接成功"
     override val sshTestFailed = "连接失败："
     override val sshHostSaved: (String) -> String = { alias -> "已保存 SSH 主机：$alias" }
+    override val sshAliasDuplicate = "别名已存在"
 
     // ===== 47 轮：智能体设置独立页 + 智能体模式选择器 =====
     override val agentSettingsTitle = "智能体设置"
@@ -1324,6 +1327,7 @@ private val ZhTW = object : AppStrings {
     override val sshTestOk = "連線成功"
     override val sshTestFailed = "連線失敗："
     override val sshHostSaved: (String) -> String = { alias -> "已儲存 SSH 主機：$alias" }
+    override val sshAliasDuplicate = "別名已存在"
 
     // ===== 47 輪：智能體設置獨立頁 + 智能體模式選擇器 =====
     override val agentSettingsTitle = "智能體設置"
@@ -1731,6 +1735,7 @@ private val EnUS = object : AppStrings {
     override val sshTestOk = "Connected"
     override val sshTestFailed = "Connection failed: "
     override val sshHostSaved: (String) -> String = { alias -> "SSH host saved: $alias" }
+    override val sshAliasDuplicate = "Alias already exists"
 
     // ===== Round 47: standalone agent settings page + agent mode selector =====
     override val agentSettingsTitle = "Agent settings"

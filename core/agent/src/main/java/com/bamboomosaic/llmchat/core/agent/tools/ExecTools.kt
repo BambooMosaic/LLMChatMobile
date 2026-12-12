@@ -17,6 +17,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.UUID
 import javax.inject.Inject
 
 /**
@@ -187,7 +188,13 @@ class ExecSshTool : AgentTool {
 
 // ==================== exec_termux ====================
 
-/** 调用本机 Termux 执行真实 Linux 命令（RUN_COMMAND 服务 + /sdcard 输出桥文件轮询）。 */
+/**
+ * 调用本机 Termux 执行真实 Linux 命令（RUN_COMMAND 服务 + /sdcard 输出桥文件轮询）。
+ * 50 轮 FIX-3：桥文件按调用唯一化（原固定共享文件并发互踩/读错输出）；轮询与结果组装包
+ * try/finally——取消（delay 抛 CancellationException）/异常路径也保证桥文件从公共存储清理；
+ * 完成判定改为哨兵行（命令末尾追加 `echo __LLMCHAT_DONE_$?`，读到即完成、退出码从哨兵行解析，
+ * 作为 success 依据），替代「大小连续两次稳定」启发式，修分批输出（make/pip）被提前截断。
+ */
 class ExecTermuxTool @Inject constructor(
     @ApplicationContext private val appContext: Context,
 ) : AgentTool {
@@ -217,10 +224,14 @@ class ExecTermuxTool @Inject constructor(
         }
         if (!installed) return ToolExecutionResult(false, TERMUX_NOT_INSTALLED_GUIDE)
 
-        // 2) 清理旧桥文件 → 发 RUN_COMMAND Intent（输出重定向到 /sdcard 桥文件）
-        val bridge = File(BRIDGE_PATH)
-        runCatching { if (bridge.exists()) bridge.delete() }
-        val fullCmd = "($command) > $BRIDGE_PATH 2>&1"
+        // 2) 构造本次调用唯一的桥文件（50 轮 FIX-3：原固定共享文件并发互踩/读错输出），
+        //    构造即先删目标路径（防理论上的随机碰撞）→ 发 RUN_COMMAND Intent（输出重定向到桥文件，
+        //    命令末尾追加完成哨兵 echo）
+        val bridge = File(BRIDGE_PREFIX + UUID.randomUUID().toString() + BRIDGE_SUFFIX)
+        runCatching { bridge.delete() }
+        // 哨兵：sh 展开 $? 为原命令退出码；轮询读到 __LLMCHAT_DONE_ 行即完成（替代大小稳定启发式），
+        // 退出码从哨兵行解析作为 success 依据；哨兵行本身从回传输出中剥掉
+        val fullCmd = "($command; echo $SENTINEL_PREFIX\$?) > $bridge 2>&1"
         val intent = Intent().apply {
             setClassName(TERMUX_PACKAGE, "com.termux.app.RunCommandService")
             action = "com.termux.app.RUN_COMMAND_ACTION"
@@ -241,58 +252,81 @@ class ExecTermuxTool @Inject constructor(
             )
         }
 
-        // 3) 轮询桥文件：出现且大小连续两次稳定（500ms 间隔）即认为命令写完，或超时
-        val deadline = System.currentTimeMillis() + timeoutSec * 1000L
-        var lastSize = -1L
-        var stableRounds = 0
-        var timedOut = true
-        while (System.currentTimeMillis() < deadline) {
-            delay(POLL_INTERVAL_MS)
-            val size = runCatching { bridge.takeIf { it.exists() }?.length() ?: -1L }.getOrDefault(-1L)
-            if (size >= 0 && size == lastSize) {
-                stableRounds++
-                if (stableRounds >= STABLE_ROUNDS) {
+        // 3) 轮询桥文件：读到完成哨兵行即结束（退出码从哨兵行解析），或超时兜底。
+        //    50 轮 FIX-3：轮询与结果组装包 try/finally——轮询挂起中用户停止会从 delay 抛出
+        //    CancellationException，finally 保证取消/异常路径也清理桥文件（公共存储不残留泄漏输出）。
+        return try {
+            val deadline = System.currentTimeMillis() + timeoutSec * 1000L
+            var timedOut = true
+            var exitCode: Int? = null
+            while (System.currentTimeMillis() < deadline) {
+                delay(POLL_INTERVAL_MS)
+                val text = runCatching { bridge.takeIf { it.exists() }?.readText(Charsets.UTF_8) }.getOrNull()
+                if (text != null && text.contains(SENTINEL_PREFIX)) {
                     timedOut = false
+                    exitCode = SENTINEL_REGEX.find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
                     break
                 }
-            } else {
-                stableRounds = 0
-                lastSize = size
             }
-        }
 
-        val output = runCatching { bridge.takeIf { it.exists() }?.readText(Charsets.UTF_8) }
-            .getOrNull()?.take(MAX_OUTPUT_CHARS).orEmpty()
-        runCatching { bridge.delete() }
+            // 4) 读取输出：剥掉哨兵行后回传（截断上限不变）
+            val output = runCatching { bridge.takeIf { it.exists() }?.readText(Charsets.UTF_8) }
+                .getOrNull().orEmpty()
+                .lineSequence()
+                .filter { !it.contains(SENTINEL_PREFIX) }
+                .joinToString("\n")
+                .trim()
+                .take(MAX_OUTPUT_CHARS)
 
-        if (output.isBlank()) {
-            return ToolExecutionResult(
-                false,
-                if (timedOut) {
-                    "Termux 命令在 $timeoutSec 秒内未产生任何输出。请确认：已在 Termux 执行 termux-setup-storage、" +
-                        "已开启「允许外部应用 RUN_COMMAND」、命令本身能正常执行。"
-                } else {
-                    "Termux 命令执行完成，但没有产生输出（stdout/stderr 均为空）。"
-                },
-            )
+            when {
+                timedOut -> ToolExecutionResult(
+                    false,
+                    if (output.isBlank()) {
+                        "Termux 命令在 $timeoutSec 秒内未完成且未产生输出（未读到完成哨兵）。" +
+                            "请确认：已在 Termux 执行 termux-setup-storage、已开启「允许外部应用 RUN_COMMAND」、" +
+                            "命令本身能正常执行；长耗时命令可调大 timeout_sec。"
+                    } else {
+                        "$output\n（等待超时：$timeoutSec 秒内未读到完成哨兵，以上为已捕获的部分输出，命令可能仍在运行）"
+                    },
+                )
+                // 退出码 0 = 成功；无输出也算成功（哨兵证明命令确实执行完成）
+                exitCode == 0 && output.isEmpty() ->
+                    ToolExecutionResult(true, "Termux 命令执行完成（退出码 0），无 stdout/stderr 输出。")
+                exitCode == 0 -> ToolExecutionResult(true, output)
+                else -> ToolExecutionResult(
+                    false,
+                    if (output.isBlank()) {
+                        "Termux 命令执行失败（退出码 ${exitCode ?: "未知"}），无输出。"
+                    } else {
+                        "$output\n（退出码 ${exitCode ?: "未知"}：非 0 表示命令执行出错）"
+                    },
+                )
+            }
+        } finally {
+            runCatching { bridge.delete() }
         }
-        return ToolExecutionResult(
-            true,
-            if (timedOut) "$output\n（等待超时，以上为已捕获的部分输出）" else output,
-        )
     }
 
     private companion object {
         const val TERMUX_PACKAGE = "com.termux"
 
-        /** 输出桥文件：Termux 无法写本应用私有目录，改写公共存储根下的约定文件，读取后删除。 */
-        const val BRIDGE_PATH = "/sdcard/llmchat_termux_out.txt"
+        /** 输出桥文件路径前缀/后缀：Termux 无法写本应用私有目录，改写公共存储根下的
+         *  唯一约定文件（50 轮 FIX-3：文件名加 UUID 后缀，每次调用唯一），读取后 finally 删除。 */
+        const val BRIDGE_PREFIX = "/sdcard/llmchat_termux_out_"
+        const val BRIDGE_SUFFIX = ".txt"
+
+        /** 完成哨兵前缀（50 轮 FIX-3）：实际执行命令为 `<原命令>; echo __LLMCHAT_DONE_$?`，
+         *  轮询读到含此前缀的行即认为命令执行完成（替代「大小连续两次稳定」启发式，
+         *  修分批输出被提前截断）。 */
+        const val SENTINEL_PREFIX = "__LLMCHAT_DONE_"
+
+        /** 从哨兵行提取退出码（`__LLMCHAT_DONE_<exit>` → exit）。 */
+        val SENTINEL_REGEX = Regex("__LLMCHAT_DONE_(\\d+)")
 
         const val DEFAULT_TIMEOUT_SEC = 30
         const val MAX_TIMEOUT_SEC = 120
         const val MAX_OUTPUT_CHARS = 8000
         const val POLL_INTERVAL_MS = 500L
-        const val STABLE_ROUNDS = 2
 
         const val TERMUX_NOT_INSTALLED_GUIDE =
             "未安装 Termux：请先安装 Termux（F-Droid/GitHub 版），并在 Termux 中执行 `termux-setup-storage` " +

@@ -308,8 +308,16 @@ private fun buildHighlightedCode(code: String, highlights: Highlights): Annotate
 private fun BorderedTable(model: MarkdownComponentModel) {
     val rows = remember(model.node, model.content) { parseTableRows(model) }
     if (rows.isEmpty()) return
-    // 单元格行内 Markdown 一次性解析（token 树），列宽测量与单元格渲染共用
-    val cellTokens = remember(rows) { rows.map { row -> row.map { tokenizeInline(it) } } }
+    // 单元格行内 Markdown 一次性解析（token 树），列宽测量与单元格渲染共用；
+    // 50 轮：超长单元格（> [MAX_INLINE_PARSE_CHARS]）跳过行内解析——tokenizeInline 每位置
+    // matchDelimited 全程 indexOf 呈 O(n²)，数万字符的单格会组合期秒级卡顿，护栏下纯字面量
+    // 显示（只损失行内样式），列宽测量走纯文本路径不受影响
+    val cellTokens = remember(rows) {
+        rows.map { row -> row.map { cell ->
+            if (cell.length > MAX_INLINE_PARSE_CHARS) listOf(InlineToken.Plain(cell))
+            else tokenizeInline(cell)
+        } }
+    }
     val columnCount = rows.maxOf { it.size }
     val borderColor = MaterialTheme.colorScheme.outlineVariant
     val cellStyle = MaterialTheme.typography.bodySmall
@@ -450,6 +458,9 @@ private sealed interface InlineToken {
 
 /** 反斜杠可转义为字面量的行内语法字符。 */
 private const val INLINE_ESCAPABLE = "*~`[]\\"
+
+/** 50 轮：单元格行内解析长度护栏——超过则跳过 tokenizeInline（防 O(n²) 组合期 jank），整格按纯字面量显示。 */
+private const val MAX_INLINE_PARSE_CHARS = 20_000
 
 /** 行内 Markdown 扫描解析（单趟逐字符，标记内容递归展开实现嵌套）。 */
 private fun tokenizeInline(text: String, allowLinks: Boolean = true): List<InlineToken> {

@@ -14,6 +14,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -35,6 +37,9 @@ import kotlin.coroutines.resumeWithException
  * 且允许网络（不做任何请求拦截）；懒创建复用，loadUrl/loadDataWithBaseURL → onPageFinished → 额外等待
  * wait_ms → evaluateJavascript 提取 title + body.innerText → 截断回传。
  * 全流程由 withTimeoutOrNull(BROWSER_TIMEOUT_MS) 熔断；execute 保证不抛异常。
+ * 50 轮：并发修复——@Singleton 共享 webView/pendingPageLoad/mainFrameError/renderCrashed 字段，
+ * 多会话并发调 browser_read 会互相覆盖挂起续体/交错提取；整个渲染流程用 Mutex 串行化
+ * （并发时排队等待，互不污染；25s 超时逻辑不变）。
  */
 class BrowserTool @Inject constructor(
     @ApplicationContext private val appContext: Context,
@@ -67,6 +72,14 @@ class BrowserTool @Inject constructor(
     /** 渲染进程崩溃标记（onRenderProcessGone，API 26+ 才会回调）。 */
     private var renderCrashed = false
 
+    /**
+     * 50 轮 FIX-1：串行化互斥锁。本工具是 @Singleton 共享实例，上面的 webView/pendingPageLoad/
+     * mainFrameError/renderCrashed 均为跨调用共享字段——两个会话并发调用会互相覆盖挂起续体、
+     * 交错提取内容。execute 主体用 Mutex 串行化：并发时排队等待，互不污染（Mutex 不重入，
+     * execute 内无自调用；withLock 内挂起等待是允许的，25s 超时逻辑保持不变）。
+     */
+    private val mutex = Mutex()
+
     override suspend fun execute(argsJson: String, context: ToolContext): ToolExecutionResult {
         // 参数解析（IO 线程即可，不碰 WebView）
         var urlArg: String? = null
@@ -84,93 +97,99 @@ class BrowserTool @Inject constructor(
         } catch (e: Exception) {
             return ToolExecutionResult(false, "参数解析失败：${e.message}")
         }
-        // url 与 path 二选一（都传以 path 优先）；文件校验与读取放在参数解析 catch 之外，错误语义分开
-        if (pathArg != null) {
-            val (file, err) = resolveInWorkspace(context, pathArg)
-            if (err != null) return ToolExecutionResult(false, err)
-            if (!file.exists()) return ToolExecutionResult(false, "工作区文件不存在：$pathArg")
-            if (file.isDirectory) return ToolExecutionResult(false, "path 指向的是目录而非 HTML 文件：$pathArg")
-            if (file.length() > MAX_HTML_BYTES) {
-                return ToolExecutionResult(false, "HTML 文件过大（超过 1MB 上限），无法渲染：$pathArg")
-            }
-            htmlContent = try {
-                file.readText(Charsets.UTF_8)
-            } catch (e: Exception) {
-                return ToolExecutionResult(false, "读取工作区文件失败：${e.message ?: e.javaClass.simpleName}")
-            }
-            url = ""
-        } else {
-            url = urlArg
-                ?: return ToolExecutionResult(false, "url 与 path 二选一，至少传一个（url 为 http(s):// 网址，path 为工作区内 HTML 相对路径）")
-            if (!url.startsWith("http://") && !url.startsWith("https://")) {
-                return ToolExecutionResult(false, "url 必须以 http:// 或 https:// 开头：$url")
-            }
-            htmlContent = null
-        }
 
-        // 整套流程（load + wait + extract）统一熔断；execute 外层 runCatching 双保险不抛异常。
-        // 主框架错误/渲染崩溃走标志位提前放行（下方 when 先接住）；parse 失败抛异常被 runCatching 接住，
-        // 因此 withTimeoutOrNull 返回 null 只可能是整体超时。
-        return runCatching {
-            val extracted = withTimeoutOrNull(BROWSER_TIMEOUT_MS) {
-                // 1) 主线程：复位状态 → 懒创建 WebView → loadUrl（异步，立即返回）
-                mainFrameError = null
-                renderCrashed = false
-                suspendCancellableCoroutine { cont ->
+        // 50 轮 FIX-1：参数解析不碰共享状态，留在锁外；从文件校验/读取到 return 的整个主体
+        // （共享 WebView 状态 + 渲染 + 提取）全部串行化。withLock 为 inline，块内非局部 return
+        // 会经 finally 正确释放锁。
+        return mutex.withLock {
+            // url 与 path 二选一（都传以 path 优先）；文件校验与读取放在参数解析 catch 之外，错误语义分开
+            if (pathArg != null) {
+                val (file, err) = resolveInWorkspace(context, pathArg)
+                if (err != null) return ToolExecutionResult(false, err)
+                if (!file.exists()) return ToolExecutionResult(false, "工作区文件不存在：$pathArg")
+                if (file.isDirectory) return ToolExecutionResult(false, "path 指向的是目录而非 HTML 文件：$pathArg")
+                if (file.length() > MAX_HTML_BYTES) {
+                    return ToolExecutionResult(false, "HTML 文件过大（超过 1MB 上限），无法渲染：$pathArg")
+                }
+                htmlContent = try {
+                    file.readText(Charsets.UTF_8)
+                } catch (e: Exception) {
+                    return ToolExecutionResult(false, "读取工作区文件失败：${e.message ?: e.javaClass.simpleName}")
+                }
+                url = ""
+            } else {
+                url = urlArg
+                    ?: return ToolExecutionResult(false, "url 与 path 二选一，至少传一个（url 为 http(s):// 网址，path 为工作区内 HTML 相对路径）")
+                if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                    return ToolExecutionResult(false, "url 必须以 http:// 或 https:// 开头：$url")
+                }
+                htmlContent = null
+            }
+
+            // 整套流程（load + wait + extract）统一熔断；execute 外层 runCatching 双保险不抛异常。
+            // 主框架错误/渲染崩溃走标志位提前放行（下方 when 先接住）；parse 失败抛异常被 runCatching 接住，
+            // 因此 withTimeoutOrNull 返回 null 只可能是整体超时。
+            runCatching {
+                val extracted = withTimeoutOrNull(BROWSER_TIMEOUT_MS) {
+                    // 1) 主线程：复位状态 → 懒创建 WebView → loadUrl（异步，立即返回）
+                    mainFrameError = null
+                    renderCrashed = false
+                    suspendCancellableCoroutine { cont ->
+                        mainHandler.post {
+                            try {
+                                if (!cont.isActive) return@post
+                                pendingPageLoad = cont
+                                val wv = ensureWebView()
+                                if (htmlContent != null) {
+                                    // path 模式：loadDataWithBaseURL 装载本地 HTML（不走网络，单文件全内联，baseUrl=null）
+                                    wv.loadDataWithBaseURL(null, htmlContent, "text/html", "utf-8", null)
+                                } else {
+                                    wv.loadUrl(url)
+                                }
+                            } catch (t: Throwable) {
+                                pendingPageLoad = null
+                                cont.resumeWithException(t)
+                            }
+                        }
+                    }
+                    // 2) 挂起等 onPageFinished / 主框架错误 / 渲染崩溃（见 WebViewClient 回调）
+                    // 3) 渲染完成后的额外等待（SPA 异步渲染场景）
+                    delay(waitMs)
+                    if (mainFrameError != null || renderCrashed) return@withTimeoutOrNull "" to ""
+                    // 4) 主线程 evaluateJavascript 提取标题与正文（异步回调回传结果字符串）
+                    val callbackValue = suspendCancellableCoroutine { cont ->
+                        mainHandler.post {
+                            try {
+                                if (!cont.isActive) return@post
+                                webView?.evaluateJavascript(EXTRACT_JS) { value ->
+                                    if (cont.isActive) cont.resume(value ?: "null")
+                                }
+                            } catch (t: Throwable) {
+                                cont.resumeWithException(t)
+                            }
+                        }
+                    }
+                    parseExtract(callbackValue)
+                }
+                // 主框架加载失败 / 渲染崩溃（提前 resume，无需等满超时）
+                if (mainFrameError != null) return ToolExecutionResult(false, "页面加载失败：$mainFrameError")
+                if (renderCrashed) return ToolExecutionResult(false, "页面渲染进程崩溃，无法提取内容")
+                if (extracted == null) {
+                    // 超时：停掉仍在进行的加载，WebView 保留供下次复用
                     mainHandler.post {
                         try {
-                            if (!cont.isActive) return@post
-                            pendingPageLoad = cont
-                            val wv = ensureWebView()
-                            if (htmlContent != null) {
-                                // path 模式：loadDataWithBaseURL 装载本地 HTML（不走网络，单文件全内联，baseUrl=null）
-                                wv.loadDataWithBaseURL(null, htmlContent, "text/html", "utf-8", null)
-                            } else {
-                                wv.loadUrl(url)
-                            }
-                        } catch (t: Throwable) {
                             pendingPageLoad = null
-                            cont.resumeWithException(t)
-                        }
-                    }
-                }
-                // 2) 挂起等 onPageFinished / 主框架错误 / 渲染崩溃（见 WebViewClient 回调）
-                // 3) 渲染完成后的额外等待（SPA 异步渲染场景）
-                delay(waitMs)
-                if (mainFrameError != null || renderCrashed) return@withTimeoutOrNull "" to ""
-                // 4) 主线程 evaluateJavascript 提取标题与正文（异步回调回传结果字符串）
-                val callbackValue = suspendCancellableCoroutine { cont ->
-                    mainHandler.post {
-                        try {
-                            if (!cont.isActive) return@post
-                            webView?.evaluateJavascript(EXTRACT_JS) { value ->
-                                if (cont.isActive) cont.resume(value ?: "null")
-                            }
+                            webView?.stopLoading()
                         } catch (t: Throwable) {
-                            cont.resumeWithException(t)
+                            // 复位失败不影响本次结果
                         }
                     }
+                    return ToolExecutionResult(false, "页面加载超时（${BROWSER_TIMEOUT_MS / 1000} 秒）")
                 }
-                parseExtract(callbackValue)
+                buildOutput(extracted.first, extracted.second, pathArg?.let { "工作区文件 $it" })
+            }.getOrElse { t ->
+                ToolExecutionResult(false, "网页渲染读取失败：${t.message ?: t.javaClass.simpleName}")
             }
-            // 主框架加载失败 / 渲染崩溃（提前 resume，无需等满超时）
-            if (mainFrameError != null) return ToolExecutionResult(false, "页面加载失败：$mainFrameError")
-            if (renderCrashed) return ToolExecutionResult(false, "页面渲染进程崩溃，无法提取内容")
-            if (extracted == null) {
-                // 超时：停掉仍在进行的加载，WebView 保留供下次复用
-                mainHandler.post {
-                    try {
-                        pendingPageLoad = null
-                        webView?.stopLoading()
-                    } catch (t: Throwable) {
-                        // 复位失败不影响本次结果
-                    }
-                }
-                return ToolExecutionResult(false, "页面加载超时（${BROWSER_TIMEOUT_MS / 1000} 秒）")
-            }
-            buildOutput(extracted.first, extracted.second, pathArg?.let { "工作区文件 $it" })
-        }.getOrElse { t ->
-            ToolExecutionResult(false, "网页渲染读取失败：${t.message ?: t.javaClass.simpleName}")
         }
     }
 

@@ -17,6 +17,10 @@ import java.io.File
  * filename 模式按相对路径匹配文件名。自动跳过 .git/node_modules/build 等生成物目录，
  * content 模式额外跳过 >1MB 大文件与二进制文件（前 8KB 含 0x00）。
  * 搜索零匹配按「正常完成」回传（success=true + 调整建议），让模型自行换关键词/scope 重试而非判定失败。
+ * 50 轮：正则回溯防护（防模型传病理正则如 (a+)+ 指数回溯阻塞 IO 线程且不可取消）——
+ * pattern 长度上限 200（超长报参数错误）；content 模式维护总扫描字符预算 2,000,000，
+ * 超出即停止扫描并在结果注明「搜索范围过大已截断」；单行 >8,000 字符跳过匹配（结果注明 [过长行跳过]）。
+ * Regex 无参数化超时引擎，以上组合把最坏情况限制在常数预算内。
  */
 class SearchTool : AgentTool {
 
@@ -43,6 +47,13 @@ class SearchTool : AgentTool {
             ?: return ToolExecutionResult(false, "参数解析失败，需要 pattern（scope/regex/case_sensitive/max_results 可选）")
         val pattern = obj.scalar("pattern")
         if (pattern.isEmpty()) return ToolExecutionResult(false, "缺少 pattern：请提供要搜索的关键词（内容或文件名）")
+        // 50 轮 FIX-4：超长 pattern 既无检索意义也会放大正则编译/回溯成本，超限直接报参数错误
+        if (pattern.length > MAX_PATTERN_CHARS) {
+            return ToolExecutionResult(
+                false,
+                "pattern 过长（${pattern.length} 字符，上限 $MAX_PATTERN_CHARS）：请换更短的关键词，或用更精确的短正则",
+            )
+        }
         val scope = obj.scalar("scope").lowercase()
         val useRegex = obj.booleanArg("regex")
         val caseSensitive = obj.booleanArg("case_sensitive")
@@ -82,30 +93,61 @@ class SearchTool : AgentTool {
         val details = StringBuilder()
         var matchCount = 0
         val matchedFiles = mutableSetOf<String>()
-        root.walkTopDown()
+        // 50 轮 FIX-4：病理正则（如 (a+)+）在 Regex.containsMatchIn 上指数回溯，阻塞 IO 线程且不可取消
+        // （Regex 无参数化超时引擎）——实用防护组合：总扫描字符预算 + 超长行跳过 + pattern 长度上限
+        // （doExecute 层拦截），把最坏情况限制在常数预算内。
+        var scannedChars = 0L
+        var budgetExceeded = false
+        var skippedLongLines = 0
+        val files = root.walkTopDown()
             .onEnter { it == root || it.name !in SKIPPED_DIRS }
             .filter { it.isFile }
-            .forEach { file ->
-                if (file.length() > MAX_FILE_BYTES || isBinary(file)) return@forEach
-                val rel = relativePath(root, file)
-                var lineNo = 0
-                file.useLines { lines ->
-                    for (line in lines) {
-                        lineNo++
-                        if (isMatch(line, pattern, regex, caseSensitive)) {
-                            matchCount++
-                            matchedFiles.add(rel)
-                            if (matchCount <= maxResults) {
-                                details.append(rel)
-                                    .append(':').append(lineNo)
-                                    .append(": ").append(line.trim().take(MAX_LINE_CHARS))
-                                    .append('\n')
-                            }
+            .iterator()
+        while (files.hasNext() && !budgetExceeded) {
+            val file = files.next()
+            if (file.length() > MAX_FILE_BYTES || isBinary(file)) continue
+            val rel = relativePath(root, file)
+            var lineNo = 0
+            file.useLines { lines ->
+                for (line in lines) {
+                    lineNo++
+                    scannedChars += line.length
+                    if (scannedChars >= SCAN_CHAR_BUDGET) {
+                        // 预算耗尽：停止扫描（useLines 内 return 关闭当前文件流，外层 while 条件终止遍历）
+                        budgetExceeded = true
+                        return@useLines
+                    }
+                    if (line.length > MAX_MATCH_LINE_CHARS) {
+                        // 超长行（如压缩后的 JS/JSON）跳过匹配，计数后在结果注明
+                        skippedLongLines++
+                        continue
+                    }
+                    if (isMatch(line, pattern, regex, caseSensitive)) {
+                        matchCount++
+                        matchedFiles.add(rel)
+                        if (matchCount <= maxResults) {
+                            details.append(rel)
+                                .append(':').append(lineNo)
+                                .append(": ").append(line.trim().take(MAX_LINE_CHARS))
+                                .append('\n')
                         }
                     }
                 }
             }
-        if (matchCount == 0) return zeroMatchResult(pattern)
+        }
+        // 预算/超长行说明：两种情况都可能让结果不完整，必须注明让模型知晓并调整策略
+        val notes = buildString {
+            if (budgetExceeded) {
+                append("\n（搜索范围过大已截断：累计扫描已达 $SCAN_CHAR_BUDGET 字符上限，可换更具体的关键词或从更深层子目录搜索）")
+            }
+            if (skippedLongLines > 0) {
+                append("\n（另有 $skippedLongLines 行长度超过 $MAX_MATCH_LINE_CHARS 字符 [过长行跳过]，未参与匹配）")
+            }
+        }
+        if (matchCount == 0) {
+            val base = zeroMatchResult(pattern)
+            return if (notes.isEmpty()) base else ToolExecutionResult(true, base.output + notes)
+        }
         val shown = minOf(matchCount, maxResults)
         val tail = if (matchCount > maxResults) {
             "\n（结果超过 $maxResults 条已截断，可用更具体的关键词缩小范围）"
@@ -115,7 +157,7 @@ class SearchTool : AgentTool {
         return ToolExecutionResult(
             true,
             "共 ${matchedFiles.size} 个文件 $matchCount 处匹配（显示前 $shown 处）\n" +
-                details.toString().trimEnd() + tail,
+                details.toString().trimEnd() + tail + notes,
         )
     }
 
@@ -177,6 +219,16 @@ class SearchTool : AgentTool {
         const val SCOPE_FILENAME = "filename"
         const val DEFAULT_MAX_RESULTS = 50
         const val MAX_RESULTS_CAP = 200
+
+        /** pattern 长度上限（50 轮 FIX-4：防超长模式放大正则编译/回溯成本）。 */
+        const val MAX_PATTERN_CHARS = 200
+
+        /** content 模式总扫描字符预算（50 轮 FIX-4：病理正则防护——累计已扫描字符数超限即停止
+         *  扫描并在结果注明「搜索范围过大已截断」）。 */
+        const val SCAN_CHAR_BUDGET = 2_000_000L
+
+        /** 单行参与匹配的长度上限（50 轮 FIX-4：>8000 字符的行跳过匹配，结果注明 [过长行跳过]）。 */
+        const val MAX_MATCH_LINE_CHARS = 8_000
 
         /** content 搜索跳过超过 1MB 的文件。 */
         const val MAX_FILE_BYTES = 1L * 1024 * 1024

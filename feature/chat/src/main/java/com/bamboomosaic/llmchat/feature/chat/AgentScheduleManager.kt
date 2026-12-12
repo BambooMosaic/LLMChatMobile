@@ -85,22 +85,26 @@ class AgentScheduleManager @Inject constructor(
  * 45 轮集成修正：依赖经 [AgentWorkerDeps] 静态桥获取——@HiltWorker 与 @EntryPoint 两条
  * 注解聚合路线在 e2e 实测中均未生效（NoSuchMethodException 落到默认反射工厂），静态桥在
  * Hilt 构图创建时由 [AgentWorkerDepsRegistrar] 注册，零聚合依赖必中。
+ * 50 轮：构造期不再 error() 抛依赖未注册（进程冷启动时 WorkManager 可能早于 Application
+ * 完成 Hilt 注入，Worker 创建即失败且无重试、任务静默丢失）——null 检查移入 doWork，
+ * 未注册时返回 [Result.retry] 走默认退避重试，注入完成后即可成功。
  */
 class AgentRunWorker(
     appContext: Context,
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
 
-    private val coordinator: AgentRunCoordinator = AgentWorkerDeps.coordinator
-        ?: error("AgentWorkerDeps 未注册（Application 尚未完成 Hilt 注入）")
-    private val configRepository: ConfigRepository = AgentWorkerDeps.configRepository
-        ?: error("AgentWorkerDeps 未注册 configRepository")
-    private val settingsRepository: SettingsRepository = AgentWorkerDeps.settingsRepository
-        ?: error("AgentWorkerDeps 未注册 settingsRepository")
+    // 依赖允许为 null（冷启动竞态），使用时在 doWork 内兜底
+    private val coordinator: AgentRunCoordinator? = AgentWorkerDeps.coordinator
+    private val configRepository: ConfigRepository? = AgentWorkerDeps.configRepository
+    private val settingsRepository: SettingsRepository? = AgentWorkerDeps.settingsRepository
 
     override suspend fun doWork(): Result {
         val prompt = inputData.getString(AgentScheduleManager.KEY_PROMPT)?.trim()
             .takeUnless { it.isNullOrEmpty() } ?: return Result.failure()
+        val coordinator = coordinator ?: return retryUntilDepsReady()
+        val configRepository = configRepository ?: return retryUntilDepsReady()
+        val settingsRepository = settingsRepository ?: return retryUntilDepsReady()
         return try {
             val settings = settingsRepository.observeSettings().first()
             // 当前生效配置（选中 > 默认 > 第一条）；无配置或字段为空时回退设置里的全局端点
@@ -155,15 +159,22 @@ class AgentRunWorker(
         }
     }
 
+    /** 依赖静态桥尚未注册（进程冷启动竞态）：WorkManager 默认退避重试，注入完成后即成功。 */
+    private fun retryUntilDepsReady(): Result {
+        android.util.Log.w("AgentRunWorker", "AgentWorkerDeps 未注册（冷启动竞态），返回 retry 待注入完成后重试")
+        return Result.retry()
+    }
+
     /**
      * 工作区根目录最小内联（与 ChatViewModel.resolveWorkspacesRoot 一致）：
      * private = 应用私有 filesDir/workspaces；public = 设备存储根 /workspace
      * （无「所有文件访问」权限时 mkdirs 静默失败，文件工具按原路径自行报错）。
      */
     private suspend fun resolveWorkspacesRoot(): File {
+        // 50 轮：settingsRepository 允许为 null（doWork 已先行兜底，此处仅编译级安全），null/异常均回退 private
         val location = runCatching {
-            settingsRepository.observeWorkspaceLocation().first()
-        }.getOrDefault("private")
+            settingsRepository?.observeWorkspaceLocation()?.first()
+        }.getOrNull() ?: "private"
         return if (location == "public") {
             @Suppress("DEPRECATION")
             File(Environment.getExternalStorageDirectory(), "workspace")

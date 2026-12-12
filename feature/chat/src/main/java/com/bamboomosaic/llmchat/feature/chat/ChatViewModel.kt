@@ -3039,6 +3039,13 @@ class ChatViewModel @Inject constructor(
     fun saveSshHost(host: com.bamboomosaic.llmchat.core.domain.SshHostConfig) {
         viewModelScope.launch {
             val list = settingsRepository.observeSshHosts().first().toMutableList()
+            val s = com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.value.language)
+            // 50 轮兜底二次校验：alias 与其他主机重复 → 拒绝保存（UI 校验遗漏时防 exec_ssh
+            // associate 查表后者覆盖前者、命令与凭据静默发往错误主机）
+            if (list.any { it.id != host.id && it.alias == host.alias.trim() }) {
+                _backupEvent.value = s.sshAliasDuplicate
+                return@launch
+            }
             val idx = list.indexOfFirst { it.id == host.id }
             var newHost = host
             if (host.isDefault) list.replaceAll { it.copy(isDefault = false) }
@@ -3049,7 +3056,6 @@ class ChatViewModel @Inject constructor(
                 list.add(newHost)
             }
             settingsRepository.setSshHosts(list)
-            val s = com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.value.language)
             _backupEvent.value = s.sshHostSaved(host.alias)
         }
     }

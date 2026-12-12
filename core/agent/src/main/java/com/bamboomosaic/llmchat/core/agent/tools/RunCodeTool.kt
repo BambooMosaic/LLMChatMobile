@@ -14,8 +14,11 @@ import com.bamboomosaic.llmchat.core.agent.AgentTool
 import com.bamboomosaic.llmchat.core.agent.ToolContext
 import com.bamboomosaic.llmchat.core.agent.ToolExecutionResult
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -33,6 +36,10 @@ import kotlin.coroutines.resumeWithException
  * 用户代码外包 try/catch + finally console.log(DONE)（异常可见、结束可等）。
  * WebView 的创建与使用必须全程主线程：execute 由注册表保证在 IO 线程调用，
  * 内部经 Handler(Looper.getMainLooper()) + suspendCancellableCoroutine 切主线程并挂起等待。
+ * 50 轮：并发与取消修复——consoleBuffer 与同一 WebView 的 JS 全局上下文均为 @Singleton
+ * 共享状态，并发调用会 console 互踩/全局变量互相覆盖，Mutex 串行化执行主体；
+ * 取消（用户停止）的 CancellationException 不再被吞成失败结果：复位 WebView 后向上透传，
+ * 让引擎/ToolRegistry 的取消链正常生效；超时/异常/取消三条路径统一 reload 复位 WebView。
  */
 class RunCodeTool @Inject constructor(
     @ApplicationContext private val appContext: Context,
@@ -59,6 +66,13 @@ class RunCodeTool @Inject constructor(
     /** 复用的无头 WebView（只在主线程触碰；懒创建，跨多次调用复用）。 */
     private var webView: WebView? = null
 
+    /**
+     * 50 轮 FIX-2：串行化互斥锁。consoleBuffer 与 WebView 的 JS 全局上下文均为 @Singleton
+     * 共享状态——并发调用会 console 互踩、全局变量互相覆盖。串行化后每次调用独占执行环境
+     * （并发时排队等待；Mutex 不重入，execute 内无自调用）。
+     */
+    private val mutex = Mutex()
+
     override suspend fun execute(argsJson: String, context: ToolContext): ToolExecutionResult {
         // 参数解析（IO 线程即可，不碰 WebView）
         val code = try {
@@ -70,49 +84,68 @@ class RunCodeTool @Inject constructor(
         } ?: return ToolExecutionResult(false, "缺少 code 参数")
         if (code.isBlank()) return ToolExecutionResult(false, "code 参数为空")
 
-        return try {
-            val output = withTimeoutOrNull(EXEC_TIMEOUT_MS) {
-                // 1) 主线程：清缓冲 → 懒创建 WebView → evaluateJavascript（异步，立即返回）
-                suspendCancellableCoroutine { cont ->
-                    mainHandler.post {
-                        try {
-                            if (!cont.isActive) return@post
-                            consoleBuffer.setLength(0)
-                            ensureWebView().evaluateJavascript(wrapUserCode(code), null)
-                            cont.resume(Unit)
-                        } catch (t: Throwable) {
-                            cont.resumeWithException(t)
+        // 50 轮 FIX-2：Mutex 串行化执行主体。try 放在 withLock 内——等待锁期间被取消时
+        // CE 从 withLock 直接抛出、不触发 reload，避免误复位其他正在排队执行的调用环境。
+        return mutex.withLock {
+            try {
+                val output = withTimeoutOrNull(EXEC_TIMEOUT_MS) {
+                    // 1) 主线程：清缓冲 → 懒创建 WebView → evaluateJavascript（异步，立即返回）
+                    suspendCancellableCoroutine { cont ->
+                        mainHandler.post {
+                            try {
+                                if (!cont.isActive) return@post
+                                consoleBuffer.setLength(0)
+                                ensureWebView().evaluateJavascript(wrapUserCode(code), null)
+                                cont.resume(Unit)
+                            } catch (t: Throwable) {
+                                cont.resumeWithException(t)
+                            }
                         }
                     }
-                }
-                // 2) IO 线程轮询 console 缓冲，等 ===DONE=== 标记出现（finally 必打）
-                while (!consoleBuffer.toString().contains(DONE_MARKER)) {
-                    delay(POLL_INTERVAL_MS)
-                }
-                buildOutput()
-            }
-            when {
-                output == null -> {
-                    // 超时：reload 复位 WebView（杀掉仍在跑的死循环脚本），供下次复用
-                    mainHandler.post {
-                        try {
-                            webView?.reload()
-                            consoleBuffer.setLength(0)
-                        } catch (t: Throwable) {
-                            // 复位失败不影响本次结果（下次执行会再清缓冲）
-                        }
+                    // 2) IO 线程轮询 console 缓冲，等 ===DONE=== 标记出现（finally 必打）
+                    while (!consoleBuffer.toString().contains(DONE_MARKER)) {
+                        delay(POLL_INTERVAL_MS)
                     }
-                    ToolExecutionResult(false, "执行超时（${EXEC_TIMEOUT_MS} ms）")
+                    buildOutput()
                 }
-                // 异常判定用原始缓冲（截断后的 output 可能已丢掉 EXCEPTION 行）
-                else -> ToolExecutionResult(
-                    success = !consoleBuffer.toString().contains(EXCEPTION_MARKER),
-                    output = output,
-                )
+                when {
+                    output == null -> {
+                        // 超时：reload 复位 WebView（杀掉仍在跑的死循环脚本），供下次复用
+                        scheduleReload()
+                        ToolExecutionResult(false, "执行超时（${EXEC_TIMEOUT_MS} ms）")
+                    }
+                    // 异常判定用原始缓冲（截断后的 output 可能已丢掉 EXCEPTION 行）
+                    else -> ToolExecutionResult(
+                        success = !consoleBuffer.toString().contains(EXCEPTION_MARKER),
+                        output = output,
+                    )
+                }
+            } catch (ce: CancellationException) {
+                // 50 轮 FIX-2：取消（用户停止/上游取消）——复位 WebView 杀掉仍在跑的脚本后
+                // 透传 CE，让引擎/ToolRegistry 的取消链正常生效，不得吞成失败结果
+                scheduleReload()
+                throw ce
+            } catch (t: Throwable) {
+                // 基础设施异常（WebView 创建失败等）——execute 自身保证不抛；同样复位 WebView
+                scheduleReload()
+                ToolExecutionResult(false, "代码执行失败：${t.message ?: t.javaClass.simpleName}")
             }
-        } catch (t: Throwable) {
-            // 基础设施异常（WebView 创建失败等）——execute 自身保证不抛
-            ToolExecutionResult(false, "代码执行失败：${t.message ?: t.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * 50 轮 FIX-2：主线程 reload 复位 WebView（杀掉仍在跑的脚本 + 清 console 缓冲）。
+     * 超时/异常/取消三条路径统一调用（取消路径经 catch CE 分支 post 到主线程执行），
+     * 保证下次 run_code 拿到干净环境（原实现仅超时路径 reload）。
+     */
+    private fun scheduleReload() {
+        mainHandler.post {
+            try {
+                webView?.reload()
+                consoleBuffer.setLength(0)
+            } catch (t: Throwable) {
+                // 复位失败不影响本次结果（下次执行会再清缓冲）
+            }
         }
     }
 

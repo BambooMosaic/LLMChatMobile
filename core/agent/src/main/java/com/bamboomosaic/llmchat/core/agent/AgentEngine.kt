@@ -76,6 +76,9 @@ class AgentEngine @Inject constructor(
         var autoContinueCount = 0
         // 49 轮：预算首次触顶注入一次收尾指令，之后的轮次才允许硬停
         var budgetWrapUpSent = false
+        // 50 轮：标记收尾指令已注入、下一轮是收尾轮——预算检查处据此核对「收尾轮的
+        // 模型输出是否非空」，note 如实双态而非一律谎称「已完成收尾总结」
+        var wrapUpRound = false
         // 41 轮：最后一轮的正文/思考（每轮成功后更新）——Done/Failed 带出，
         // VM 据此区分「中间汇报」（时间线步骤）与「最终回答」（消息正文）
         var lastRoundText = ""
@@ -337,13 +340,23 @@ class AgentEngine @Inject constructor(
             if (promptTokens + completionTokens > params.tokenBudget) {
                 if (!budgetWrapUpSent) {
                     budgetWrapUpSent = true
+                    wrapUpRound = true
                     working += ChatMessage(
                         role = MessageRole.USER,
                         content = BUDGET_WRAP_UP_PROMPT,
                     )
                     continue
                 }
-                note = "已达到 Token 预算上限（${params.tokenBudget}），已完成收尾总结后自动停止"
+                // 50 轮：如实双态。能再次走到工具轮预算闸，说明刚结束的收尾轮里模型无视
+                // 收尾指令仍发了工具调用（纯文本收尾会在上方 roundCalls.isEmpty() 分支结束）；
+                // 收尾轮产出过文本则沿用「已完成收尾总结」文案，全程无文本（只调工具或无输出）
+                // 则如实改为「未能完成收尾总结」。收尾轮若因 length 截断走入自动续推，上方
+                // 分支内的预算闸会以「自动停止」文案先停，不会多跑一轮。
+                note = if (wrapUpRound && roundTextStr.isNotBlank()) {
+                    "已达到 Token 预算上限（${params.tokenBudget}），已完成收尾总结后自动停止"
+                } else {
+                    "已达到 Token 预算上限（${params.tokenBudget}），自动停止（未能完成收尾总结）"
+                }
                 break
             }
         }
