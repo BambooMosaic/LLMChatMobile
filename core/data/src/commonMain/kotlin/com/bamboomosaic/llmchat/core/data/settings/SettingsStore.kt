@@ -519,6 +519,12 @@ class SettingsStore(
         val id: String,
         val name: String,
         val prompt: String = "",
+        // 50 轮：模式自带 Token 预算；@Serializable 默认值保证旧 JSON 缺字段兼容
+        val budget: Long = 5_000_000,
+        // 50 轮：模式级系统限制三件套（allowedTools/readFileMaxChars/workStyle）；默认值保证旧 JSON 缺字段兼容
+        val allowedTools: List<String>? = null,
+        val readFileMaxChars: Int? = null,
+        val workStyle: String = "",
     )
 
     private val userAgentModesJson = Json { ignoreUnknownKeys = true }
@@ -531,7 +537,17 @@ class SettingsStore(
                     userAgentModesJson.decodeFromString(ListSerializer(UserAgentModeDto.serializer()), stored)
                 }.getOrNull()
             }
-            ?.map { UserAgentMode(id = it.id, name = it.name, prompt = it.prompt) }
+            ?.map {
+                UserAgentMode(
+                    id = it.id,
+                    name = it.name,
+                    prompt = it.prompt,
+                    budget = it.budget,
+                    allowedTools = it.allowedTools,
+                    readFileMaxChars = it.readFileMaxChars,
+                    workStyle = it.workStyle,
+                )
+            }
             ?: emptyList()
     }
 
@@ -540,7 +556,17 @@ class SettingsStore(
         dataStore.edit { prefs ->
             prefs[agentModesUserKey] = userAgentModesJson.encodeToString(
                 ListSerializer(UserAgentModeDto.serializer()),
-                modes.map { UserAgentModeDto(id = it.id, name = it.name, prompt = it.prompt) },
+                modes.map {
+                    UserAgentModeDto(
+                        id = it.id,
+                        name = it.name,
+                        prompt = it.prompt,
+                        budget = it.budget,
+                        allowedTools = it.allowedTools,
+                        readFileMaxChars = it.readFileMaxChars,
+                        workStyle = it.workStyle,
+                    )
+                },
             )
         }
     }

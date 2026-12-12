@@ -21,6 +21,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -72,9 +73,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.text.AnnotatedString
@@ -95,6 +98,7 @@ import com.bamboomosaic.llmchat.core.domain.ChatMessage
 import com.bamboomosaic.llmchat.core.domain.MessageRole
 import com.bamboomosaic.llmchat.core.domain.Providers
 import com.bamboomosaic.llmchat.feature.chat.i18n.LocalAppStrings
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val MessageSpacing = 12.dp
@@ -829,22 +833,38 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             }
 
             // 45 轮：智能体 ask_user 提问卡片——独立浮层贴在输入栏上方（不动消息列表结构）；
-            // 选项即点即答 + 自由输入兜底；回答后卡片保留片刻，等 pendingQuestion 变 null 自然消失
+            // 选项即点即答 + 自由输入兜底；回答后卡片保留片刻，等 coordinator 清除 pendingQuestion 后随 AnimatedVisibility 自然消失
             var answeredQuestionId by remember { mutableStateOf(0L) }
+            // 50 轮：主输入栏实测高度（px）——Column 中非 weight 子项按顺序测量，提问卡先于输入栏，
+            // 不预留输入栏高度时卡片会把输入栏挤没/把自身输入行顶到键盘后（真机复现实锤）
+            var askInputBarHeightPx by remember { mutableStateOf(0) }
             AnimatedVisibility(visible = pendingAgentQuestion != null) {
                 pendingAgentQuestion?.let { question ->
-                    AgentAskCard(
-                        question = question,
-                        answered = answeredQuestionId == question.questionId,
-                        onAnswer = { answer ->
-                            answeredQuestionId = question.questionId
-                            viewModel.answerAgentQuestion(question.questionId, answer)
-                        },
-                    )
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        // 卡片高度上限 = 当前剩余高度 − 主输入栏实测高度 − 上下 padding 余量；
+                        // 键盘弹起后剩余高度收缩，超出上限的内容改由卡片内部滚动（见 AgentAskCard），
+                        // 输入框/提交按钮始终不被键盘遮挡、主输入栏不再被挤没
+                        val askCardMaxHeight = (
+                            maxHeight -
+                                with(LocalDensity.current) { askInputBarHeightPx.toDp() } -
+                                8.dp
+                            ).coerceAtLeast(72.dp)
+                        AgentAskCard(
+                            question = question,
+                            answered = answeredQuestionId == question.questionId,
+                            modifier = Modifier.heightIn(max = askCardMaxHeight),
+                            onAnswer = { answer ->
+                                answeredQuestionId = question.questionId
+                                viewModel.answerAgentQuestion(question.questionId, answer)
+                            },
+                        )
+                    }
                 }
             }
 
             // 模型切换 + 深度思考已整合进输入栏底栏
+            // 50 轮：实测输入栏整体高度（含内边距）供提问卡高度上限扣除
+            Box(modifier = Modifier.onSizeChanged { askInputBarHeightPx = it.height }) {
             ChatInputBar(
                 input = input,
                 onInputChange = {
@@ -901,6 +921,7 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             )
             }
         }
+    }
     }
 
     if (wideScreen) {
@@ -1939,25 +1960,50 @@ private fun AgentStepsTimeline(message: UiMessage) {
  * 45 轮：智能体 ask_user 提问卡片——标题 + 问题正文 + 选项胶囊（点击即提交该选项文本）
  * + 自由输入兜底行（非空校验）。回答后整个交互区替换为「已回答」提示行，
  * 卡片保留片刻，等 coordinator 清除 pendingQuestion 后随 AnimatedVisibility 自然消失。
+ * 50 轮：调用处已按「剩余高度 − 主输入栏高度」给本卡 heightIn 上限；键盘弹起空间不足时
+ * 内容改走内部 verticalScroll，输入框/提交按钮始终可达——选项胶囊可见时优先展示问题+选项，
+ * 输入行获焦（键盘弹出）后延时滚到卡片底部让输入行完整可见。
  */
 @Composable
 private fun AgentAskCard(
     question: PendingUserQuestion,
     answered: Boolean,
+    modifier: Modifier = Modifier,
     onAnswer: (String) -> Unit,
 ) {
     val s = LocalAppStrings.current
     var askInput by remember(question.questionId) { mutableStateOf("") }
     // 选项点击高亮（surfaceVariant → primaryContainer）；提交本身无异步态， answered 由外部判断
     var selectedOption by remember(question.questionId) { mutableStateOf<String?>(null) }
+    // 50 轮：内部滚动状态 + 输入行获焦计数（键盘弹起后自动滚到卡片底部）
+    val askScrollState = rememberScrollState()
+    var inputFocusTick by remember(question.questionId) { mutableStateOf(0) }
+    LaunchedEffect(question.questionId) {
+        if (question.options.isEmpty()) {
+            // 无选项胶囊：自由输入是唯一回答入口，等首帧布局完成后滚到底让输入框初始可见
+            delay(150)
+            askScrollState.animateScrollTo(askScrollState.maxValue)
+        }
+    }
+    LaunchedEffect(inputFocusTick) {
+        if (inputFocusTick > 0) {
+            // 键盘弹出动画收尾（卡片高度上限稳定）后再滚到底，输入框/提交按钮完整入视野
+            delay(380)
+            askScrollState.animateScrollTo(askScrollState.maxValue)
+        }
+    }
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
         shape = RoundedCornerShape(16.dp),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Column(
+            modifier = Modifier
+                .verticalScroll(askScrollState)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
             Text(
                 text = s.agentAskCardTitle,
                 style = MaterialTheme.typography.titleSmall,
@@ -2015,7 +2061,9 @@ private fun AgentAskCard(
                         singleLine = true,
                         shape = RoundedCornerShape(20.dp),
                         textStyle = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .onFocusChanged { if (it.isFocused) inputFocusTick++ },
                     )
                     Spacer(Modifier.width(4.dp))
                     TextButton(

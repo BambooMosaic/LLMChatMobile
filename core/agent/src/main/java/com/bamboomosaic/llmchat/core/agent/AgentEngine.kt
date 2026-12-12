@@ -302,8 +302,13 @@ class AgentEngine @Inject constructor(
                     ),
                 )
                 // 49 轮：read_file 结果上限放宽到与读取上限一致（10 万字符），其余工具维持 6 千
-                // 防网页/命令输出撑爆上下文；截断时附提示，模型不再需要盲猜
-                val maxResultChars = if (call.name == "read_file") MAX_READ_RESULT_CHARS else MAX_TOOL_RESULT_CHARS
+                // 防网页/命令输出撑爆上下文；截断时附提示，模型不再需要盲猜。
+                // 50 轮：模式可下发更紧的 readResultCap（AgentModes.readFileMaxCharsFor，minOf 保证不高于默认）
+                val maxResultChars = if (call.name == "read_file") {
+                    minOf(MAX_READ_RESULT_CHARS, params.readResultCap ?: MAX_READ_RESULT_CHARS)
+                } else {
+                    MAX_TOOL_RESULT_CHARS
+                }
                 val trimmedResult = result.output.take(maxResultChars)
                 val info = ToolCallInfo(
                     id = call.id,
@@ -436,7 +441,8 @@ class AgentEngine @Inject constructor(
             "create_file", "write_file", "edit_file", "delete_file",
             "download_file", "exec_ssh", "exec_termux", "create_docx", "create_xlsx", "svg_to_png", "ask_user",
             // 47 轮：DIY 工具——写技能/模式列表属于外部状态变更，不入只读缓存
-            "save_skill", "save_agent_mode",
+            // 50 轮：delete_agent_mode 同为模式列表状态变更
+            "save_skill", "save_agent_mode", "delete_agent_mode",
         )
 
         /** 明显完结信号：命中时视为正常最终回答，不触发过渡预告自动续推。 */

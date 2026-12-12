@@ -20,8 +20,10 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 
-/** 47 轮：save_skill 工具单测——校验/白名单检查/落盘格式与 SkillImporter 回读一致性/重名去重。
- * 48 轮：description 改为必填参数（由智能体自己写、落盘 frontmatter 作技能列表副标题），补校验与落盘断言。 */
+/** 47 轮：save_skill 工具单测——校验/白名单检查/落盘格式与 SkillImporter 回读一致性。
+ * 48 轮：description 改为必填参数（由智能体自己写、落盘 frontmatter 作技能列表副标题），补校验与落盘断言。
+ * 50 轮：同名（经 SkillImporter.idFor 得同 id）从「新建+后缀」改为**幂等覆盖更新**——
+ * 覆写原文件（prompt/description 全量生效）、不再产生副本、返回消息区分创建/更新。 */
 class SaveSkillToolTest {
 
     @get:Rule
@@ -242,41 +244,53 @@ class SaveSkillToolTest {
         assertEquals(description, skill.descZhCN)
     }
 
-    // ==================== 重名去重 ====================
+    // ==================== 同名幂等覆盖更新（50 轮修复：替代「新建+后缀」） ====================
 
     @Test
-    fun duplicateNameAutoSuffixesNameAndKeepsIdsDistinct() = runBlocking {
-        val dir = tempFolder.newFolder("skills_dedup")
+    fun sameNameOverwritesExistingSkillIdempotently() = runBlocking {
+        val dir = tempFolder.newFolder("skills_overwrite")
         val tool = newTool(dir, registry = null)
         val ctx = ToolContext(null, "s1")
 
-        val first = tool.execute(args("财报分析", "第一版提示词"), ctx)
-        assertTrue(first.output, first.success)
-        val second = tool.execute(args("财报分析", "第二版提示词"), ctx)
+        assertTrue(tool.execute(args("财报分析", "第一版提示词", description = "旧描述"), ctx).success)
+        // 重试/迭代场景：同名再存 → 覆盖原文件，副本不产生
+        val second = tool.execute(args("财报分析", "第二版提示词", description = "新描述"), ctx)
         assertTrue(second.output, second.success)
-        assertTrue(second.output, second.output.contains("已创建技能「财报分析_2」"))
-        assertTrue(second.output, second.output.contains("重名"))
-
-        // 两个文件都在，且回读 id / 名称互不相同（不会产生同 id 双条目）
-        val skills = dir.listFiles { f -> f.isFile && f.name.endsWith(".md") }
-            ?.mapNotNull { SkillImporter.parse(it.readText(), it.name.removeSuffix(".md")) }
-            .orEmpty()
-        assertEquals(2, skills.size)
-        assertEquals(setOf("import_财报分析", "import_财报分析_2"), skills.map { it.id }.toSet())
-        assertEquals(setOf("财报分析", "财报分析_2"), skills.map { it.nameZhCN }.toSet())
-        assertEquals("第一版提示词", skills.first { it.id == "import_财报分析" }.systemPrompt)
-        assertEquals("第二版提示词", skills.first { it.id == "import_财报分析_2" }.systemPrompt)
+        assertTrue(second.output, second.output.contains("已更新技能「财报分析」（同名覆盖）"))
+        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".md") }.orEmpty()
+        assertEquals("同名覆盖不得产生副本文件", 1, files.size)
+        // 覆盖后 prompt 与 frontmatter description 都按新值生效（SkillImporter 回读验证）
+        val skill = SkillImporter.parse(files.single().readText(), "x")!!
+        assertEquals("import_财报分析", skill.id)
+        assertEquals("第二版提示词", skill.systemPrompt)
+        assertEquals("新描述", skill.descZhCN)
     }
 
     @Test
-    fun thirdDuplicateAdvancesSuffix() = runBlocking {
-        val dir = tempFolder.newFolder("skills_dedup3")
+    fun idForEquivalentNamesMapToSameFileAndOverwrite() = runBlocking {
+        // 重名判定口径与 SkillImporter.idFor 一致：大小写/空白差异规整出同 id → 覆盖同一文件
+        val dir = tempFolder.newFolder("skills_idfor_case")
         val tool = newTool(dir, registry = null)
         val ctx = ToolContext(null, "s1")
-        tool.execute(args("周报", "v1"), ctx)
-        tool.execute(args("周报", "v2"), ctx)
-        val third = tool.execute(args("周报", "v3"), ctx)
-        assertTrue(third.output, third.success)
-        assertTrue(third.output, third.output.contains("已创建技能「周报_3」"))
+        assertTrue(tool.execute(args("Skill A", "v1"), ctx).success)
+        val second = tool.execute(args("skill a", "v2"), ctx)
+        assertTrue(second.output, second.success)
+        assertTrue(second.output, second.output.contains("已更新技能「skill a」（同名覆盖）"))
+        assertEquals(1, dir.listFiles { f -> f.isFile && f.name.endsWith(".md") }!!.size)
+    }
+
+    @Test
+    fun differentNameStillCreatesNewFileWithCreatedMessage() = runBlocking {
+        val dir = tempFolder.newFolder("skills_still_create")
+        val tool = newTool(dir, registry = null)
+        val ctx = ToolContext(null, "s1")
+        val first = tool.execute(args("财报分析", "v1"), ctx)
+        assertTrue(first.output, first.success)
+        assertTrue(first.output, first.output.contains("已创建技能「财报分析」"))
+        val second = tool.execute(args("周报解读", "v2"), ctx)
+        assertTrue(second.output, second.success)
+        assertTrue(second.output, second.output.contains("已创建技能「周报解读」"))
+        assertFalse(second.output, second.output.contains("同名覆盖"))
+        assertEquals(2, dir.listFiles { f -> f.isFile && f.name.endsWith(".md") }!!.size)
     }
 }

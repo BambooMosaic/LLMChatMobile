@@ -23,6 +23,8 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /** 37 轮（Agent 试点）：一条拼装完成的工具调用（流式分片在客户端内部按 index 聚合后交付）。 */
 data class AssembledToolCall(
@@ -292,6 +294,9 @@ class OpenAiSseClient(
             .build()
 
         val call = okHttpClient.newCall(request)
+        // 50 轮：停滞看门狗开关。onResponse 读循环与 awaitClose 跨线程共享，局部变量不能标 @Volatile，
+        // 用 AtomicBoolean 保证可见性；置 false 后看门狗线程在下一个轮询周期（≤5s）自行退出。
+        val stallWatchdogActive = AtomicBoolean(true)
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 close(e)
@@ -314,6 +319,30 @@ class OpenAiSseClient(
                         close(IOException("Empty response body"))
                         return
                     }
+                    // 50 轮：流停滞看门狗——真机实测 DeepSeek 高峰期服务端中途停止吐字，OkHttp 180s
+                    // 读超时触发前用户界面"光标冻结"最长 3 分钟。60s 未收到任何 SSE 事件（含心跳/
+                    // 注释行）即主动 cancel，令阻塞读抛 IOException → 引擎既有重试链（3 次、
+                    // 3s/6s/9s 退避）自动恢复。流式与非流式兜底（rawFallback）走同一阻塞读循环，一并生效；
+                    // 深度思考会持续发 reasoning delta 每条都刷新计时，不会误杀正常长静默。
+                    val lastEventNanos = AtomicLong(System.nanoTime())
+                    val watchdogFired = AtomicBoolean(false)
+                    val watchdog = Thread({
+                        while (stallWatchdogActive.get()) {
+                            try {
+                                Thread.sleep(STALL_POLL_INTERVAL_MS)
+                            } catch (_: InterruptedException) {
+                                break
+                            }
+                            if (!stallWatchdogActive.get()) break
+                            val idleMs = (System.nanoTime() - lastEventNanos.get()) / 1_000_000
+                            if (idleMs >= STALL_TIMEOUT_MS) {
+                                println("[SSE] 流停滞 ${idleMs}ms 无事件，主动取消以触发重试")
+                                watchdogFired.set(true)
+                                runCatching { call.cancel() }
+                                break
+                            }
+                        }
+                    }, "llmchat-sse-stall-watchdog").apply { isDaemon = true; start() }
                     try {
                         // 用 trySend 的返回值判断下游是否已关闭，避免使用 DelicateCoroutinesApi 的 isClosedForSend
                         var sawDataLine = false
@@ -326,6 +355,9 @@ class OpenAiSseClient(
 
                         loop@ while (true) {
                             val line = source.readUtf8Line() ?: break@loop
+                            // 50 轮：收到任何一行（data: 行、事件间空行、注释心跳行）都算流活跃，刷新停滞计时；
+                            // 放在 DATA_PREFIX 判定之前，保证注释行心跳也能续命
+                            lastEventNanos.set(System.nanoTime())
                             if (!line.startsWith(DATA_PREFIX)) {
                                 // 34 轮：非流式兜底缓存上限 64KB→2MB——CJK 全转义后长回复轻松超 64KB，
                                 // 截断的 JSON 解析必败，表现为凭空出现"空回复"
@@ -428,14 +460,39 @@ class OpenAiSseClient(
                             }
                         }
                         close()
+                    } catch (e: IOException) {
+                        // 50 轮：看门狗 cancel 后阻塞读抛出的 IOException 消息往往只有 "canceled"/
+                        // "Socket closed" 这类低信息量文案——仅在看门狗确实触发且原始消息无更多细节时
+                        // 包一层可读标记（原始异常保留为 cause）；下游主动取消（用户点停止）时
+                        // watchdogFired=false，异常原样透传，不误导为停滞。
+                        val msg = e.message
+                        val lowDetail = msg.isNullOrBlank() ||
+                            msg.equals("canceled", ignoreCase = true) ||
+                            msg.equals("timeout", ignoreCase = true) ||
+                            msg.equals("Socket closed", ignoreCase = true)
+                        close(
+                            if (watchdogFired.get() && lowDetail) {
+                                IOException("流停滞超过 60 秒已被看门狗取消（将自动重试）", e)
+                            } else {
+                                e
+                            },
+                        )
                     } catch (e: Exception) {
                         close(e)
+                    } finally {
+                        stallWatchdogActive.set(false)
+                        // interrupt 打断 5s 轮询 sleep 令看门狗立即退出，避免正常收尾多等一个轮询周期
+                        watchdog.interrupt()
+                        runCatching { watchdog.join(1_000) }
                     }
                 }
             }
         })
 
-        awaitClose { call.cancel() }
+        awaitClose {
+            stallWatchdogActive.set(false)
+            call.cancel()
+        }
     }
 
     /**
@@ -549,6 +606,10 @@ class OpenAiSseClient(
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         const val DATA_PREFIX = "data:"
         const val DONE_TOKEN = "[DONE]"
+
+        // 50 轮：SSE 停滞看门狗——静默超过 60s 即 cancel 交由引擎重试链恢复；线程每 5s 轮询一次
+        const val STALL_TIMEOUT_MS = 60_000L
+        const val STALL_POLL_INTERVAL_MS = 5_000L
     }
 
     /** 37 轮：流式工具调用拼装缓存。 */

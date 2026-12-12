@@ -1652,6 +1652,22 @@ class ChatViewModel @Inject constructor(
                     skills.any { it.allowedTools == null } -> null
                     else -> skills.mapNotNull { it.allowedTools }.flatten().toSet()
                 }
+                // 50 轮：模式级系统限制三件套（allowedTools 交集 / read_file 回传上限 / 工作节奏提示行）。
+                // 模式白名单是系统级约束：与技能白名单取交集（两边都非 null）；任一边 null = 该边不限制
+                val modeAllowed = com.bamboomosaic.llmchat.core.agent.skill.AgentModes.allowedToolsFor(
+                    agentModeId, userModes,
+                )
+                val modeReadCap = com.bamboomosaic.llmchat.core.agent.skill.AgentModes.readFileMaxCharsFor(
+                    agentModeId, userModes,
+                )
+                val modeWorkStyle = com.bamboomosaic.llmchat.core.agent.skill.AgentModes.workStyleLineFor(
+                    agentModeId, userModes,
+                )
+                val mergedAllowed: Set<String>? = when {
+                    modeAllowed != null && allowedTools != null -> modeAllowed intersect allowedTools
+                    modeAllowed != null -> modeAllowed
+                    else -> allowedTools
+                }
                 // 智能体强制深度思考 + 写代码工具参数，不能被普通聊天默认 4096 截断；
                 // 优先尊重当前 API 配置显式设置的输出上限；未单独配置时仅当全局上限 > 8192 才透传，否则传 null 由模型原生上限决定
                 val agentMaxTokens = cfg?.maxOutputTokens?.takeIf { it > 0 }
@@ -1681,15 +1697,23 @@ class ChatViewModel @Inject constructor(
                         maxIterations = com.bamboomosaic.llmchat.core.agent.skill.AgentModes.adjustedIterations(
                             currentSettings.agentMaxIterations, agentModeId,
                         ),
+                        // 50 轮：模式内置 Token 预算（标准/开发/文件 5M，最大 20M，节能 1M；用户模式自带）
+                        tokenBudget = com.bamboomosaic.llmchat.core.agent.skill.AgentModes.budgetFor(
+                            agentModeId, userModes,
+                        ),
                         workspaceRoot = workspaceRoot,
                         sessionId = conversationId,
                         skillNames = skillNames,
                         skillPrompts = skillPrompts,
-                        allowedTools = allowedTools,
-                        // 47 轮：智能体模式提示词（内置模式或用户 DIY 模式，空串 = 标准）
+                        // 50 轮：技能白名单与模式级白名单已合并（modeAllowed ∩ 技能并集，任一 null = 该边不限制）
+                        allowedTools = mergedAllowed,
+                        // 47 轮：智能体模式提示词（内置模式或用户 DIY 模式，空串 = 标准）；
+                        // 50 轮：拼接模式工作节奏提示行（one_shot/incremental；空串无影响）
                         agentModePrompt = com.bamboomosaic.llmchat.core.agent.skill.AgentModes.promptFor(
                             agentModeId, userModes,
-                        ),
+                        ) + modeWorkStyle,
+                        // 50 轮：模式级 read_file 结果回传上限（null = 引擎默认 10 万）
+                        readResultCap = modeReadCap,
                         // 45 轮：SSH 主机表（exec_ssh 别名查表；读出即明文）
                         sshHosts = settingsRepository.observeSshHosts().first().associate {
                             it.alias to com.bamboomosaic.llmchat.core.agent.SshHostCredential(

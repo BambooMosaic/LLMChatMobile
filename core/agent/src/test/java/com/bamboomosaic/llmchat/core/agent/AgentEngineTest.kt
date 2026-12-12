@@ -42,7 +42,7 @@ class AgentEngineTest {
             messages = emptyList(),
         )
         assertEquals(25, params.maxIterations)
-        assertEquals(500_000L, params.tokenBudget)
+        assertEquals(5_000_000L, params.tokenBudget)
         assertEquals("", params.agentModePrompt)
     }
 

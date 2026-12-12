@@ -7,6 +7,7 @@ import com.bamboomosaic.llmchat.core.agent.tools.BrowserTool
 import com.bamboomosaic.llmchat.core.agent.tools.CreateDocxTool
 import com.bamboomosaic.llmchat.core.agent.tools.CreateFileTool
 import com.bamboomosaic.llmchat.core.agent.tools.CreateXlsxTool
+import com.bamboomosaic.llmchat.core.agent.tools.DeleteAgentModeTool
 import com.bamboomosaic.llmchat.core.agent.tools.DeleteFileTool
 import com.bamboomosaic.llmchat.core.agent.tools.DownloadFileTool
 import com.bamboomosaic.llmchat.core.agent.tools.EditFileTool
@@ -78,7 +79,10 @@ object AgentModule {
             SvgToPngTool(context),
             // ===== 47 轮：DIY 工具——Agent 可自建技能（复用导入技能 filesDir/skills 持久化）与智能体模式 =====
             SaveSkillTool(File(context.filesDir, "skills")) { registryRef[0] },
-            SaveAgentModeTool(settingsRepository),
+            // 50 轮：save_agent_mode 校验 allowed_tools 同样需要注册表引用（同款 holder 回填）
+            SaveAgentModeTool(settingsRepository) { registryRef[0] },
+            // 50 轮：删除自定义模式（与 save_agent_mode 幂等更新配套的自清理出口）
+            DeleteAgentModeTool(settingsRepository),
         )
         return ToolRegistry(tools).also { registryRef[0] = it }
     }

@@ -89,4 +89,120 @@ class AgentModesTest {
         // 常量与 id 语义对齐（防止误改常量值）
         assertNotEquals(AgentModes.MAX, AgentModes.ECON)
     }
+
+    // ==================== budgetFor（50 轮：模式内置 Token 预算） ====================
+
+    @Test
+    fun budgetForBuiltInModesFollowTieredDefaults() {
+        // 标准/开发/文件 5M；最大 20M；节能 1M（硬编码防漂移）
+        assertEquals(5_000_000L, AgentModes.budgetFor(AgentModes.STANDARD, emptyList()))
+        assertEquals(5_000_000L, AgentModes.budgetFor(AgentModes.DEV, emptyList()))
+        assertEquals(5_000_000L, AgentModes.budgetFor(AgentModes.FILE, emptyList()))
+        assertEquals(20_000_000L, AgentModes.budgetFor(AgentModes.MAX, emptyList()))
+        assertEquals(1_000_000L, AgentModes.budgetFor(AgentModes.ECON, emptyList()))
+        // 内置模式预算不受用户模式列表干扰
+        val decoy = UserAgentMode(id = AgentModes.STANDARD, name = "伪标准", prompt = "p", budget = 1L)
+        assertEquals(5_000_000L, AgentModes.budgetFor(AgentModes.STANDARD, listOf(decoy)))
+    }
+
+    @Test
+    fun budgetForUserModeUsesOwnBudgetAndFallsBackOnInvalid() {
+        val rich = UserAgentMode(id = "rich-1", name = "重型", prompt = "p", budget = 50_000_000L)
+        val zero = UserAgentMode(id = "zero-1", name = "坏数据0", prompt = "p", budget = 0L)
+        val negative = UserAgentMode(id = "neg-1", name = "坏数据负", prompt = "p", budget = -5L)
+        val modes = listOf(rich, zero, negative)
+        assertEquals(50_000_000L, AgentModes.budgetFor("user:rich-1", modes))
+        // budget ≤ 0 视为非法 → 回退默认 5M
+        assertEquals(5_000_000L, AgentModes.budgetFor("user:zero-1", modes))
+        assertEquals(5_000_000L, AgentModes.budgetFor("user:neg-1", modes))
+        // 未匹配的 user id → 默认 5M
+        assertEquals(5_000_000L, AgentModes.budgetFor("user:missing", modes))
+        // 与 promptFor 同语义：去前缀的裸 id 也能匹配
+        assertEquals(50_000_000L, AgentModes.budgetFor("rich-1", modes))
+    }
+
+    @Test
+    fun budgetForUnknownIdsFallBackToDefault() {
+        assertEquals(5_000_000L, AgentModes.budgetFor("nope", emptyList()))
+        assertEquals(5_000_000L, AgentModes.budgetFor("", emptyList()))
+    }
+
+    // ==================== allowedToolsFor / readFileMaxCharsFor / workStyleLineFor（50 轮） ====================
+
+    @Test
+    fun builtInModesHaveNoToolReadCapOrWorkStyleRestrictions() {
+        // 内置五模式三件套全空（预设留空）：不限制工具 / 默认读取上限 / 不附加节奏偏好
+        for (id in listOf(AgentModes.STANDARD, AgentModes.DEV, AgentModes.FILE, AgentModes.MAX, AgentModes.ECON)) {
+            assertEquals("内置模式 $id 不应限制工具", null, AgentModes.allowedToolsFor(id, emptyList()))
+            assertEquals("内置模式 $id 不应收窄 read_file 上限", null, AgentModes.readFileMaxCharsFor(id, emptyList()))
+            assertEquals("内置模式 $id 不应附加工作偏好", "", AgentModes.workStyleLineFor(id, emptyList()))
+        }
+    }
+
+    @Test
+    fun userModeRestrictionsAreResolvedFromModeFields() {
+        val mode = UserAgentMode(
+            id = "limited-1",
+            name = "受限模式",
+            prompt = "p",
+            budget = 1_000_000L,
+            allowedTools = listOf("read_file", "run_code", "read_file"),
+            readFileMaxChars = 20_000,
+            workStyle = AgentModes.WORK_STYLE_ONE_SHOT,
+        )
+        // 白名单转集合并去重；上限原样；one_shot → 对应提示行（含 [工作偏好] 前缀，供 VM 直接拼接）
+        assertEquals(setOf("read_file", "run_code"), AgentModes.allowedToolsFor("user:limited-1", listOf(mode)))
+        assertEquals(20_000, AgentModes.readFileMaxCharsFor("user:limited-1", listOf(mode)))
+        val oneShot = AgentModes.workStyleLineFor("user:limited-1", listOf(mode))
+        assertTrue("one_shot 提示行应含 [工作偏好] 前缀：$oneShot", oneShot.startsWith("\n\n[工作偏好]"))
+        assertTrue(oneShot.contains("一次性"))
+        // 去前缀裸 id 同语义
+        assertEquals(setOf("read_file", "run_code"), AgentModes.allowedToolsFor("limited-1", listOf(mode)))
+    }
+
+    @Test
+    fun userModeIncrementalStyleProducesSmallStepsLine() {
+        val mode = UserAgentMode(id = "inc-1", name = "小步", prompt = "p", workStyle = AgentModes.WORK_STYLE_INCREMENTAL)
+        val line = AgentModes.workStyleLineFor("user:inc-1", listOf(mode))
+        assertTrue("incremental 提示行应含 [工作偏好] 前缀：$line", line.startsWith("\n\n[工作偏好]"))
+        assertTrue(line.contains("小步"))
+    }
+
+    @Test
+    fun userModeInvalidRestrictionValuesFallBackToNoRestriction() {
+        val emptyTools = UserAgentMode(id = "e1", name = "空白名单", prompt = "p", allowedTools = emptyList())
+        assertEquals("空白名单视为不限制", null, AgentModes.allowedToolsFor("user:e1", listOf(emptyTools)))
+        val overCap = UserAgentMode(id = "e2", name = "超上限", prompt = "p", readFileMaxChars = 200_000)
+        assertEquals("越界上限回退默认", null, AgentModes.readFileMaxCharsFor("user:e2", listOf(overCap)))
+        val underCap = UserAgentMode(id = "e3", name = "低于下限", prompt = "p", readFileMaxChars = 100)
+        assertEquals(null, AgentModes.readFileMaxCharsFor("user:e3", listOf(underCap)))
+        val badStyle = UserAgentMode(id = "e4", name = "坏节奏", prompt = "p", workStyle = "rapid")
+        assertEquals("非法 workStyle 忽略为不附加", "", AgentModes.workStyleLineFor("user:e4", listOf(badStyle)))
+    }
+
+    @Test
+    fun restrictionsForUnknownAndMissingModesFallBackToUnrestricted() {
+        assertEquals(null, AgentModes.allowedToolsFor("user:missing", emptyList()))
+        assertEquals(null, AgentModes.readFileMaxCharsFor("nope", emptyList()))
+        assertEquals("", AgentModes.workStyleLineFor("", emptyList()))
+    }
+
+    @Test
+    fun builtInIdsAreNotHijackedByUserModeRestrictions() {
+        // 与内置 id 同 id 的用户模式不得劫持内置模式的限制语义
+        val decoy = UserAgentMode(
+            id = AgentModes.MAX,
+            name = "伪最大",
+            prompt = "p",
+            allowedTools = listOf("read_file"),
+            readFileMaxChars = 5_000,
+            workStyle = AgentModes.WORK_STYLE_INCREMENTAL,
+        )
+        val modes = listOf(decoy)
+        assertEquals(null, AgentModes.allowedToolsFor(AgentModes.MAX, modes))
+        assertEquals(null, AgentModes.readFileMaxCharsFor(AgentModes.MAX, modes))
+        assertEquals("", AgentModes.workStyleLineFor(AgentModes.MAX, modes))
+        // 预算同理不被劫持
+        assertEquals(20_000_000L, AgentModes.budgetFor(AgentModes.MAX, modes))
+    }
 }

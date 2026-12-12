@@ -9,10 +9,10 @@
 - 子 Agent 规格里的行号可能有偏移——按内容定位而非盲跟行号（多次实测）。
 - 模拟器 e2e 也派子 Agent 做（费上下文）：规格里写清 adb 命令、坐标技巧、截图路径。
 
-## 当前版本线（49 轮完成后）
-- **移动端**：1.1.0-prerelease.2（versionCode 51）已发布 prerelease（内置技能回归+限制放宽）；稳定通道仍 1.0.0
+## 当前版本线（50 轮完成后）
+- **移动端**：1.1.0-prerelease.3（versionCode 52）已发布 prerelease（模式三能力+DIY+检测修复收口）；稳定通道仍 1.0.0
 - **桌面端**：Desktop beta0.1.0 已发布 prerelease（tag desktop-beta0.1.0，首个桌面 GH release）
-- 手机 f5673eee（22021211RC / munch）已装 prerelease.2（vc51，用户验证通过）
+- 手机 f5673eee（22021211RC / munch）已装 prerelease.3（vc52，用户验证通过）
 
 ## 架构关键决策（防止遗忘）
 - 31 轮起 release 启用 R8 + 资源收缩，正式包 ~2.1~2.3MB 正常（1.0.0 = 2.13MB，ss7 = 2.3MB）
@@ -66,6 +66,17 @@
   第一行/第一列统一 + 单元格行内 Markdown 扩展（链接 LinkAnnotation.Url 可点击/斜体/行内代码/
   删除线，tokenizeInline 单趟扫描 + 递归嵌套，列宽测量用解析后纯文本）；单测 84
 
+- 50 轮：**双路检测专项**（静态审查 13 项 + 模拟器深水区 12 检查点 0 功能 bug）+ 修复全落地；
+  **模式三能力**：`UserAgentMode`/`ModeDef` 增 allowedTools（与技能并集取交集，内置预设 null）、
+  readFileMaxChars（引擎 read_file 结果上限 min(100k, 模式值)）、workStyle（one_shot/incremental
+  提示行追加，内置预设空）；`save_agent_mode` schema 增 allowed_tools（逐个对照注册表校验）/
+  read_file_max_chars（clamp 5k~100k）/work_style（枚举外忽略）；**模式制作技能 mode-creator**
+  （第 13 个内置技能，教模式字段规则+ask_user 确认流程）；**SSE 停滞看门狗**（OpenAiSseClient
+  60s 无事件看门狗线程 call.cancel()→引擎重试，AtomicBoolean 开关，异常低信息量才包装）；
+  **ask_user 卡片键盘遮挡修复**（根因：卡片测量不给输入栏预留高度致其被挤成 0——输入栏
+  onSizeChanged 实测高度，卡片 BoxWithConstraints heightIn(max=可用-输入栏-8dp, 下限 72dp)
+  +verticalScroll+获焦自动滚底）；**50 轮检测修复 13 项随 prerelease.3 首发**；单测 117
+
 ## 发布约定
 - 移动端：tag=裸版本号（如 1.1.0-test.1）；资产 LLMChat_<版本>_android_release.apk
   + LLMChat_<版本>_source.zip（git archive --prefix=LLMChatMobile-<tag>/，排除 screenshots/指令文件/outputs）；
@@ -109,9 +120,7 @@
   SettingsStore 读写时加解密、repository 读出即明文；ssh_hosts_json 已排除备份导出（同 API Key 约定）。
 
 ## 下一轮计划（用户指定）
-- 48 轮进行中（发布 **1.1.0-test.1**，vc51）：**重建内置技能**（联网调研热门改装 12 项，
-  含 find-skills / skill-creator / office / 总结 / UI 制作 / html 开发 / 多语言开发 / 深度调研 /
-  数据分析等）+ 放宽 read_file（30k→100k）与技能导入/自建 prompt 限制（8k/4k→100k/20k）；
-  完成后 bug 查猎一轮 → **交用户验证再发布**（未验证不发）
-- 49 轮起：优化 + 修 BUG 专项（桌面端 beta0.2 对齐；exec_termux/exec_ssh 真机实测；SSH 免密钥；
-  看守任务周期化；Markdown 表格样式增强；1.1.0 正式版评估）
+- 50 轮 Agent 功能已收口（prerelease.3）；51 轮起：**优化 + 修 BUG 专项**继续（桌面端 beta0.2
+  对齐 snapshot.11 修复线；exec_termux/exec_ssh 真机实测；SSH 免密钥认证（TOFU）；
+  看守任务周期化；横屏+键盘布局根治；ask_user 卡片后台静默挂起的通知提示；
+  1.1.0 正式版发布评估）

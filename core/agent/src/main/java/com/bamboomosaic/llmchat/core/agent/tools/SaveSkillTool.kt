@@ -16,8 +16,10 @@ import java.io.File
  * 持久化完全复用 SkillImporter / 导入技能的机制：skills 目录（filesDir/skills）下以
  * `<id>.md` 原样保存 SKILL.md 格式文本，技能菜单扫描时经 SkillImporter.parse 解析回
  * AgentSkill，因此保存的技能与导入技能在 UI/白名单合并逻辑中完全同权。
- * id 按导入同一套规则推导（SkillImporter.idFor）；重名时自动给名称加后缀 _2/_3…去重
- * （后缀进 frontmatter name，保证 parse 回读 id 与文件名一致，不产生同 id 双条目）。
+ * id 按导入同一套规则推导（SkillImporter.idFor）。
+ * 50 轮（修复）：同名（经 idFor 规整出同 id）从「新建+后缀 _2/_3」改为**幂等覆盖更新**——
+ * 直接覆写原文件（prompt/description/allowed-tools 全量按本次参数生效），重试安全的重复调用
+ * 不再堆积副本；返回消息区分创建/更新供模型自查。
  * allowed_tools 逐个校验必须存在于工具注册表（[registryProvider] 延迟取注册表——本工具
  * 自身也在注册表里，构造期引用会成环，故由 AgentModule 用 holder 回填）。
  * 48 轮：description 改为必填参数，由智能体自己写一句话技能描述，随 frontmatter 落盘
@@ -31,7 +33,8 @@ class SaveSkillTool(
     override val name = "save_skill"
 
     override val description =
-        "把一组可复用的工作流程保存为用户技能（保存后立即出现在技能菜单，用户可在任意智能体会话勾选启用）。" +
+        "把一组可复用的工作流程保存为用户技能（同名技能已存在时为覆盖更新，幂等且重试安全；" +
+            "保存后立即出现在技能菜单，用户可在任意智能体会话勾选启用）。" +
             "当用户明确表示「把刚才的做法保存为技能」「我想自定义一个技能」或描述了一个以后要重复使用的固定流程时使用。"
 
     override val parametersJson =
@@ -74,32 +77,24 @@ class SaveSkillTool(
         val baseId = SkillImporter.idFor(name)
             ?: return ToolExecutionResult(false, "技能名「$name」无法生成有效标识（需包含中文/字母/数字），请换个名字")
 
-        // 重名自动后缀去重：后缀必须进 name（parse 按 frontmatter name 回推 id，保证与文件名一致）
-        var finalName = name
-        var finalId = baseId
-        var renamed = false
-        var n = 2
-        while (File(skillsDir, "$finalId.md").exists()) {
-            if (n > MAX_NAME_SUFFIX) {
-                return ToolExecutionResult(false, "与现有技能重名且自动后缀已达上限（_$MAX_NAME_SUFFIX），请换一个技能名")
-            }
-            finalName = "${name}_$n"
-            finalId = SkillImporter.idFor(finalName) ?: baseId
-            renamed = true
-            n++
-        }
-
         val markdown = SkillImporter.buildMarkdown(
-            name = finalName,
+            name = name,
             description = description,
             prompt = prompt,
             allowedTools = allowedTools,
         )
+        // 50 轮（修复）：同 id 文件已存在 = 幂等覆盖更新（frontmatter 与正文全量按本次参数落盘），
+        // 不再自动加后缀建副本；名称确实是新的才创建新文件
+        val file = File(skillsDir, "$baseId.md")
+        val isUpdate = file.exists()
         return try {
             skillsDir.mkdirs()
-            File(skillsDir, "$finalId.md").writeText(markdown)
-            val renameNote = if (renamed) "（与现有技能重名，已自动命名）" else ""
-            ToolExecutionResult(true, "已创建技能「$finalName」并加入技能菜单$renameNote。用户可在智能体技能菜单中勾选启用。")
+            file.writeText(markdown)
+            if (isUpdate) {
+                ToolExecutionResult(true, "已更新技能「$name」（同名覆盖），技能菜单中立即可见。用户可在智能体技能菜单中勾选启用。")
+            } else {
+                ToolExecutionResult(true, "已创建技能「$name」并加入技能菜单。用户可在智能体技能菜单中勾选启用。")
+            }
         } catch (e: Exception) {
             ToolExecutionResult(false, "技能写入磁盘失败：${e.message ?: e.javaClass.simpleName}")
         }
@@ -128,7 +123,6 @@ class SaveSkillTool(
         const val MAX_DESC_LENGTH = 120
         // 49 轮：4000 → 20000（复杂技能提示词含流程/示例/反例，4000 不够写；与 SkillImporter 同步放宽）
         const val MAX_PROMPT_LENGTH = 20_000
-        const val MAX_NAME_SUFFIX = 99
     }
 }
 

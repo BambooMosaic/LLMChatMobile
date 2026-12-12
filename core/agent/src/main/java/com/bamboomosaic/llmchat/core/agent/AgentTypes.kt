@@ -65,8 +65,8 @@ data class AgentRunParams(
     val topP: Float? = null,
     /** 最大迭代轮次（一次"调模型 → 执行工具"算一轮）。 */
     val maxIterations: Int = 25,
-    /** 整个任务累计 token 预算（prompt + completion），超出自动停止。 */
-    val tokenBudget: Long = 500_000,
+    /** 整个任务累计 token 预算（prompt + completion），超出自动停止。50 轮：默认 500k → 5M（实际预算由模式 AgentModes.budgetFor 决定，VM 显式传入）。 */
+    val tokenBudget: Long = 5_000_000,
     /** 工作区根目录（文件工具边界）；null = 未绑定。 */
     val workspaceRoot: String? = null,
     /** 归属会话 id（token 用量统计）。 */
@@ -84,6 +84,8 @@ data class AgentRunParams(
     val sshHosts: Map<String, SshHostCredential> = emptyMap(),
     /** 智能体模式附加提示词（VM 按 AgentModes 解析后传入；空串 = 标准模式无附加）。 */
     val agentModePrompt: String = "",
+    /** 50 轮：模式级 read_file 结果回传上限（字符）；null = 引擎默认 100_000（上限不得高于默认）。 */
+    val readResultCap: Int? = null,
 )
 
 /** 引擎事件流：VM 据此更新流式气泡/工具卡片/用量，Done/Failed 携带落库所需全部数据。 */

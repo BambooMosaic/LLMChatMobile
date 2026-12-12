@@ -25,9 +25,9 @@ android {
         applicationId = "com.bamboomosaic.llmchat"
         minSdk = 24
         targetSdk = 35
-        // 49 轮：内置技能回归（12 项热门改装）+ 限制放宽（read_file 100k / 技能 prompt 100k / 自建 20k）
-        versionCode = 51
-        versionName = "1.1.0-prerelease.2"
+        // 50 轮检测专项修复：工具并发 Mutex / 哨兵与桥文件唯一 / 正则防护 / read_file 诚实报告 / alias 查重 / Worker retry
+        versionCode = 52
+        versionName = "1.1.0-prerelease.3"
     }
 
     compileOptions {

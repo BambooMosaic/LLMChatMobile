@@ -9,7 +9,7 @@ import org.junit.Test
 /**
  * 49 轮：内置技能注册表单测——非空、id 唯一且格式合法、allowedTools 全部存在于真实工具名集合、
  * 三语名称/描述与提示词非空、必含技能（用户点名的 8 个方向）齐全。
- * 真实工具名集合硬编码对照（与 di/AgentModule 注册的 20 个工具一致），改名/增删工具时本测试先红。
+ * 真实工具名集合硬编码对照（与 di/AgentModule 注册的 21 个工具一致），改名/增删工具时本测试先红。
  */
 class BuiltInSkillsTest {
 
@@ -19,7 +19,7 @@ class BuiltInSkillsTest {
         "create_file", "write_file", "edit_file", "read_file", "list_files", "delete_file",
         "search_files", "download_file", "exec_ssh", "exec_termux",
         "create_docx", "create_xlsx", "svg_to_png", "ask_user",
-        "save_skill", "save_agent_mode",
+        "save_skill", "save_agent_mode", "delete_agent_mode",
     )
 
     /** 用户点名的必含技能方向对应的 8 个 id。 */
@@ -31,7 +31,40 @@ class BuiltInSkillsTest {
     @Test
     fun registryIsNotEmpty() {
         assertTrue("内置技能注册表不应为空（47 轮删除后 49 轮重建）", BuiltInSkills.ALL.isNotEmpty())
-        assertTrue("精选集应在 10~12 个", BuiltInSkills.ALL.size in 10..12)
+        assertTrue("精选集应在 10~13 个（50 轮新增 mode-creator）", BuiltInSkills.ALL.size in 10..13)
+    }
+
+    /** 50 轮：模式制作元技能必须存在且引用 save_agent_mode；同名幂等更新 + delete_agent_mode 清理链路。 */
+    @Test
+    fun modeCreatorSkillExistsAndReferencesSaveAgentMode() {
+        val skill = BuiltInSkills.byId("mode-creator")
+        assertNotNull("50 轮新增的 mode-creator 技能不应缺失", skill)
+        assertEquals(
+            setOf("save_agent_mode", "delete_agent_mode", "ask_user", "web_search", "web_read"),
+            skill!!.allowedTools,
+        )
+        assertTrue("提示词应含 save_agent_mode 创建链路", skill.systemPrompt.contains("save_agent_mode"))
+        assertTrue("提示词应含 work_style 字段规则", skill.systemPrompt.contains("work_style"))
+        assertTrue("提示词应含 read_file_max_chars 字段规则", skill.systemPrompt.contains("read_file_max_chars"))
+        assertTrue(
+            "提示词应说明同名调用 save_agent_mode 是幂等更新",
+            skill.systemPrompt.contains("幂等更新"),
+        )
+        assertTrue(
+            "提示词应含 delete_agent_mode 删除链路（含后缀副本清理）",
+            skill.systemPrompt.contains("delete_agent_mode") && skill.systemPrompt.contains("_2/_3"),
+        )
+    }
+
+    /** 50 轮：制作技能元技能应说明 save_skill 同名覆盖更新的幂等语义。 */
+    @Test
+    fun skillCreatorPromptMentionsIdempotentOverwrite() {
+        val skill = BuiltInSkills.byId("skill-creator")
+        assertNotNull("skill-creator 技能不应缺失", skill)
+        assertTrue(
+            "提示词应说明 save_skill 同名即覆盖更新（幂等，重试安全）",
+            skill!!.systemPrompt.contains("覆盖更新") && skill.systemPrompt.contains("幂等"),
+        )
     }
 
     @Test

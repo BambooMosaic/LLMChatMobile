@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
@@ -20,10 +21,29 @@ import org.junit.Test
 import java.util.UUID
 
 /**
- * 47 轮：save_agent_mode 工具单测——校验 / 同名后缀去重 / DataStore 列表追加语义。
+ * 47 轮：save_agent_mode 工具单测——校验 / DataStore 列表追加语义。
  * SettingsRepository 是纯接口，测试用内存 Fake（未触达成员 TODO()），不依赖 Android DataStore。
+ * 50 轮：构造追加 registryProvider（校验 allowed_tools 用，与 SaveSkillTool 同款 holder 模式）；
+ * 新增 allowed_tools / read_file_max_chars / work_style 三参数用例；
+ * 同名语义从「新建+后缀去重」改为**幂等更新（upsert）**——同名覆盖 id 不变、
+ * 未传可选参数保留原值（重试安全）、返回消息区分创建/更新。
  */
 class SaveAgentModeToolTest {
+
+    /** 最小 AgentTool：仅用于构造注册表以校验 allowed_tools（parametersJson 必须是合法 JSON）。 */
+    private class FakeTool(override val name: String) : AgentTool {
+        override val description = "fake tool for tests"
+        override val parametersJson = """{"type":"object","properties":{}}"""
+        override suspend fun execute(argsJson: String, context: ToolContext) =
+            ToolExecutionResult(true, "ok")
+    }
+
+    /** 测试注册表：只含三个真实感工具名，未知工具名校验据此判非法。 */
+    private val registry = ToolRegistry(
+        listOf(FakeTool("read_file"), FakeTool("run_code"), FakeTool("save_agent_mode")),
+    )
+
+    private fun tool(repo: FakeSettingsRepository) = SaveAgentModeTool(repo) { registry }
 
     /** 内存 Fake：仅 observeUserAgentModes / setUserAgentModes 有真实行为。 */
     private class FakeSettingsRepository : SettingsRepository {
@@ -102,17 +122,18 @@ class SaveAgentModeToolTest {
         override suspend fun setModeCustomParams(modeId: String, temperature: Float, topP: Float) = TODO()
     }
 
-    private fun args(name: String, prompt: String): String = buildJsonObject {
+    private fun args(name: String, prompt: String, tokenBudget: Long? = null): String = buildJsonObject {
         put("name", name)
         put("prompt", prompt)
+        if (tokenBudget != null) put("token_budget", tokenBudget)
     }.toString()
 
     // ==================== Schema ====================
 
     @Test
     fun saveAgentModeSchemaParsesInRegistry() {
-        val registry = ToolRegistry(listOf(SaveAgentModeTool(FakeSettingsRepository())))
-        assertEquals("save_agent_mode", registry.specs().single().name)
+        val local = ToolRegistry(listOf(tool(FakeSettingsRepository())))
+        assertEquals("save_agent_mode", local.specs().single().name)
     }
 
     // ==================== 正常创建 ====================
@@ -120,7 +141,7 @@ class SaveAgentModeToolTest {
     @Test
     fun saveAppendsUserModeWithUuidAndPersists() = runBlocking {
         val repo = FakeSettingsRepository()
-        val result = SaveAgentModeTool(repo).execute(
+        val result = tool(repo).execute(
             args("周报助手", "每周五自动汇总本周对话要点，生成结构化周报"),
             ToolContext(workspaceRoot = null, sessionId = "s1"),
         )
@@ -130,6 +151,8 @@ class SaveAgentModeToolTest {
         val mode = repo.userModes.value.single()
         assertEquals("周报助手", mode.name)
         assertEquals("每周五自动汇总本周对话要点，生成结构化周报", mode.prompt)
+        // 50 轮：未传 token_budget → 模式预算落默认 5M
+        assertEquals(5_000_000L, mode.budget)
         // id 必须是合法 UUID（UI 侧按 user:<uuid> 引用）
         assertTrue("id 应为 UUID：${mode.id}", runCatching { UUID.fromString(mode.id) }.isSuccess)
     }
@@ -138,39 +161,94 @@ class SaveAgentModeToolTest {
     fun saveKeepsExistingModesAndAppends() = runBlocking {
         val repo = FakeSettingsRepository()
         repo.userModes.value = listOf(UserAgentMode("old-1", "旧模式", "旧提示词"))
-        SaveAgentModeTool(repo).execute(args("新模式", "新提示词"), ToolContext(null, "s1"))
+        tool(repo).execute(args("新模式", "新提示词"), ToolContext(null, "s1"))
         assertEquals(2, repo.userModes.value.size)
         assertEquals("旧模式", repo.userModes.value[0].name)
         assertEquals("新模式", repo.userModes.value[1].name)
     }
 
-    // ==================== 同名去重 ====================
+    // ==================== 同名幂等更新（50 轮修复：upsert 替代「新建+后缀」） ====================
 
     @Test
-    fun duplicateNameAutoSuffixes_2Then_3() = runBlocking {
+    fun sameNameUpdatesInPlaceKeepsIdAndBudgetWhenOmitted() = runBlocking {
         val repo = FakeSettingsRepository()
-        repo.userModes.value = listOf(UserAgentMode("a", "周报助手", "p1"))
-        val second = SaveAgentModeTool(repo).execute(args("周报助手", "p2"), ToolContext(null, "s1"))
+        val tool = tool(repo)
+        val ctx = ToolContext(null, "s1")
+        assertTrue(tool.execute(args("周报助手", "旧提示词", tokenBudget = 20_000_000L), ctx).success)
+        val created = repo.userModes.value.single()
+
+        // 重试场景：同名再存但未传 token_budget → 原地更新，副本不产生，预算保留原值
+        val second = tool.execute(args("周报助手", "新提示词"), ctx)
         assertTrue(second.output, second.success)
-        assertTrue(second.output, second.output.contains("已创建智能体模式「周报助手_2」"))
-        assertTrue(second.output, second.output.contains("重名"))
-        val third = SaveAgentModeTool(repo).execute(args("周报助手", "p3"), ToolContext(null, "s1"))
-        assertTrue(third.output, third.success)
-        assertTrue(third.output, third.output.contains("已创建智能体模式「周报助手_3」"))
-        assertEquals(listOf("周报助手", "周报助手_2", "周报助手_3"), repo.userModes.value.map { it.name })
-        assertEquals(listOf("p1", "p2", "p3"), repo.userModes.value.map { it.prompt })
+        assertTrue(second.output, second.output.contains("已更新已有模式「周报助手」（同名覆盖）"))
+        assertEquals("同名更新不得产生副本", 1, repo.userModes.value.size)
+        val updated = repo.userModes.value.single()
+        assertEquals("id 必须保持不变", created.id, updated.id)
+        assertEquals("新提示词", updated.prompt)
+        assertEquals("未传 token_budget 应保留原预算", 20_000_000L, updated.budget)
     }
 
     @Test
-    fun dedupeNamePureLogicCoversGapsAndFreeNames() {
-        val tool = SaveAgentModeTool(FakeSettingsRepository())
-        assertEquals("全新", tool.dedupeName(emptyList(), "全新"))
-        assertEquals("全新", tool.dedupeName(listOf("别的"), "全新"))
-        assertEquals("名字_2", tool.dedupeName(listOf("名字"), "名字"))
-        assertEquals("名字_3", tool.dedupeName(listOf("名字", "名字_2"), "名字"))
-        // 中间档位被占用也继续顺延（名字_2 存在而名字不存在 → 直接用名字）
-        assertEquals("名字", tool.dedupeName(listOf("名字_2"), "名字"))
-        assertEquals("名字_4", tool.dedupeName(listOf("名字", "名字_2", "名字_3"), "名字"))
+    fun sameNameUpdateOverwritesBudgetWhenProvided() = runBlocking {
+        val repo = FakeSettingsRepository()
+        val tool = tool(repo)
+        val ctx = ToolContext(null, "s1")
+        // 创建（默认预算 5M）→ 更新时显式传入新预算 → 用新值
+        assertTrue(tool.execute(args("重任务", "p1"), ctx).success)
+        assertTrue(tool.execute(args("重任务", "p2", tokenBudget = 30_000_000L), ctx).success)
+        assertEquals(1, repo.userModes.value.size)
+        assertEquals(30_000_000L, repo.userModes.value.single().budget)
+        // 越界值更新时同样 clamp 到界内
+        assertTrue(tool.execute(args("重任务", "p3", tokenBudget = 1L), ctx).success)
+        assertEquals(200_000L, repo.userModes.value.single().budget)
+        // 名称匹配前的空白差异按 trim 后相等处理
+        repo.userModes.value = listOf(UserAgentMode("id-1", "  空白名  ", "p", budget = 9_000_000L))
+        val trimmedHit = tool.execute(args("空白名", "p2"), ToolContext(null, "s1"))
+        assertTrue(trimmedHit.output, trimmedHit.success)
+        assertTrue(trimmedHit.output, trimmedHit.output.contains("已更新已有模式「  空白名  」（同名覆盖）"))
+        assertEquals("trim 后同名命中应原地更新而非新建", 1, repo.userModes.value.size)
+        assertEquals(9_000_000L, repo.userModes.value.single().budget)
+    }
+
+    @Test
+    fun updateKeepsUnspecifiedOptionalFieldsAndAppliesProvidedOnes() = runBlocking {
+        val repo = FakeSettingsRepository()
+        val tool = tool(repo)
+        val ctx = ToolContext(null, "s1")
+        assertTrue(
+            tool.execute(argsWithExtras("开发专用", allowedTools = "read_file,run_code", readFileMaxChars = 8_000, workStyle = "one_shot"), ctx).success,
+        )
+        // 更新仅改 prompt（三个可选参数都没传）→ 白名单/读取上限/节奏全部保留
+        assertTrue(tool.execute(args("开发专用", "新提示词"), ctx).success)
+        val kept = repo.userModes.value.single()
+        assertEquals("新提示词", kept.prompt)
+        assertEquals(listOf("read_file", "run_code"), kept.allowedTools)
+        assertEquals(8_000, kept.readFileMaxChars)
+        assertEquals("one_shot", kept.workStyle)
+
+        // 更新显式传入可选参数 → 按新值生效（allowed_tools 置空 = 解除限制）
+        assertTrue(
+            tool.execute(argsWithExtras("开发专用", "再改提示词", allowedTools = " "), ctx).success,
+        )
+        val cleared = repo.userModes.value.single()
+        assertEquals(null, cleared.allowedTools)
+        assertEquals(8_000, cleared.readFileMaxChars)
+        assertEquals("one_shot", cleared.workStyle)
+        assertTrue(
+            tool.execute(argsWithExtras("开发专用", "又改提示词", workStyle = "incremental"), ctx).success,
+        )
+        assertEquals("incremental", repo.userModes.value.single().workStyle)
+    }
+
+    @Test
+    fun differentNameStillCreatesAndMessageSaysCreated() = runBlocking {
+        val repo = FakeSettingsRepository()
+        repo.userModes.value = listOf(UserAgentMode("a", "周报助手", "p1"))
+        val result = tool(repo).execute(args("周报助手2", "p2"), ToolContext(null, "s1"))
+        assertTrue(result.output, result.success)
+        assertTrue(result.output, result.output.contains("已创建智能体模式「周报助手2」"))
+        assertFalse(result.output, result.output.contains("同名覆盖"))
+        assertEquals(listOf("周报助手", "周报助手2"), repo.userModes.value.map { it.name })
     }
 
     // ==================== 参数校验 ====================
@@ -178,7 +256,7 @@ class SaveAgentModeToolTest {
     @Test
     fun rejectsBlankOrOversizeNameAndPrompt() = runBlocking {
         val repo = FakeSettingsRepository()
-        val tool = SaveAgentModeTool(repo)
+        val tool = tool(repo)
         val ctx = ToolContext(null, "s1")
         assertFalse(tool.execute(args("", "提示词"), ctx).success)
         assertFalse(tool.execute(args("   ", "提示词"), ctx).success)
@@ -193,7 +271,7 @@ class SaveAgentModeToolTest {
         // 49 轮：prompt 上限 4000 → 20000，边界值必须可保存且完整入库
         val repo = FakeSettingsRepository()
         val prompt = "长".repeat(20_000)
-        val result = SaveAgentModeTool(repo).execute(args("满长模式", prompt), ToolContext(null, "s1"))
+        val result = tool(repo).execute(args("满长模式", prompt), ToolContext(null, "s1"))
         assertTrue(result.output, result.success)
         assertEquals(prompt, repo.userModes.value.single { it.name == "满长模式" }.prompt)
     }
@@ -207,8 +285,172 @@ class SaveAgentModeToolTest {
             override fun observeUserAgentModes(): Flow<List<UserAgentMode>> =
                 flow { throw IllegalStateException("store broken") }
         }
-        val result = SaveAgentModeTool(throwing).execute(args("模式B", "提示词"), ToolContext(null, "s1"))
+        val result = SaveAgentModeTool(throwing) { registry }.execute(args("模式B", "提示词"), ToolContext(null, "s1"))
         assertFalse(result.success)
         assertTrue(result.output, result.output.contains("读取现有模式列表失败"))
+    }
+
+    // ==================== token_budget（50 轮：模式内置 Token 预算） ====================
+
+    @Test
+    fun tokenBudgetValidValuePersistsToMode() = runBlocking {
+        val repo = FakeSettingsRepository()
+        val result = tool(repo).execute(
+            args("重任务模式", "提示词", tokenBudget = 20_000_000L),
+            ToolContext(null, "s1"),
+        )
+        assertTrue(result.output, result.success)
+        assertEquals(1, repo.userModes.value.size)
+        assertEquals(20_000_000L, repo.userModes.value.single().budget)
+    }
+
+    @Test
+    fun tokenBudgetOutOfRangeIsClampedInto200kTo50M() = runBlocking {
+        val repo = FakeSettingsRepository()
+        val tool = tool(repo)
+        tool.execute(args("太大", "p", tokenBudget = 99_999_999L), ToolContext(null, "s1"))
+        tool.execute(args("太小", "p", tokenBudget = 1L), ToolContext(null, "s1"))
+        assertEquals(listOf("太大", "太小"), repo.userModes.value.map { it.name })
+        assertEquals(50_000_000L, repo.userModes.value.single { it.name == "太大" }.budget)
+        assertEquals(200_000L, repo.userModes.value.single { it.name == "太小" }.budget)
+    }
+
+    @Test
+    fun tokenBudgetMissingOrInvalidFallsBackToDefault5M() = runBlocking {
+        val repo = FakeSettingsRepository()
+        val tool = tool(repo)
+        // 未传 → 默认 5M
+        assertTrue(tool.execute(args("未传预算", "p"), ToolContext(null, "s1")).success)
+        // 非数字字符串 / 非标量 → 默认 5M
+        assertTrue(
+            tool.execute("""{"name":"非法预算","prompt":"p","token_budget":"abc"}""", ToolContext(null, "s1")).success,
+        )
+        assertTrue(
+            tool.execute("""{"name":"对象预算","prompt":"p","token_budget":{"x":1}}""", ToolContext(null, "s1")).success,
+        )
+        assertEquals(5_000_000L, repo.userModes.value.single { it.name == "未传预算" }.budget)
+        assertEquals(5_000_000L, repo.userModes.value.single { it.name == "非法预算" }.budget)
+        assertEquals(5_000_000L, repo.userModes.value.single { it.name == "对象预算" }.budget)
+    }
+
+    // ==================== 50 轮：allowed_tools / read_file_max_chars / work_style ====================
+
+    /** 50 轮：带三新参数的 args（不传的参数不写入 JSON，验证「可选省略」路径）。 */
+    private fun argsWithExtras(
+        name: String,
+        prompt: String = "提示词",
+        allowedTools: String? = null,
+        readFileMaxChars: Int? = null,
+        workStyle: String? = null,
+    ): String {
+        val fields = LinkedHashMap<String, kotlinx.serialization.json.JsonElement>()
+        fields["name"] = JsonPrimitive(name)
+        fields["prompt"] = JsonPrimitive(prompt)
+        if (allowedTools != null) fields["allowed_tools"] = JsonPrimitive(allowedTools)
+        if (readFileMaxChars != null) fields["read_file_max_chars"] = JsonPrimitive(readFileMaxChars)
+        if (workStyle != null) fields["work_style"] = JsonPrimitive(workStyle)
+        return kotlinx.serialization.json.JsonObject(fields).toString()
+    }
+
+    @Test
+    fun allowedToolsValidListPersistsToMode() = runBlocking {
+        val repo = FakeSettingsRepository()
+        val result = tool(repo).execute(
+            argsWithExtras("开发专用", allowedTools = "read_file, run_code ,read_file"),
+            ToolContext(null, "s1"),
+        )
+        assertTrue(result.output, result.success)
+        val mode = repo.userModes.value.single()
+        // 拆分去空白后按注册表逐名校验通过，落库（toSet 去重后回 List）
+        assertEquals(listOf("read_file", "run_code"), mode.allowedTools)
+        assertEquals(null, mode.readFileMaxChars)
+        assertEquals("", mode.workStyle)
+    }
+
+    @Test
+    fun allowedToolsEmptyOrMissingMeansUnrestricted() = runBlocking {
+        val repo = FakeSettingsRepository()
+        assertTrue(tool(repo).execute(argsWithExtras("无限制", allowedTools = ""), ToolContext(null, "s1")).success)
+        assertTrue(tool(repo).execute(argsWithExtras("只空白", allowedTools = " , "), ToolContext(null, "s1")).success)
+        assertTrue(tool(repo).execute(argsWithExtras("没传", allowedTools = null), ToolContext(null, "s1")).success)
+        assertEquals(
+            listOf("无限制", "只空白", "没传"),
+            repo.userModes.value.map { it.name },
+        )
+        assertTrue(repo.userModes.value.all { it.allowedTools == null })
+    }
+
+    @Test
+    fun allowedToolsUnknownToolIsRejectedAndNothingPersisted() = runBlocking {
+        val repo = FakeSettingsRepository()
+        val result = tool(repo).execute(
+            argsWithExtras("坏白名单", allowedTools = "read_file, not_a_tool"),
+            ToolContext(null, "s1"),
+        )
+        assertFalse(result.success)
+        assertTrue(result.output, result.output.contains("未知工具"))
+        assertTrue(result.output, result.output.contains("not_a_tool"))
+        // 报错信息列出可用工具，便于模型自纠
+        assertTrue(result.output, result.output.contains("save_agent_mode"))
+        assertTrue("校验失败不得落库", repo.userModes.value.isEmpty())
+    }
+
+    @Test
+    fun allowedToolsUnavailableRegistryIsRejected() = runBlocking {
+        val repo = FakeSettingsRepository()
+        // 注册表不可用（holder 未回填）→ 校验失败转失败结果
+        val result = SaveAgentModeTool(repo) { null }.execute(
+            argsWithExtras("无表模式", allowedTools = "read_file"),
+            ToolContext(null, "s1"),
+        )
+        assertFalse(result.success)
+        assertTrue(result.output, result.output.contains("注册表不可用"))
+        assertTrue(repo.userModes.value.isEmpty())
+    }
+
+    @Test
+    fun readFileMaxCharsClampedInto5kTo100k() = runBlocking {
+        val repo = FakeSettingsRepository()
+        assertTrue(tool(repo).execute(argsWithExtras("超大", readFileMaxChars = 999_999), ToolContext(null, "s1")).success)
+        assertTrue(tool(repo).execute(argsWithExtras("太小", readFileMaxChars = 1), ToolContext(null, "s1")).success)
+        assertTrue(tool(repo).execute(argsWithExtras("贴下界", readFileMaxChars = 5_000), ToolContext(null, "s1")).success)
+        assertTrue(tool(repo).execute(argsWithExtras("贴上界", readFileMaxChars = 100_000), ToolContext(null, "s1")).success)
+        assertEquals(100_000, repo.userModes.value.single { it.name == "超大" }.readFileMaxChars)
+        assertEquals(5_000, repo.userModes.value.single { it.name == "太小" }.readFileMaxChars)
+        assertEquals(5_000, repo.userModes.value.single { it.name == "贴下界" }.readFileMaxChars)
+        assertEquals(100_000, repo.userModes.value.single { it.name == "贴上界" }.readFileMaxChars)
+        // 未传 → null（引擎默认 10 万）
+        assertTrue(tool(repo).execute(argsWithExtras("未传上限"), ToolContext(null, "s1")).success)
+        assertEquals(null, repo.userModes.value.single { it.name == "未传上限" }.readFileMaxChars)
+        // 非数字字符串 / 非标量 → null
+        assertTrue(
+            tool(repo).execute("""{"name":"非法上限","prompt":"p","read_file_max_chars":"abc"}""", ToolContext(null, "s1")).success,
+        )
+        assertTrue(
+            tool(repo).execute("""{"name":"对象上限","prompt":"p","read_file_max_chars":{"x":1}}""", ToolContext(null, "s1")).success,
+        )
+        assertEquals(null, repo.userModes.value.single { it.name == "非法上限" }.readFileMaxChars)
+        assertEquals(null, repo.userModes.value.single { it.name == "对象上限" }.readFileMaxChars)
+    }
+
+    @Test
+    fun validWorkStylePersistsAndInvalidIgnoredAsEmpty() = runBlocking {
+        val repo = FakeSettingsRepository()
+        assertTrue(
+            tool(repo).execute(argsWithExtras("一杆流", workStyle = "one_shot"), ToolContext(null, "s1")).success,
+        )
+        assertTrue(
+            tool(repo).execute(argsWithExtras("小步走", workStyle = "incremental"), ToolContext(null, "s1")).success,
+        )
+        assertEquals("one_shot", repo.userModes.value.single { it.name == "一杆流" }.workStyle)
+        assertEquals("incremental", repo.userModes.value.single { it.name == "小步走" }.workStyle)
+        // 非法值（如 rapid）按约定忽略为空（不约束节奏），不报错
+        assertTrue(
+            tool(repo).execute(argsWithExtras("坏节奏", workStyle = "rapid"), ToolContext(null, "s1")).success,
+        )
+        assertEquals("", repo.userModes.value.single { it.name == "坏节奏" }.workStyle)
+        // 未传 → 空串
+        assertTrue(tool(repo).execute(argsWithExtras("没传节奏"), ToolContext(null, "s1")).success)
+        assertEquals("", repo.userModes.value.single { it.name == "没传节奏" }.workStyle)
     }
 }

@@ -10,10 +10,10 @@ package com.bamboomosaic.llmchat.core.agent.skill
  * - 社区口碑（awesome-claude-skills、Reddit r/ClaudeAI 30+ 技能实测帖）：deep research、总结、
  *   多语言开发、数据分析等主题。
  *
- * 改装原则：提示词只引用本应用真实存在的 20 个工具（web_search / web_read / browser_read / run_code /
+ * 改装原则：提示词只引用本应用真实存在的 21 个工具（web_search / web_read / browser_read / run_code /
  * create_file / write_file / edit_file / read_file / list_files / delete_file / search_files /
  * download_file / exec_ssh / exec_termux / create_docx / create_xlsx / svg_to_png / ask_user /
- * save_skill / save_agent_mode）；生态技能依赖的 CLI（npx、Playwright、MCP 等）一律改装成
+ * save_skill / save_agent_mode / delete_agent_mode）；生态技能依赖的 CLI（npx、Playwright、MCP 等）一律改装成
  * 等效工具用法，改不了的不选。内置技能与用户技能（导入/save_skill）同用 [AgentSkill] 模型，
  * 但内置条目不可删除（删除能力在 feature 层只作用于用户技能文件）。
  */
@@ -29,7 +29,7 @@ object BuiltInSkills {
             "再用 web_read 打开技能详情页读清其用途与工作流程（动态页面改用 browser_read 渲染）。" +
             "逐个评估适配性：对照本应用真实工具集（web_search/web_read/browser_read/run_code/create_file/write_file/edit_file/" +
             "read_file/list_files/delete_file/search_files/download_file/exec_ssh/exec_termux/create_docx/create_xlsx/" +
-            "svg_to_png/ask_user/save_skill/save_agent_mode），原技能依赖的能力没有对应工具时必须改装成等效工具用法或明确告知不可行。" +
+            "svg_to_png/ask_user/save_skill/save_agent_mode/delete_agent_mode），原技能依赖的能力没有对应工具时必须改装成等效工具用法或明确告知不可行。" +
             "确定方案后用 save_skill 落地改装版（description 一句话用途必填，allowed_tools 只填上述真实工具名），并向用户说明改装了哪些部分。" +
             "本应用没有 npx 等命令行环境，不安装任何文件——一切技能都以 save_skill 保存的提示词技能形式交付。",
         allowedTools = setOf("web_search", "web_read", "browser_read", "ask_user", "save_skill"),
@@ -50,6 +50,7 @@ object BuiltInSkills {
             "验证要求（如何自检、能否用 run_code 验证）与交付标准；description 写明用途与触发场景便于识别。" +
             "想参考同类技能的写法时可 web_search/web_read 调研。" +
             "完成后必须用 save_skill 落地：allowed_tools 只填真实工具名且宁窄勿宽（只给流程真正需要的工具）。" +
+            "save_skill 同名即覆盖更新（幂等，重试安全），迭代修改时直接用原名保存即可。" +
             "保存后告知用户在技能菜单勾选启用，并建议用一个真实任务试跑后再迭代。",
         allowedTools = setOf("web_search", "web_read", "ask_user", "save_skill"),
         nameZhCN = "制作技能",
@@ -58,6 +59,31 @@ object BuiltInSkills {
         descZhCN = "按高质量标准编写技能提示词，经 save_skill 落地为可用技能",
         descZhTW = "按高品質標準編寫技能提示詞，經 save_skill 落地為可用技能",
         descEn = "Writes high-quality skill prompts and lands them via save_skill",
+    )
+
+    /** 制作模式：50 轮新增元技能——把固定工作方式沉淀为自定义智能体模式（save_agent_mode 落地）。 */
+    private val MODE_CREATOR = AgentSkill(
+        id = "mode-creator",
+        systemPrompt = "你当前以「模式制作」技能工作，负责创建高质量的自定义智能体模式（经 save_agent_mode）。" +
+            "模式字段规则：name ≤24 字且表意清晰；prompt 是模式的核心行为指令（≤20000 字），" +
+            "写明该模式的目标、工作流程、验证与交付标准；token_budget 为该模式的 Token 预算" +
+            "（范围 200000~50000000，默认 5000000：大任务模式设大，轻量模式设小）；" +
+            "allowed_tools 为逗号分隔的工具白名单（只能从真实工具名中选，省略=不限制；" +
+            "如专注代码的模式可只留 run_code/read_file/edit_file 等开发工具）；" +
+            "read_file_max_chars 为 read_file 结果字符上限（5000~100000，默认 100000）；" +
+            "work_style 为整体工作偏好：one_shot=尽量一次性完成（单轮多工具并行），" +
+            "incremental=小步多轮（每轮少量操作+简短汇报），省略=不约束。" +
+            "创建流程：先用 ask_user 确认模式的名称、目标场景与偏好（预算大小/是否限制工具/节奏），" +
+            "再经 save_agent_mode 落地，并告知用户在模式选择菜单哪里可以看到它。" +
+            "同名调用 save_agent_mode 是安全的幂等更新（重试不会产生副本）；" +
+            "删除自建模式用 delete_agent_mode（支持一次清理同名后缀副本 _2/_3）。",
+        allowedTools = setOf("save_agent_mode", "delete_agent_mode", "ask_user", "web_search", "web_read"),
+        nameZhCN = "模式制作",
+        nameZhTW = "模式製作",
+        nameEn = "Mode Creator",
+        descZhCN = "创建与调整智能体自定义模式（预算/工具限制/工作偏好）",
+        descZhTW = "建立與調整智能體自訂模式（預算/工具限制/工作偏好）",
+        descEn = "Creates custom agent modes (budget, tool limits, work style)",
     )
 
     // ==================== 文档与信息 ====================
@@ -275,6 +301,7 @@ object BuiltInSkills {
     val ALL: List<AgentSkill> = listOf(
         FIND_SKILLS,
         SKILL_CREATOR,
+        MODE_CREATOR,
         OFFICE_DOCS,
         SUMMARIZER,
         UI_DESIGN,
