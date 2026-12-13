@@ -78,11 +78,9 @@ class BackupManager(
             check(payload.schemaVersion == BackupPayload.SCHEMA_VERSION) {
                 "备份文件版本不匹配（schema ${payload.schemaVersion}，当前 ${BackupPayload.SCHEMA_VERSION}），无法导入"
             }
-            // 36 轮：设置先于 DB 事务写入——原先设置在 DB 事务提交之后写，失败会留下
-            // 「DB 已替换 + 设置还是旧的」的半截状态，违背「失败原数据不受影响」承诺；
-            // 现在设置写失败则整个 import 失败且 DB 未动
-            settingsStore.restoreSettings(payload.settings)
-            // 单事务替换：任一步失败整体回滚，不留半截数据（KMP 事务 API）
+            // 51 轮：DB 事务先行——原先设置先于 DB 事务写入，事务随后失败会留下
+            // 「设置已是备份内容 + 会话还是旧数据」的半截状态；现在 DB 事务成功后才写设置，
+            // 事务失败则设置完全未动。前置校验（JSON 解析/版本检查）仍在动任何数据之前
             db.useWriterConnection { transactor ->
                 transactor.immediateTransaction {
                     db.conversationDao().deleteAllMessages()
@@ -95,6 +93,7 @@ class BackupManager(
                     db.apiConfigDao().insertAll(payload.apiConfigs)
                 }
             }
+            settingsStore.restoreSettings(payload.settings)
         }
     }
 }

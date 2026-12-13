@@ -1114,15 +1114,50 @@ class ChatViewModel @Inject constructor(
             if (last.text.isEmpty() && last.reasoning.isEmpty()) return@update list.dropLast(1)
             list.dropLast(1) + last.copy(isStreaming = false, text = last.text)
         }
-        // 已生成的部分也要入库
+        // 51 轮：已生成的部分按与正常完成路径一致的版本化方式入库（appendVersionedReply，
+        // versionKey = 触发本次生成的用户消息 dbId）。旧行为 appendMessage 落出
+        // parentId/versionKey 双 null 的孤儿行：树模式下孤儿行挂在树入口之后被
+        // loadActivePath 的 `if (enteredTree) break` 跳过，触发用户消息名下又没有
+        // versionKey==其id 的回复 → 该用户消息之后的整棵子树重载后不可达（界面丢数据）。
         val conversationId = _currentConversationId.value
         val lastMsg = _messages.value.lastOrNull()
-        if (lastMsg != null && lastMsg.role == MessageRole.ASSISTANT && lastMsg.text.isNotEmpty()) {
+        if (lastMsg != null && lastMsg.role == MessageRole.ASSISTANT) {
+            // 防双入库：dbId > 0 = 正常完成路径已把回复落库并回填（_streamGenerating 复位前的
+            // 毫秒级窗口内点停止），这里只复位状态，不再写一份孤儿副本
+            if (lastMsg.dbId > 0) return
+            if (lastMsg.text.isEmpty() && lastMsg.reasoning.isBlank()) return
+            val target = lastMsg
             viewModelScope.launch {
-                conversationRepository.appendMessage(
+                // 触发用户消息 dbId 直查库——与正常完成路径 versionKeyOf 同源。
+                // 不能查 UI：流式会话里用户消息的 dbId 恒为 0（sendUserMessage 未回填），
+                // UI 查询只会命中上一轮的旧用户消息，把部分回复挂错版本组
+                val userDbId = conversationRepository.getMessages(conversationId)
+                    .lastOrNull { it.role == MessageRole.USER }?.id ?: 0L
+                val saved = conversationRepository.appendVersionedReply(
                     conversationId,
-                    ChatMessage(MessageRole.ASSISTANT, lastMsg.text, lastMsg.reasoning.takeIf { it.isNotBlank() }),
+                    ChatMessage(
+                        role = MessageRole.ASSISTANT,
+                        content = target.text,
+                        reasoning = target.reasoning.takeIf { it.isNotBlank() },
+                        searchPages = target.searchPages,
+                        parentId = userDbId.takeIf { it > 0 }, // 父 = 触发的用户消息
+                    ),
+                    versionKey = userDbId,
                 )
+                // 回填 dbId/version 到 UI（按实例定位，避免误伤期间新增的气泡）
+                _messages.update { list ->
+                    val idx = list.indexOfFirst { it === target }
+                    if (idx < 0) return@update list
+                    val cur = list[idx]
+                    if (cur.dbId > 0) return@update list
+                    list.toMutableList().also {
+                        it[idx] = cur.copy(
+                            dbId = saved.id,
+                            version = saved.version,
+                            latestVersion = maxOf(saved.version, cur.latestVersion),
+                        )
+                    }
+                }
             }
         }
     }
@@ -1422,7 +1457,11 @@ class ChatViewModel @Inject constructor(
             }
 
             // 27 轮：新用户消息挂到被编辑用户消息的父下（兄弟分支，上下文隔离）
-            val editedDbId = _messages.value.getOrNull(messageIndex)?.dbId ?: 0L
+            // 51 轮：被编辑消息的图片一并继承（截断前捕获；新消息带图时历史图片
+            // 由 stripOldImages 既有语义剥离，避免双图叠加）
+            val editedMessage = _messages.value.getOrNull(messageIndex)
+            val editedDbId = editedMessage?.dbId ?: 0L
+            val editedImages = editedMessage?.images ?: emptyList()
             val editedParent = if (editedDbId > 0) {
                 withContext(Dispatchers.IO) { conversationRepository.getMessageById(editedDbId)?.parentId }
             } else {
@@ -1444,7 +1483,7 @@ class ChatViewModel @Inject constructor(
 
             val outgoing = history.map { ChatMessage(it.role, it.text, images = it.images, toolCalls = it.toolCalls) }
                 .stripOldImages(keepLastForContext = true) +
-                ChatMessage(MessageRole.USER, newText)
+                ChatMessage(MessageRole.USER, newText, images = editedImages) // 51 轮：带上被编辑消息的图片
 
             if (isAgentMode) {
                 startAgentRun(
@@ -1452,7 +1491,7 @@ class ChatViewModel @Inject constructor(
                     history = outgoing,
                     currentSettings = currentSettings,
                     userTextForTitle = newText,
-                    userImages = emptyList(),
+                    userImages = editedImages, // 51 轮：同上，持久化的用户消息不丢图
                     persistUserMessage = true,
                     userParentIdOverride = editedParent,
                 )
@@ -1865,6 +1904,8 @@ class ChatViewModel @Inject constructor(
             //   GLM → 智谱 web_search 直连（纯搜索无二次 LLM，摘要直接注入 system）；
             //   Qwen/Kimi/GPT → 仍走 DeepSeek Flash 代理
             //   （TODO: 后续接 DashScope enable_search / Moonshot $web_search / OpenAI 原生搜索）。
+            // 51 轮：GLM 原生搜索失败/空结果 → 自动降级 DeepSeek 代理重搜一次
+            // （智谱 web_search 余额不足 HTTP 429 code 1113 实测场景）；代理也不可用才报失败。
             // 失败降级：不阻断对话，本轮不带搜索结果，经 _error 提示。
             var searchDigest: String? = null
             // 42 轮：摘要是否来自智谱 web_search（注入 system 时头部标注来源，与 DeepSeek 代理区分）
@@ -1886,13 +1927,14 @@ class ChatViewModel @Inject constructor(
                 render(force = true)
                 val question = history.lastOrNull { it.role == MessageRole.USER }?.content
                     ?.takeIf { it.isNotBlank() } ?: userTextForTitle
-                // 42 轮：按供应商取对应配置——GLM 用自己的 key 直连，其余取 DeepSeek 配置走代理
+                // 42 轮：按供应商取对应配置——GLM 用自己的 key 直连，其余取 DeepSeek 配置走代理；
+                // 51 轮：DeepSeek 配置改为无条件查找——GLM 降级重搜也用它
                 val glmConfig = if (isGlmModel) apiConfigs.value.firstOrNull {
                     isGlmConfig(it) && it.apiKey.isNotBlank()
                 } else null
-                val dsConfig = if (!isGlmModel) apiConfigs.value.firstOrNull {
+                val dsConfig = apiConfigs.value.firstOrNull {
                     it.provider.equals("deepseek", ignoreCase = true)
-                } else null
+                }
                 if (isGlmModel && glmConfig == null) {
                     _error.value = ApiError(ApiError.Kind.UNKNOWN, glmSearchUnavailableHint(currentSettings))
                 } else if (!isGlmModel && dsConfig == null) {
@@ -1900,28 +1942,58 @@ class ChatViewModel @Inject constructor(
                 } else {
                     try {
                         var pages = 0
-                        val digest = if (isGlmModel) {
-                            chatRepository.glmWebSearch(
-                                config = glmConfig!!,
-                                question = question,
-                                onPages = { p -> pages += p },
-                            )
+                        var digest: String? = null
+                        var digestFromGlm = false
+                        if (isGlmModel) {
+                            // —— 51 轮顺序降级：先智谱原生 web_search ——
+                            digest = try {
+                                chatRepository.glmWebSearch(
+                                    config = glmConfig!!,
+                                    question = question,
+                                    onPages = { p -> pages += p },
+                                )
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                // 原生搜索异常（实测 web_search 余额不足 HTTP 429 code 1113）
+                                // 不直接报失败，落到下方降级重搜
+                                null
+                            }
+                            if (digest.isNullOrBlank()) {
+                                // 降级：DeepSeek 代理重搜一次（pages 重新计数，不累加 GLM 残值）
+                                println("[LLMChatSearch] glm 搜索失败/空，降级 DeepSeek 代理重搜")
+                                pages = 0
+                                val fallbackConfig = dsConfig
+                                if (fallbackConfig == null) {
+                                    // 降级也不可用：无 DeepSeek 配置 → 报搜索失败
+                                    _error.value = ApiError(ApiError.Kind.UNKNOWN, searchFailedHint(currentSettings))
+                                } else {
+                                    digest = chatRepository.searchProxy(
+                                        config = fallbackConfig,
+                                        question = question,
+                                        sessionId = conversationId,
+                                        onPages = { p -> pages += p },
+                                    )
+                                }
+                            } else {
+                                digestFromGlm = true
+                            }
                         } else {
-                            chatRepository.searchProxy(
+                            digest = chatRepository.searchProxy(
                                 config = dsConfig!!,
                                 question = question,
                                 sessionId = conversationId,
                                 onPages = { p -> pages += p },
                             )
                         }
-                        if (digest.isNotBlank()) {
+                        if (!digest.isNullOrBlank()) {
                             searchDigest = digest
-                            searchDigestFromGlm = isGlmModel
+                            searchDigestFromGlm = digestFromGlm
                         }
                         searchPagesState.value = pages
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         // 35 轮修正：切会话取消流时原样抛出——原先被当普通异常吞掉，
-                        // 弹出假的「联网搜索失败」横幅
+                        // 弹出假的「联网搜索失败」横幅（GLM 内层与代理外层均不再吞）
                         throw e
                     } catch (e: Exception) {
                         _error.value = ApiError(ApiError.Kind.UNKNOWN, searchFailedHint(currentSettings))
@@ -2015,7 +2087,9 @@ class ChatViewModel @Inject constructor(
                         maxTokens = effectiveMaxOutputTokens(
                             currentSettings,
                             modeId,
-                            conversations.value.firstOrNull { it.id == conversationId }?.userPrompt,
+                            // 51 轮修正：与首轮一致直查库——conversations（WhileSubscribed）
+                            // Flow 快照可能未回发，重试请求会丢省钱模式「最多输出 N 字符」max_tokens
+                            conversationRepository.getConversationById(conversationId)?.userPrompt,
                         ),
                         onReasoning = { chunk ->
                             reasoningState.update { it + chunk }
@@ -2927,6 +3001,13 @@ class ChatViewModel @Inject constructor(
                     override fun onPeriodicNotification(t: android.media.AudioTrack?) = Unit
                 },
             )
+            // 51 轮：启动前再校验 seq——写缓冲期间用户已点停止（ttsSeq 已变）时，停止路径不会
+            // 置 Playing、marker 回调也不会触发 stopTts；若照常 play()，AudioTrack 播完即废弃
+            // 且 UI 状态机定位不到它 → 直接释放并放弃启动
+            if (seq != ttsSeq) {
+                runCatching { track.release() }
+                return
+            }
             track.play()
             audioTrack = track
             println("[LLMChatTTS] playback started: ${pcm.size} bytes pcm")
@@ -2989,6 +3070,13 @@ class ChatViewModel @Inject constructor(
                 true
             }
             player.prepare()
+            // 51 轮：启动前再校验 seq——竞态窗口内已点停止时 MediaPlayer 字段尚未登记，
+            // 停止路径无法释放它 → 直接释放并删除临时文件，放弃启动
+            if (seq != ttsSeq) {
+                runCatching { player.release() }
+                runCatching { file.delete() }
+                return
+            }
             player.start()
             mediaPlayer = player
             ttsWavFile = file
@@ -3615,6 +3703,18 @@ class ChatViewModel @Inject constructor(
 
     /** 21 轮：手动压缩——用当前模型把较早对话压成摘要存入会话，再物理删除旧消息（保留最近 4 条）。 */
     fun compressContextManually() {
+        // 51 轮：生成中禁止手动压缩——流式气泡尚未落库，压缩完成的 loadActivePath 重建
+        // 会把气泡连同最后一条真实消息一起顶掉，且压缩删除与流式落库并发写同一会话
+        if (isGenerating.value) {
+            showAppToast(
+                when (settings.value.language) {
+                    AppLanguage.TRADITIONAL_CHINESE -> "生成中無法手動壓縮，請先停止"
+                    AppLanguage.ENGLISH -> "Cannot compress while generating. Stop first."
+                    else -> "生成中无法手动压缩，请先停止"
+                },
+            )
+            return
+        }
         viewModelScope.launch {
             val id = _currentConversationId.value
             val msgs = conversationRepository.getMessages(id)

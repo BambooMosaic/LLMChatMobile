@@ -240,11 +240,17 @@ class OpenAiSseClient(
         topP: Float? = null,
         // 37 轮（Agent 试点）：function calling 工具声明；非空时 tool_choice=auto
         tools: List<ToolSpec>? = null,
+        // 50 轮：流停滞看门狗上限——搜索代理（DeepSeek 服务端搜索阶段可静默超 60s）传长一点
+        stallTimeoutMs: Long = STALL_TIMEOUT_MS,
     ): Flow<SseEvent> = callbackFlow {
         // 各厂商"深度思考"参数不同：DeepSeek 用 thinking.type，OpenAI 系用 reasoning_effort。
         // 注意：DeepSeek 默认就会思考（不传也会返回 reasoning_content），
         // 因此必须显式发 disabled 才能真正关闭；其他厂商不发该字段，避免不认参数报 400。
         val isDeepSeek = baseUrl.contains("deepseek", ignoreCase = true)
+        // 51 轮：智谱 GLM 同样支持 thinking.type 开关——此前关闭思考时不发任何参数，
+        // GLM 默认开启思考白耗 token（真机 e2e 实测：请求带 thinking=false 但仍返回思考块）
+        val isZhipu = baseUrl.contains("bigmodel", ignoreCase = true) ||
+            baseUrl.contains("zhipu", ignoreCase = true)
         // 工具声明合并：Agent function 工具优先；联网搜索仅 DeepSeek 原生支持。
         // Agent 模式不带服务端搜索工具（搜索能力由 web_read 工具替代，避免两个 tools 语义打架）。
         val toolDefs = buildList {
@@ -262,7 +268,7 @@ class OpenAiSseClient(
             stream = true,
             streamOptions = StreamOptionsDto(includeUsage = true),
             maxTokens = maxTokens,
-            thinking = if (isDeepSeek) {
+            thinking = if (isDeepSeek || isZhipu) {
                 ThinkingDto(if (thinkingEnabled) "enabled" else "disabled")
             } else {
                 null
@@ -335,7 +341,7 @@ class OpenAiSseClient(
                             }
                             if (!stallWatchdogActive.get()) break
                             val idleMs = (System.nanoTime() - lastEventNanos.get()) / 1_000_000
-                            if (idleMs >= STALL_TIMEOUT_MS) {
+                            if (idleMs >= stallTimeoutMs) {
                                 println("[SSE] 流停滞 ${idleMs}ms 无事件，主动取消以触发重试")
                                 watchdogFired.set(true)
                                 runCatching { call.cancel() }

@@ -116,6 +116,8 @@ class ChatRepositoryImpl(
                 ChatMessage(MessageRole.USER, question),
             ),
             searchEnabled = true,
+            // 50 轮：DeepSeek 服务端搜索阶段可能静默超 60s（高峰期），放宽看门狗到 180s
+            stallTimeoutMs = 180_000L,
         ).collect { event ->
             when (event) {
                 is SseEvent.Text -> answer.append(event.chunk)
