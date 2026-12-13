@@ -9,10 +9,10 @@
 - 子 Agent 规格里的行号可能有偏移——按内容定位而非盲跟行号（多次实测）。
 - 模拟器 e2e 也派子 Agent 做（费上下文）：规格里写清 adb 命令、坐标技巧、截图路径。
 
-## 当前版本线（50 轮完成后）
-- **移动端**：1.1.0-prerelease.3（versionCode 52）已发布 prerelease（模式三能力+DIY+检测修复收口）；稳定通道仍 1.0.0
+## 当前版本线（51 轮完成后）
+- **移动端**：1.1.0-rc.1（versionCode 53）已发布 prerelease（发布候选：教程重写+全面检测修复，用户验证通过）；稳定通道仍 1.0.0
 - **桌面端**：Desktop beta0.1.0 已发布 prerelease（tag desktop-beta0.1.0，首个桌面 GH release）
-- 手机 f5673eee（22021211RC / munch）已装 prerelease.3（vc52，用户验证通过）
+- 手机 f5673eee（22021211RC / munch）已装 rc.1（vc53，用户验证通过）
 
 ## 架构关键决策（防止遗忘）
 - 31 轮起 release 启用 R8 + 资源收缩，正式包 ~2.1~2.3MB 正常（1.0.0 = 2.13MB，ss7 = 2.3MB）
