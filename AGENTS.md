@@ -9,13 +9,13 @@
 - 子 Agent 规格里的行号可能有偏移——按内容定位而非盲跟行号（多次实测）。
 - 模拟器 e2e 也派子 Agent 做（费上下文）：规格里写清 adb 命令、坐标技巧、截图路径。
 
-## 当前版本线（51 轮完成后）
-- **移动端**：1.1.0-rc.1（versionCode 53）已发布 prerelease（发布候选：教程重写+全面检测修复，用户验证通过）；稳定通道仍 1.0.0
+## 当前版本线（1.1.0 正式版，51 轮收口）
+- **移动端**：**1.1.0（versionCode 54）已发布正式版**（Latest，稳定通道=1.1.0；= rc.1 + 51 轮收尾四修复）
 - **桌面端**：Desktop beta0.1.0 已发布 prerelease（tag desktop-beta0.1.0，首个桌面 GH release）
-- 手机 f5673eee（22021211RC / munch）已装 rc.1（vc53，用户验证通过）
+- 手机 f5673eee（22021211RC / munch）已装 1.1.0（vc54，用户验证通过）
 
 ## 架构关键决策（防止遗忘）
-- 31 轮起 release 启用 R8 + 资源收缩，正式包 ~2.1~2.3MB 正常（1.0.0 = 2.13MB，ss7 = 2.3MB）
+- 31 轮起 release 启用 R8 + 资源收缩，正式包 2.1~2.6MB 正常（1.0.0 = 2.13MB，1.1.0 = 2.51MB）
 - 37 轮起：智能体 = 第 9 种独立模式（modeId=agent），入口在模式弹窗「对话/智能体」标签
 - 智能体工具集（10 个）：web_search（DeepSeek 代理）/ web_read（静态抓取）/
   browser_read（无头 WebView 真实渲染，SPA 支持）/ run_code（JS 沙箱，无网络）/
@@ -77,14 +77,22 @@
   onSizeChanged 实测高度，卡片 BoxWithConstraints heightIn(max=可用-输入栏-8dp, 下限 72dp)
   +verticalScroll+获焦自动滚底）；**50 轮检测修复 13 项随 prerelease.3 首发**；单测 117
 
+- 51 轮：**检测收敛四修复随 1.1.0 正式版发布**——预算软线提前收尾（AgentEngine 80% 触发
+  softWrapUpSent 注入收尾指令，总结进度后优雅停止，硬顶仍保留）；SSH TOFU 指纹校验
+  （`SshKnownHostsStore` ssh_known_hosts.json，connectAndVerify 首连记录/变更告警/删除主机 forget，
+  ChatViewModel.deleteSshHost 接线）；ask_user 后台挂起普通通知（AgentForegroundService
+  notifyAskUser/cancelAskNotification，切后台/锁屏不再静默等待）；失败提示透出服务端原因（TTS/搜索）
+  + 错误横幅前缀去重；抽屉首帧偶发旧列表=渲染瞬态（数据层无恙，备案不改）；dex 验证：
+  SshKnownHostsStore 被 R8 改名属预期（直接引用无反射），known_hosts/fingerprint 字符串常量存活；
+  单测 127（+SshKnownHostsStoreTest）
+
 ## 发布约定
-- 移动端：tag=裸版本号（如 1.1.0-test.1）；资产 LLMChat_<版本>_android_release.apk
-  + LLMChat_<版本>_source.zip（git archive --prefix=LLMChatMobile-<tag>/，排除 screenshots/指令文件/outputs）；
-  正式版标题纯版本号不用中文；prerelease 标 prerelease 不打 Latest
-- **48 轮起发布线命名：test.N**（快照线已收口于 snapshot.11）。实测 GitHub Release 侧栏排序
-  非纯日期非纯 semver：`prerelease.N` 会被插进 snapshot 序列中间（字母序 p<s）；要排最顶标识符
-  字母序必须 > "snapshot"，选 **test**（t>s，语义=内测验证线，最终正式版=1.1.0）。
-  1.1.0-prerelease.1 的 release/tag 已删（功能并入 test.1）
+- 移动端：tag=裸版本号；资产 LLMChat_<版本>_android_release.apk
+  + LLMChat_<版本>_source.zip（git archive --prefix=LLMChatMobile-<tag>/ 后剔除 screenshots/，
+  outputs 与指令文件 untracked 天然不入）；正式版标题纯版本号不用中文；prerelease 标 prerelease 不打 Latest
+- **发布线实际轨迹**：snapshot.N → prerelease.N（1~3）→ rc.1 → **1.1.0 正式**。GitHub Release 侧栏
+  排序按字母序混杂（p<s、r<s），prerelease.N 插进 snapshot 序列中间的 quirk 用户已接受不强求；
+  1.1.0-prerelease.1 的 release/tag 已删（功能并入后续版本）。1.1.0 已接管 Latest 与稳定通道
 - 桌面端：tag=desktop-beta0.1.0 格式；资产 exe.zip + jar.zip（jar 以 zip 包裹防杀软隔离）；
   打包命令 cd LLMChatDesktop && ./gradlew createDistributable → zip build/compose/binaries/main/app/LLMChatDesktop/
 
@@ -120,7 +128,6 @@
   SettingsStore 读写时加解密、repository 读出即明文；ssh_hosts_json 已排除备份导出（同 API Key 约定）。
 
 ## 下一轮计划（用户指定）
-- 50 轮 Agent 功能已收口（prerelease.3）；51 轮起：**优化 + 修 BUG 专项**继续（桌面端 beta0.2
-  对齐 snapshot.11 修复线；exec_termux/exec_ssh 真机实测；SSH 免密钥认证（TOFU）；
-  看守任务周期化；横屏+键盘布局根治；ask_user 卡片后台静默挂起的通知提示；
-  1.1.0 正式版发布评估）
+- 51 轮收口、**1.1.0 正式版已发布**（vc54）；52 轮起：**优化 + 修 BUG 专项**继续（桌面端 beta0.2
+  对齐 snapshot.11 修复线；exec_termux/exec_ssh 真机实测；看守任务周期化；
+  横屏+键盘布局根治低优先——用户确认平板多为窗口式键盘；1.1.0 用户反馈跟踪与修缮）
