@@ -126,6 +126,13 @@
 - 定时任务端到端验证只能真等时钟（排 15 分钟档纯等待，装包/杀进程会清 JobScheduler 任务）。
 - 46 轮：SSH 密码存储复用通用 `ApiKeyCrypto`（字符串级 Keystore 加解密，enc:v1: 前缀兼容明文），
   SettingsStore 读写时加解密、repository 读出即明文；ssh_hosts_json 已排除备份导出（同 API Key 约定）。
+- 模拟器 37.2.13 在 TITAN Xp（Pascal 旧卡）上 gfxstream 启动挂死/崩溃：卡死时日志停在
+  "Graphics backend: gfxstream" 三行、或在 "Selecting Vulkan device" 处直接崩（exit 2816）。
+  可用启动命令：`emulator -avd llmchat_tablet -gpu swiftshader_indirect -no-snapshot`（软渲染，
+  功能 e2e 够用）。三个连环坑：①崩溃会把 AVD config.ini 的 hw.gpu.enabled 改写成 no 形成重试死循环
+  （对照 D 盘备份 AVD配置/ 正常值 gpu host 可发现）；②崩报对话框开着时进程不退，锁文件清不掉——
+  先 taskkill qemu-system-x86_64/emulator 再删 .android/avd/<avd>.avd/ 下
+  hardware-qemu.ini.lock/ multiinstance.lock；③同一台机当天上午 gpu host 还能起、下午挂死，诱因未查明。
 
 ## 下一轮计划（用户指定）
 - 51 轮收口、**1.1.0 正式版已发布**（vc54）；52 轮起：**优化 + 修 BUG 专项**继续（桌面端 beta0.2
