@@ -20,6 +20,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -540,6 +541,144 @@ class AgentEngineTest {
         assertEquals("version-2", done.calls[3].result)
     }
 
+    // ==================== Token 预算两档闸（51 轮：软线 80% 提前收尾 + 硬线收口）====================
+
+    @Test
+    fun engineInjectsSoftWrapUpOnceAtEightyPercentBudget() = runBlocking {
+        val workspace = tempFolder.newFolder("ws_soft_budget")
+        val requests = mutableListOf<String>()
+        val writeArgs = buildJsonObject {
+            put("path", "a.txt")
+            put("content", "data")
+        }.toString()
+        val responses = ArrayDeque(
+            listOf(
+                // 轮 1：工具调用，usage 累计 45 万 > 软线 40 万（预算 50 万的 80%）→ 注入一次提前收尾
+                sseToolCallWithUsage("c1", "write_file", writeArgs, promptTokens = 450_000),
+                // 轮 2：模型按收尾指令输出纯文本总结 → 正常结束，不再越线
+                sseText("已完成的总结如下：产物在 a.txt。", finishReason = "stop"),
+            ),
+        )
+        val engine = AgentEngine(
+            sseClient = fakeSseClient(requests, responses),
+            toolRegistry = ToolRegistry(listOf(WriteFileTool())),
+        )
+
+        val events = engine.run(
+            AgentRunParams(
+                baseUrl = "https://mock.local/v1",
+                apiKey = "k",
+                model = "m",
+                messages = listOf(
+                    ChatMessage(role = MessageRole.SYSTEM, content = "sys"),
+                    ChatMessage(role = MessageRole.USER, content = "write"),
+                ),
+                workspaceRoot = workspace.absolutePath,
+                tokenBudget = 500_000,
+            ),
+        ).toList()
+
+        assertEquals(2, requests.size)
+        // 软线收尾指令注入第 2 轮请求，且未混入硬线文案（软线只触发一次）
+        assertTrue(requests[1].contains("Token 预算即将用尽"))
+        assertFalse(requests[1].contains("Token 预算已达上限"))
+        // 模型正常输出总结收尾 → 无熔断 note；usage 只计轮 1
+        val done = events.filterIsInstance<AgentEvent.Done>().single()
+        assertEquals(null, done.note)
+        assertEquals(450_000, done.promptTokens)
+    }
+
+    @Test
+    fun engineHardBudgetLineStillInjectsThenStops() = runBlocking {
+        val workspace = tempFolder.newFolder("ws_hard_budget")
+        val requests = mutableListOf<String>()
+        val writeArgs = buildJsonObject {
+            put("path", "a.txt")
+            put("content", "data")
+        }.toString()
+        val responses = ArrayDeque(
+            listOf(
+                // 轮 1：单轮直接越过软线与硬线（60 万 > 50 万预算，模拟单轮大幅越界）→ 注入硬线收尾
+                sseToolCallWithUsage("c1", "write_file", writeArgs, promptTokens = 600_000),
+                // 轮 2：模型无视收尾指令继续发工具调用 → 总量 61 万 > 硬线且收尾已发 → note 收口 break
+                sseToolCallWithUsage("c2", "write_file", writeArgs, promptTokens = 10_000),
+            ),
+        )
+        val engine = AgentEngine(
+            sseClient = fakeSseClient(requests, responses),
+            toolRegistry = ToolRegistry(listOf(WriteFileTool())),
+        )
+
+        val events = engine.run(
+            AgentRunParams(
+                baseUrl = "https://mock.local/v1",
+                apiKey = "k",
+                model = "m",
+                messages = listOf(
+                    ChatMessage(role = MessageRole.SYSTEM, content = "sys"),
+                    ChatMessage(role = MessageRole.USER, content = "write"),
+                ),
+                workspaceRoot = workspace.absolutePath,
+                tokenBudget = 500_000,
+            ),
+        ).toList()
+
+        assertEquals(2, requests.size)
+        // 第 2 轮请求带硬线收尾指令（单轮跳过软线时由硬线直接接管）
+        assertTrue(requests[1].contains("Token 预算已达上限"))
+        val done = events.filterIsInstance<AgentEvent.Done>().single()
+        // 轮 2 只调工具无正文 → 如实双态「未能完成收尾总结」
+        assertNotNull(done.note)
+        assertTrue(done.note.orEmpty().contains("已达到 Token 预算上限（500000）"))
+        assertTrue(done.note.orEmpty().contains("未能完成收尾总结"))
+        assertEquals(610_000, done.promptTokens)
+    }
+
+    @Test
+    fun engineSoftLineThenHardLineHandsOverToHardLogic() = runBlocking {
+        val workspace = tempFolder.newFolder("ws_soft_then_hard")
+        val requests = mutableListOf<String>()
+        val writeArgs = buildJsonObject {
+            put("path", "a.txt")
+            put("content", "data")
+        }.toString()
+        val responses = ArrayDeque(
+            listOf(
+                // 轮 1：45 万（> 软线 40 万，≤ 硬线 50 万）→ 软线提前收尾注入
+                sseToolCallWithUsage("c1", "write_file", writeArgs, promptTokens = 450_000),
+                // 轮 2：模型继续调工具，+10 万 → 总 55 万 > 硬线 → 硬线收尾接管（再注入一次）
+                sseToolCallWithUsage("c2", "write_file", writeArgs, promptTokens = 100_000),
+                // 轮 3：仍调工具，+1 万 → 总 56 万 > 硬线且硬线收尾已发 → note 收口 break
+                sseToolCallWithUsage("c3", "write_file", writeArgs, promptTokens = 10_000),
+            ),
+        )
+        val engine = AgentEngine(
+            sseClient = fakeSseClient(requests, responses),
+            toolRegistry = ToolRegistry(listOf(WriteFileTool())),
+        )
+
+        val events = engine.run(
+            AgentRunParams(
+                baseUrl = "https://mock.local/v1",
+                apiKey = "k",
+                model = "m",
+                messages = listOf(
+                    ChatMessage(role = MessageRole.SYSTEM, content = "sys"),
+                    ChatMessage(role = MessageRole.USER, content = "write"),
+                ),
+                workspaceRoot = workspace.absolutePath,
+                tokenBudget = 500_000,
+            ),
+        ).toList()
+
+        assertEquals(3, requests.size)
+        assertTrue(requests[1].contains("Token 预算即将用尽"))
+        assertTrue(requests[2].contains("Token 预算已达上限"))
+        val done = events.filterIsInstance<AgentEvent.Done>().single()
+        assertTrue(done.note.orEmpty().contains("已达到 Token 预算上限（500000）"))
+        assertEquals(560_000, done.promptTokens)
+    }
+
     // ==================== Helpers ====================
 
     private fun fakeSseClient(
@@ -584,6 +723,31 @@ class AgentEngineTest {
             )
             append('\n')
             append("""data: {"choices":[{"delta":{},"finish_reason":"$finishReason"}]}""")
+            append('\n')
+            append("data: [DONE]\n")
+        }
+    }
+
+    /**
+     * 51 轮：工具调用 + usage 的 SSE 响应（预算闸测试用）。usage 以独立 data 块传入
+     * （choices 为空由 StreamChunkDto 默认值兜住，OpenAI include_usage 末块格式）。
+     */
+    private fun sseToolCallWithUsage(
+        id: String,
+        name: String,
+        argsJson: String,
+        promptTokens: Long,
+        completionTokens: Long = 0,
+    ): String {
+        val escapedArgs = Json.encodeToString(kotlinx.serialization.serializer<String>(), argsJson)
+        return buildString {
+            append(
+                """data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"$id","type":"function","function":{"name":"$name","arguments":$escapedArgs}}]}}]}""",
+            )
+            append('\n')
+            append("""data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}""")
+            append('\n')
+            append("""data: {"usage":{"prompt_tokens":$promptTokens,"completion_tokens":$completionTokens}}""")
             append('\n')
             append("data: [DONE]\n")
         }

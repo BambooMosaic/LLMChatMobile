@@ -19,6 +19,7 @@ import com.bamboomosaic.llmchat.core.agent.tools.RunCodeTool
 import com.bamboomosaic.llmchat.core.agent.tools.SaveAgentModeTool
 import com.bamboomosaic.llmchat.core.agent.tools.SaveSkillTool
 import com.bamboomosaic.llmchat.core.agent.tools.SearchTool
+import com.bamboomosaic.llmchat.core.agent.tools.SshKnownHostsStore
 import com.bamboomosaic.llmchat.core.agent.tools.SvgToPngTool
 import com.bamboomosaic.llmchat.core.agent.tools.WebReadTool
 import com.bamboomosaic.llmchat.core.agent.tools.WebSearchTool
@@ -51,6 +52,9 @@ object AgentModule {
         configRepository: ConfigRepository,
         settingsRepository: SettingsRepository,
     ): ToolRegistry {
+        // 51 轮：SSH TOFU 信任锚存储——启动时加载 filesDir/ssh_known_hosts.json；
+        // exec_ssh / 设置页「测试连接」（SshProbe）连接时做首连锚定 / 指纹比对拒绝
+        SshKnownHostsStore.init(File(context.filesDir, SshKnownHostsStore.DEFAULT_FILE_NAME))
         // 47 轮：save_skill 校验 allowed_tools 需要引用注册表，而它自身又是注册表成员——
         // 构造期直接注入会成环，用 holder 在注册表建好后回填引用（执行期才读取，无时序问题）
         val registryRef = arrayOfNulls<ToolRegistry>(1)

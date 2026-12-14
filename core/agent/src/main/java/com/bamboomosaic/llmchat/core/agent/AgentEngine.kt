@@ -76,6 +76,9 @@ class AgentEngine @Inject constructor(
         var autoContinueCount = 0
         // 49 轮：预算首次触顶注入一次收尾指令，之后的轮次才允许硬停
         var budgetWrapUpSent = false
+        // 51 轮：软线（预算 80%）提前收尾的「已注入」开关——只注入一次；硬线注入时也置 true
+        // （收尾指令只要发过一次就不该再由软线补发），软线先触发后再超硬线则由硬线逻辑接管
+        var softWrapUpSent = false
         // 50 轮：标记收尾指令已注入、下一轮是收尾轮——预算检查处据此核对「收尾轮的
         // 模型输出是否非空」，note 如实双态而非一律谎称「已完成收尾总结」
         var wrapUpRound = false
@@ -339,12 +342,17 @@ class AgentEngine @Inject constructor(
                 emit(AgentEvent.ToolFinished(info))
             }
 
-            // Token 预算闸（工具轮结束后检查）：首次触顶不再硬停——注入一次收尾指令，
-            // 让模型总结进度与未完成项（49 轮修复「说了要验证却没验证就停」的断头收尾）；
-            // 收尾轮之后再触顶才真正停止
-            if (promptTokens + completionTokens > params.tokenBudget) {
+            // Token 预算闸（工具轮结束后检查）——51 轮改两档：
+            // 软线（预算 80%，BUDGET_SOFT_PERCENT）：提前注入一次收尾指令，把收尾点从硬线提前，
+            // 省掉最后一轮的超额消耗（49 轮的收尾逻辑在这里复用）；硬线（100%）：必须停止。
+            // 注：单轮本身可能大幅越界（实测单轮 71 万 > 50 万预算、溢出 42% 后才被硬线拦下），
+            // 单轮越界无法预测，属设计边界（备案）——软线只能把触闸点提前，不能杜绝单轮溢出。
+            // 软线触发后若继续超硬线 → 硬线逻辑接管：未发过硬线收尾则再注入一次，之后 note 双态收口。
+            val usage = promptTokens + completionTokens
+            if (usage > params.tokenBudget) {
                 if (!budgetWrapUpSent) {
                     budgetWrapUpSent = true
+                    softWrapUpSent = true // 硬线注入也算收尾已发，防软线随后重复注入
                     wrapUpRound = true
                     working += ChatMessage(
                         role = MessageRole.USER,
@@ -363,6 +371,16 @@ class AgentEngine @Inject constructor(
                     "已达到 Token 预算上限（${params.tokenBudget}），自动停止（未能完成收尾总结）"
                 }
                 break
+            }
+            // 软线提前收尾：只触发一次（softWrapUpSent）；触发后再超硬线由上方硬线逻辑接管
+            if (usage > params.tokenBudget * BUDGET_SOFT_PERCENT / 100 && !softWrapUpSent) {
+                softWrapUpSent = true
+                wrapUpRound = true
+                working += ChatMessage(
+                    role = MessageRole.USER,
+                    content = BUDGET_SOFT_WRAP_UP_PROMPT,
+                )
+                continue
             }
         }
 
@@ -427,6 +445,9 @@ class AgentEngine @Inject constructor(
 
         /** 单条工具结果回传给模型的长度上限（防超长网页撑爆上下文）。 */
         private const val MAX_TOOL_RESULT_CHARS = 6000
+
+        /** 51 轮：预算软线比例（%）——累计用量达预算 80% 即注入一次提前收尾指令（见工具轮预算闸注释）。 */
+        private const val BUDGET_SOFT_PERCENT = 80L
 
         /** read_file 结果上限（49 轮放宽到与读取上限一致；其余工具仍 6 千防上下文爆炸）。 */
         private const val MAX_READ_RESULT_CHARS = 100_000
@@ -526,6 +547,14 @@ class AgentEngine @Inject constructor(
         /** 49 轮：预算首次触顶时注入的收尾指令（让模型总结进度与未完成项，不硬停）。 */
         private const val BUDGET_WRAP_UP_PROMPT =
             "[系统提示] Token 预算已达上限。请立即停止调用任何工具，用一段话总结：1) 已完成的内容与产物位置；" +
+                "2) 尚未完成的步骤（供用户后续让你继续）。不要再发起新的操作。"
+
+        /**
+         * 51 轮：预算软线（80% = BUDGET_SOFT_PERCENT）提前收尾指令——与硬线收尾同款，
+         * 仅开头改为「即将用尽」提示模型尽快收束；若文案改比例，两处需同步。
+         */
+        private const val BUDGET_SOFT_WRAP_UP_PROMPT =
+            "[系统提示] Token 预算即将用尽（已用约 80%）。请立即停止调用任何工具，用一段话总结：1) 已完成的内容与产物位置；" +
                 "2) 尚未完成的步骤（供用户后续让你继续）。不要再发起新的操作。"
         private const val AUTO_CONTINUE_LENGTH_PROMPT =
             "[系统提示] 你上一轮输出因长度上限被截断，尚未完成任务。请直接继续调用工具完成未尽工作；" +

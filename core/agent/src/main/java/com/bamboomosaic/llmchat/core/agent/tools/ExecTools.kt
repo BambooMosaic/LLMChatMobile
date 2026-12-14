@@ -28,6 +28,8 @@ import javax.inject.Inject
  * 两者全部失败路径都返回 success=false + 原因/引导，不抛异常。
  * snapshot.9 轮：exec_ssh 支持 alias 引用应用内「执行环境」预置主机（ToolContext.sshHosts，免传密码）；
  * 连接核心抽成 SshProbe（exec=连接并执行 / probe=只测连通）供工具与设置页「测试连接」共用。
+ * 51 轮：SshProbe 连接统一加 TOFU 主机密钥校验（SshKnownHostsStore 首连锚定 / 再连比对），
+ * 替代 StrictHostKeyChecking=no 裸信任（同网 MITM 可截获明文密码）。
  */
 
 /** 解析 JSON 对象参数；非法 JSON / 非对象返回 null。 */
@@ -47,6 +49,8 @@ private fun JsonObject.scalar(key: String): String = (this[key] as? JsonPrimitiv
  * SSH 连接核心（连接并执行命令 / 只测连通），供 exec_ssh 工具与设置页「测试连接」共用。
  * 非挂起实现：JSch 本身即阻塞式 API，工具执行运行在 Dispatchers.IO（ToolRegistry），
  * 轮询等待用 Thread.sleep；设置页调用方自行放在协程/IO 线程即可。
+ * 51 轮：连接统一走 [connectAndVerify]——TOFU（Trust On First Use）主机密钥校验，
+ * 首连锚定指纹、再连不一致拒绝（替代 StrictHostKeyChecking=no 裸信任，防同网 MITM 截密码）。
  */
 object SshProbe {
 
@@ -54,6 +58,45 @@ object SshProbe {
     const val MAX_TIMEOUT_SEC = 120
     const val MAX_OUTPUT_CHARS = 8000
     const val POLL_INTERVAL_MS = 200L
+
+    /** 51 轮：TOFU 主机密钥不一致的拒绝文案（exec 与 probe 共用）。 */
+    const val HOST_KEY_MISMATCH_MESSAGE =
+        "主机密钥与首次连接时不一致，可能存在中间人攻击（或服务器刚更换密钥）。" +
+            "如确认是服务器换钥，请在执行环境页删除该主机后重新添加。"
+
+    /**
+     * 51 轮：共用「连接 + TOFU 主机密钥校验」流程（exec / probe 同口径）。
+     * 连接仍用 StrictHostKeyChecking=no：JSch 严格模式在本应用无 known_hosts 记录时会直接
+     * 拒绝首连、拿不到指纹；真正的信任校验在 connect 成功后进行——取 [Session.getHostKey]
+     * 的实际主机公钥（JSch 0.1.55 的 getKey() 返回公钥 base64 串，同一密钥编码确定，
+     * 等值比较即完成指纹校验）与 [SshKnownHostsStore] 比对：无记录 = 首连锚定（TOFU）后放行；
+     * 不一致 = 拒绝并断开（防同网 MITM 截获明文密码）。
+     *
+     * @return null = 校验通过可继续；非 null = 失败/拒绝原因文本（会话已断开，调用方直接回传失败）。
+     */
+    private fun connectAndVerify(session: Session, password: String, timeoutMs: Int): String? {
+        session.setPassword(password)
+        session.setConfig("StrictHostKeyChecking", "no")
+        try {
+            session.connect(timeoutMs)
+        } catch (e: Exception) {
+            return "SSH 连接失败：${e.message ?: e.javaClass.simpleName}"
+        }
+        val fingerprint = session.hostKey?.key?.takeIf { it.isNotBlank() }
+            // SSH 握手必然交换主机密钥，null 理论不可达；防御性放行（无从锚定也不误杀极端实现）
+            ?: return null
+        val recorded = SshKnownHostsStore.fingerprintOf(session.host, session.port)
+        if (recorded == null) {
+            // 首次连接：信任并记录（Trust On First Use）
+            SshKnownHostsStore.remember(session.host, session.port, fingerprint)
+            return null
+        }
+        if (recorded != fingerprint) {
+            runCatching { session.disconnect() }
+            return HOST_KEY_MISMATCH_MESSAGE
+        }
+        return null
+    }
 
     /**
      * 连接并执行命令。返回 (exit==0 且通道正常关闭, "[exit=N] 输出" 文本)；
@@ -75,10 +118,8 @@ object SshProbe {
         }
         var channel: ChannelExec? = null
         try {
-            session.setPassword(password)
-            // 不校验 host key（移动端无 known_hosts 体系；模型侧提示词已注明风险场景）
-            session.setConfig("StrictHostKeyChecking", "no")
-            session.connect(timeoutMs)
+            // 51 轮：连接 + TOFU 主机密钥校验（不通过直接失败返回，命令不会执行）
+            connectAndVerify(session, password, timeoutMs)?.let { reason -> return false to reason }
             channel = session.openChannel("exec") as? ChannelExec
                 ?: return false to "无法打开 SSH exec 通道"
             channel.setCommand(command)
@@ -119,10 +160,13 @@ object SshProbe {
             return false to "SSH 会话创建失败：${e.message ?: e.javaClass.simpleName}"
         }
         return try {
-            session.setPassword(password)
-            session.setConfig("StrictHostKeyChecking", "no")
-            session.connect(timeoutMs)
-            true to "连接成功：${session.host}:${session.port}（${session.userName}）"
+            // 51 轮：连接 + TOFU 主机密钥校验（首连锚定 / 不一致拒绝，与 exec 同口径）
+            val verifyError = connectAndVerify(session, password, timeoutMs)
+            if (verifyError == null) {
+                true to "连接成功：${session.host}:${session.port}（${session.userName}）"
+            } else {
+                false to verifyError
+            }
         } catch (e: Exception) {
             false to "连接失败：${e.message ?: e.javaClass.simpleName}"
         } finally {

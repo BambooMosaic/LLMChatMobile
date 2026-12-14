@@ -816,6 +816,14 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                     com.bamboomosaic.llmchat.core.domain.ApiError.Kind.NETWORK -> s.errGuideNetwork
                     com.bamboomosaic.llmchat.core.domain.ApiError.Kind.UNKNOWN -> s.errGuideUnknown
                 }
+                // 51 轮：err.raw 已自带「请求失败」前缀时不再重复拼接（忽略大小写；
+                // 全/半角冒号变体均以前缀开头，startsWith 已覆盖；raw 可空，orEmpty 兜底）
+                val rawBody = err.raw.orEmpty()
+                val bannerBody = if (rawBody.startsWith(s.requestFailed, ignoreCase = true)) {
+                    rawBody
+                } else {
+                    "${s.requestFailed}：$rawBody"
+                }
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer,
                     modifier = Modifier
@@ -824,7 +832,7 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                 ) {
                     Text(
                         // 17 轮：错误码 + 对应解决指引（同一气泡内换行追加）
-                        text = "${s.requestFailed}：${err.raw}\n$guide",
+                        text = "$bannerBody\n$guide",
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),

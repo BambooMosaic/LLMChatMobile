@@ -149,9 +149,14 @@ class AgentRunCoordinator @Inject constructor(
             ))
         }
         AgentForegroundService.startOrUpdate(appContext, "等待你的回答…", _activeRuns.value.size.coerceAtLeast(1))
+        // 51 轮：Android 12+ 拒绝后台启动前台服务时（startOrUpdate 被 runCatching 吞掉）用户无感知——
+        // 额外发一条普通通知提示用户回来回答（与 FGS 进度通知并存，不同 id）；恢复后撤掉。
+        // finally 覆盖全部恢复路径：answerQuestion 完成 / stopRun·stopAll·同会话替换取消，均走此处
+        AgentForegroundService.notifyAskUser(appContext, prompt)
         try {
             return deferred.await()
         } finally {
+            AgentForegroundService.cancelAskNotification(appContext)
             askDeferreds.remove(conversationId, slot)
             // 清除 pendingQuestion（会话运行态已被移除时 update 自然空转）
             _activeRuns.update { map ->

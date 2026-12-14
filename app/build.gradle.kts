@@ -25,9 +25,9 @@ android {
         applicationId = "com.bamboomosaic.llmchat"
         minSdk = 24
         targetSdk = 35
-        // 51 轮：教程全面重写（7 章）+ 双路最终检测修复（GLM 思考开关/压缩门禁/停止孤儿行/丢图/TTS/备份原子性）+ 模式三能力 + DIY + 看门狗
-        versionCode = 53
-        versionName = "1.1.0-rc.1"
+        // 52 轮：1.1.0 正式版——教程 7 章 / GLM 思考+搜索修复 / 全面检测修复 / 模式三能力+DIY / 看门狗 / ask 键盘修复
+        versionCode = 54
+        versionName = "1.1.0"
     }
 
     compileOptions {

@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 
@@ -99,6 +100,8 @@ class AgentForegroundService : Service() {
     companion object {
         private const val CHANNEL_ID = "agent_background_run"
         private const val NOTIF_ID = 43001
+        /** 51 轮：ask_user 挂起提示通知 id（普通通知，固定值防堆积）。 */
+        private const val ASK_NOTIF_ID = 43002
         private const val ACTION_START_OR_UPDATE = "com.bamboomosaic.llmchat.action.AGENT_START_OR_UPDATE"
         private const val ACTION_STOP_ALL = "com.bamboomosaic.llmchat.action.AGENT_STOP_ALL"
         private const val ACTION_STOP_SERVICE = "com.bamboomosaic.llmchat.action.AGENT_STOP_SERVICE"
@@ -138,6 +141,50 @@ class AgentForegroundService : Service() {
             val appCtx = context.applicationContext
             runCatching {
                 appCtx.stopService(Intent(appCtx, AgentForegroundService::class.java))
+            }
+        }
+
+        /**
+         * 51 轮：ask_user 后台静默挂起提示——发一条普通通知把用户拉回来回答。
+         * 背景：Android 12+ 拒绝后台启动前台服务时 startOrUpdate 被 runCatching 吞掉，
+         * 用户对挂起中的任务零感知。此通知不依赖 FGS 能否启动，与 FGS 进度通知并存（不同 id）。
+         * 复用 FGS 渠道（agent_background_run，LOW importance），固定 id 防堆积；通知权限未授予时静默。
+         */
+        fun notifyAskUser(context: Context, questionText: String) {
+            val appCtx = context.applicationContext
+            runCatching {
+                ensureChannel(appCtx)
+                val launchIntent = appCtx.packageManager
+                    .getLaunchIntentForPackage(appCtx.packageName)?.apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                val contentIntent = launchIntent?.let {
+                    PendingIntent.getActivity(
+                        appCtx,
+                        2,
+                        it,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    )
+                }
+                val notification = NotificationCompat.Builder(appCtx, CHANNEL_ID)
+                    .setSmallIcon(appCtx.applicationInfo.icon)
+                    .setContentTitle("智能体等待你的回答")
+                    .setContentText(questionText.take(100))
+                    .setAutoCancel(true)
+                    .apply {
+                        if (contentIntent != null) {
+                            setContentIntent(contentIntent)
+                        }
+                    }
+                    .build()
+                NotificationManagerCompat.from(appCtx).notify(ASK_NOTIF_ID, notification)
+            }
+        }
+
+        /** 51 轮：撤掉 ask_user 挂起提示（回答/停止/替换任一路径恢复时调用；未发过时 cancel 无害）。 */
+        fun cancelAskNotification(context: Context) {
+            runCatching {
+                NotificationManagerCompat.from(context.applicationContext).cancel(ASK_NOTIF_ID)
             }
         }
 

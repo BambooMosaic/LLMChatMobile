@@ -1996,7 +1996,12 @@ class ChatViewModel @Inject constructor(
                         // 弹出假的「联网搜索失败」横幅（GLM 内层与代理外层均不再吞）
                         throw e
                     } catch (e: Exception) {
-                        _error.value = ApiError(ApiError.Kind.UNKNOWN, searchFailedHint(currentSettings))
+                        // 51 轮：横幅透出服务端真实原因前 120 字（余额不足/限流等），不再只报通用提示
+                        _error.value = ApiError(
+                            ApiError.Kind.UNKNOWN,
+                            searchFailedHint(currentSettings) + "：" +
+                                (e.message?.take(120) ?: e.javaClass.simpleName),
+                        )
                     }
                 }
                 render(force = true)
@@ -2950,6 +2955,10 @@ class ChatViewModel @Inject constructor(
                     android.util.Log.d("LLMChatTTS", "tts failed: ${it.message}")
                     if (seq == ttsSeq) {
                         _ttsState.value = TtsState.Idle
+                        // 51 轮：通用文案为前缀 + 服务端真实原因前 120 字（TTS 客户端已把状态码
+                        // 映射为可读提示，如余额不足/并发超限），原先只递增 tick 报通用文案
+                        _ttsErrorMessage.value =
+                            "语音合成失败：" + (it.message?.take(120) ?: it.javaClass.simpleName)
                         _ttsErrorTick.value++
                     }
                 },
@@ -3172,9 +3181,11 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    /** 删除一台 SSH 主机（免二次确认；删默认主机后剩余主机均不再默认）。 */
+    /** 删除一台 SSH 主机（免二次确认；删默认主机后剩余主机均不再默认；同步清 TOFU 指纹锚定，删了重加的换钥路径可用）。 */
     fun deleteSshHost(id: String) {
         viewModelScope.launch {
+            val victim = settingsRepository.observeSshHosts().first().firstOrNull { it.id == id } ?: return@launch
+            com.bamboomosaic.llmchat.core.agent.tools.SshKnownHostsStore.forget(victim.host.lowercase(), victim.port)
             settingsRepository.setSshHosts(
                 settingsRepository.observeSshHosts().first().filterNot { it.id == id },
             )
