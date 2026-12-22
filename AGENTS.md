@@ -175,6 +175,13 @@
   旧 key（尾号 9ba6）恒 401，勿再用于 e2e**；换盘后 Gradle 配置缓存残留旧盘符会报 "different
   roots"——`--stop` + 删项目 `.gradle` 即愈；非管理员 shell 里 winget/MSI 静默安装会因 UAC 静默
   失败（EXITCODE≠0 无提示），装前先跟用户说一声点「是」。
+- 53 轮补充（12-22 实锤）：**GitHub 解析成 127.0.0.1 的真凶是 Steam++（Watt Toolkit）「GitHub
+  加速」的 hosts 残留**——它在 `C:\Windows\System32\drivers\etc\hosts` 写入 249 条
+  `127.0.0.1 <域名>`（# Steam++ Start/End 包裹，含 github 全家桶/Steam 社区/imgur 等），工具关闭
+  后**不清场**，导致关掉加速器也无法直连。修复 = 提权删该段 + flushdns（hosts 改动需管理员；
+  备份 hosts.bak-53 已留）。注意：**hosts 里还有一段 GitHub520 条目（真实 IP 加速，无害可留）**；
+  A 盘（A:\Windows\...）是旧系统盘，别把它上面的 hosts 当成现用文件；Vortex 游戏加速器是另一
+  回事——它开着时在 127.0.0.1:7897 开 HTTP 代理可给 git/gh 走（gh 需 HTTPS_PROXY），关了就没。
 - 52 轮（12-22 实测）：**GitHub 全线被断时的解法**——用户开游戏加速器（Vortex，com.vortex.helper.exe）
   后其 helper 在 `127.0.0.1:7897` 开 HTTP 代理；加速器会把非白名单域 DNS 劫持到 127.0.0.1（直连
   秒拒、curl 显示 dial tcp 127.0.0.1:443）。走法：`git -c http.proxy=http://127.0.0.1:7897 push`；
