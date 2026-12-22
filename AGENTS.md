@@ -155,6 +155,12 @@
   旧 key（尾号 9ba6）恒 401，勿再用于 e2e**；换盘后 Gradle 配置缓存残留旧盘符会报 "different
   roots"——`--stop` + 删项目 `.gradle` 即愈；非管理员 shell 里 winget/MSI 静默安装会因 UAC 静默
   失败（EXITCODE≠0 无提示），装前先跟用户说一声点「是」。
+- 52 轮（12-22 实测）：**GitHub 全线被断时的解法**——用户开游戏加速器（Vortex，com.vortex.helper.exe）
+  后其 helper 在 `127.0.0.1:7897` 开 HTTP 代理；加速器会把非白名单域 DNS 劫持到 127.0.0.1（直连
+  秒拒、curl 显示 dial tcp 127.0.0.1:443）。走法：`git -c http.proxy=http://127.0.0.1:7897 push`；
+  gh 系命令要 `export HTTPS_PROXY=http://127.0.0.1:7897`。另：gh 设备码授权的 access token 约
+  8 小时过期，凭据助手不自动刷新会让 git push 报 "Invalid username or token"——先
+  `gh api user`（走代理）触发自动刷新再推。
 
 ## 下一轮计划（用户指定，12-21 规划）
 - **1.1.1**：智能体运行状态栏——任务清单进度（规划中引入 plan/todo 类工具让模型结构化输出）、
