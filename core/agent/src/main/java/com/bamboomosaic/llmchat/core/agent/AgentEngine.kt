@@ -245,6 +245,12 @@ class AgentEngine @Inject constructor(
                     )
                     continue
                 }
+                // 53 轮：续推额度用尽仍未发起任何工具调用——给用户一句明确的停止原因
+                // （此前静默 break，用户只看到「思考了很久啥也没干」不知道发生了什么）
+                if (autoContinueCount >= MAX_AUTO_CONTINUES && note == null) {
+                    note = "模型连续 $MAX_AUTO_CONTINUES 轮仅输出思考/预告，未发起任何工具调用，已自动停止。" +
+                        "可尝试更明确的任务描述，或关闭深度思考后重试。"
+                }
                 break
             }
 
@@ -560,12 +566,13 @@ class AgentEngine @Inject constructor(
                 "2) 尚未完成的步骤（供用户后续让你继续）。不要再发起新的操作。"
         private const val AUTO_CONTINUE_LENGTH_PROMPT =
             "[系统提示] 你上一轮输出因长度上限被截断，尚未完成任务。请直接继续调用工具完成未尽工作；" +
-                "对于较长文件，请先写入主体骨架，再用 edit_file 分步补充。"
+                "对于较长文件，请先写入主体骨架，再用 edit_file 分步补充。不要重新进行长篇推理，直接行动。"
 
         /** 只输出计划/预告话术而未发工具调用时的内部续推提示。 */
         private const val AUTO_CONTINUE_NARRATION_PROMPT =
             "[系统提示] 你上一轮只输出了计划或过渡预告，未发出任何工具调用。请不要停在预告文字上，" +
-                "立即在本轮直接发出 tool_calls 执行下一步操作；如果任务确实已经全部完成并验证通过，请给出完整的最终交付总结。"
+                "立即在本轮直接发出 tool_calls 执行下一步操作；如果任务确实已经全部完成并验证通过，请给出完整的最终交付总结。" +
+                "不要重新进行长篇推理，直接行动。"
 
         /** 长度截断导致工具参数 JSON 不完整并执行失败时，附在回传结果末尾的提醒。 */
         private const val TRUNCATED_TOOL_CALL_NOTICE =

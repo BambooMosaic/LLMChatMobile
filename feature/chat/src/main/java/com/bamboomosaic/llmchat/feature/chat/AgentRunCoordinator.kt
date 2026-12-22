@@ -10,6 +10,8 @@ import com.bamboomosaic.llmchat.core.domain.AppSettings
 import com.bamboomosaic.llmchat.core.domain.ChatMessage
 import com.bamboomosaic.llmchat.core.domain.ConversationRepository
 import com.bamboomosaic.llmchat.core.domain.MessageRole
+import com.bamboomosaic.llmchat.core.domain.PlanTask
+import com.bamboomosaic.llmchat.core.domain.PlanTaskStatus
 import com.bamboomosaic.llmchat.core.domain.SettingsRepository
 import com.bamboomosaic.llmchat.core.domain.TokenUsageRecord
 import com.bamboomosaic.llmchat.core.domain.TokenUsageRepository
@@ -64,6 +66,14 @@ data class LiveAgentRun(
      * 切会话/切后台/锁屏后计时不清零。
      */
     val startedAtElapsedMillis: Long = 0L,
+    /** 53 轮：当前任务计划快照（create_task_plan 重建，随 update_task_status/mark_task_completed 推进）。 */
+    val planTasks: List<PlanTask> = emptyList(),
+    /** 53 轮：本次运行已变更（创建/写入/编辑/删除）的去重文件数。 */
+    val filesChanged: Int = 0,
+    /** 53 轮：本次运行累计新增行数（写工具 content / edit_file new_text 按 lines().size 结算）。 */
+    val linesAdded: Int = 0,
+    /** 53 轮：本次运行累计移除行数（edit_file old_text 按 lines().size 结算）。 */
+    val linesRemoved: Int = 0,
 )
 
 data class AgentRunCompletion(
@@ -81,6 +91,19 @@ data class AgentRunCompletion(
     val triggerAutoTitle: Boolean,
     val userTextForTitle: String,
     val titleSourceText: String,
+    /** 53 轮：最终任务计划快照（供 VM 填充会话内结束摘要状态栏）。 */
+    val planTasks: List<PlanTask> = emptyList(),
+    /** 53 轮：本次运行变更文件数（去重）。 */
+    val filesChanged: Int = 0,
+    /** 53 轮：本次运行累计新增行数。 */
+    val linesAdded: Int = 0,
+    /** 53 轮：本次运行累计移除行数。 */
+    val linesRemoved: Int = 0,
+    /**
+     * 53 轮：本次完成是否来自用户手动停止（stopRun/stopAll 触发的 CancellationException 路径）。
+     * 手动停止时 error 为 null（取消路径 explicitError=null），状态栏红点只能靠本标志区分。
+     */
+    val wasCancelled: Boolean = false,
 )
 
 data class AgentBackgroundRequest(
@@ -211,6 +234,11 @@ class AgentRunCoordinator @Inject constructor(
                 statusSummary = "准备中...",
                 pendingQuestion = null,
                 startedAtElapsedMillis = android.os.SystemClock.elapsedRealtime(),
+                // 53 轮：状态栏记账初始值（运行中字段随 ToolFinished 结算逐步填充）
+                planTasks = emptyList(),
+                filesChanged = 0,
+                linesAdded = 0,
+                linesRemoved = 0,
             ))
         }
         AgentForegroundService.startOrUpdate(appContext, "准备中...", _activeRuns.value.size)
@@ -231,6 +259,13 @@ class AgentRunCoordinator @Inject constructor(
             var statusSummary = "准备中..."
             var lastPublishAt = 0L
             var lastNotifAt = 0L
+
+            // 53 轮：运行状态栏记账——计划任务 / 文件变更数 / 新增与移除行数
+            val planTasks = mutableListOf<PlanTask>()
+            var filesChanged = 0
+            var linesAdded = 0
+            var linesRemoved = 0
+            val touchedFiles = mutableSetOf<String>()
 
             val steps = mutableListOf<AgentStep>()
             var curReasoning = StringBuilder()
@@ -280,6 +315,11 @@ class AgentRunCoordinator @Inject constructor(
                     statusSummary = statusSummary,
                     pendingQuestion = pendingQuestion,
                     startedAtElapsedMillis = startedAtElapsed,
+                    // 53 轮：状态栏记账随快照发布（planTasks 防御性拷贝，避免可变列表泄漏）
+                    planTasks = planTasks.toList(),
+                    filesChanged = filesChanged,
+                    linesAdded = linesAdded,
+                    linesRemoved = linesRemoved,
                 )
                 _activeRuns.update { map ->
                     if (jobs[conversationId] === currentJob) map + (conversationId to snapshot) else map
@@ -295,6 +335,65 @@ class AgentRunCoordinator @Inject constructor(
                     summary,
                     _activeRuns.value.size.coerceAtLeast(1),
                 )
+            }
+
+            /**
+             * 53 轮：工具完成记账——只结算 success=true 的调用，给运行状态栏喂
+             * 计划任务 / 文件变更 / 增删行数。参数解析失败或键缺失一律静默跳过
+             * （记账是纯展示增强，绝不影响工具执行主链路）。文件工具参数键名
+             * 以 WorkspaceFileTools.kt 真实 schema 为准：path/content/old_text/new_text。
+             */
+            fun settleToolResult(call: ToolCallInfo) {
+                if (call.success != true) return
+                val args = runCatching { org.json.JSONObject(call.argumentsJson) }.getOrNull() ?: return
+                when (call.name) {
+                    "create_task_plan" -> {
+                        val arr = args.optJSONArray("tasks") ?: return
+                        planTasks.clear()
+                        for (i in 0 until arr.length()) {
+                            val t = arr.optJSONObject(i) ?: continue
+                            val title = t.optString("title")
+                            if (title.isBlank()) continue
+                            val desc = t.optString("description")
+                            planTasks += PlanTask(
+                                id = (planTasks.size + 1).toString(),
+                                title = title,
+                                description = desc.takeIf { it.isNotBlank() },
+                                status = PlanTaskStatus.PENDING,
+                            )
+                        }
+                    }
+                    "update_task_status" -> {
+                        val id = args.optString("id")
+                        val status = TASK_STATUS_BY_TEXT[args.optString("status")] ?: return
+                        val idx = planTasks.indexOfFirst { it.id == id }
+                        if (idx >= 0) planTasks[idx] = planTasks[idx].copy(status = status)
+                    }
+                    "mark_task_completed" -> {
+                        val id = args.optString("id")
+                        val idx = planTasks.indexOfFirst { it.id == id }
+                        if (idx >= 0) planTasks[idx] = planTasks[idx].copy(status = PlanTaskStatus.DONE)
+                    }
+                    "create_file", "write_file" -> {
+                        val content = args.optString("content")
+                        linesAdded += if (content.isEmpty()) 0 else content.lines().size
+                        touchedFiles += args.optString("path")
+                        filesChanged = touchedFiles.size
+                    }
+                    "edit_file" -> {
+                        // old_text/new_text 与工具层同口径绝不 trim：行数按原文结算（含缩进换行）
+                        val newText = args.optString("new_text")
+                        val oldText = args.optString("old_text")
+                        linesAdded += if (newText.isEmpty()) 0 else newText.lines().size
+                        linesRemoved += if (oldText.isEmpty()) 0 else oldText.lines().size
+                        touchedFiles += args.optString("path")
+                        filesChanged = touchedFiles.size
+                    }
+                    "delete_file" -> {
+                        touchedFiles += args.optString("path")
+                        filesChanged = touchedFiles.size
+                    }
+                }
             }
 
             try {
@@ -406,6 +505,8 @@ class AgentRunCoordinator @Inject constructor(
                         is AgentEvent.ToolFinished -> {
                             val idx = calls.indexOfFirst { it.id == event.call.id }
                             if (idx >= 0) calls[idx] = event.call else calls += event.call
+                            // 53 轮：工具成功结算状态栏记账（计划/文件/行数），随后随快照发布
+                            settleToolResult(event.call)
                             statusSummary = "第 $round 轮 · 思考中"
                             publishLive(force = true)
                             refreshNotification(statusSummary)
@@ -449,6 +550,11 @@ class AgentRunCoordinator @Inject constructor(
                     steps = steps.toList(),
                     versionKeyOverride = resolvedVersionKey,
                     explicitError = null,
+                    // 53 轮：状态栏记账随完成固化
+                    planTasks = planTasks.toList(),
+                    filesChanged = filesChanged,
+                    linesAdded = linesAdded,
+                    linesRemoved = linesRemoved,
                 )
             } catch (failure: AgentFailure) {
                 val error = classifyAgentError(failure.event.message, request.unsupportedHint)
@@ -467,6 +573,11 @@ class AgentRunCoordinator @Inject constructor(
                     steps = steps.toList(),
                     versionKeyOverride = resolvedVersionKey,
                     explicitError = error,
+                    // 53 轮：失败路径同样固化状态栏记账
+                    planTasks = planTasks.toList(),
+                    filesChanged = filesChanged,
+                    linesAdded = linesAdded,
+                    linesRemoved = linesRemoved,
                 )
             } catch (ce: CancellationException) {
                 flushRound()
@@ -487,6 +598,11 @@ class AgentRunCoordinator @Inject constructor(
                         versionKeyOverride = resolvedVersionKey,
                         explicitError = null,
                         wasCancelled = true,
+                        // 53 轮：手动停止路径固化状态栏记账（completion.wasCancelled → VM 红点）
+                        planTasks = planTasks.toList(),
+                        filesChanged = filesChanged,
+                        linesAdded = linesAdded,
+                        linesRemoved = linesRemoved,
                     )
                 }
                 throw ce
@@ -541,10 +657,16 @@ class AgentRunCoordinator @Inject constructor(
         versionKeyOverride: Long?,
         explicitError: ApiError?,
         wasCancelled: Boolean = false,
+        planTasks: List<PlanTask> = emptyList(),
+        filesChanged: Int = 0,
+        linesAdded: Int = 0,
+        linesRemoved: Int = 0,
     ) {
         val conversationId = request.conversationId
         val persistText = finalText.ifBlank { text }
         val persistReasoning = finalReasoning.ifBlank { reasoning }
+        // 53 轮：运行级计划快照插到 steps 最前面（重启后从消息 agentSteps 重建状态栏摘要）
+        val persistSteps = if (planTasks.isEmpty()) steps else listOf(AgentStep.Plan(planTasks)) + steps
 
         if (promptTokens + completionTokens > 0) {
             tokenUsageRepository.recordUsage(
@@ -562,7 +684,9 @@ class AgentRunCoordinator @Inject constructor(
 
         var savedId = 0L
         var savedVersion = 1
-        if (persistText.isNotBlank() || calls.isNotEmpty() || persistReasoning.isNotBlank() || steps.isNotEmpty()) {
+        if (persistText.isNotBlank() || calls.isNotEmpty() || persistReasoning.isNotBlank() ||
+            persistSteps.isNotEmpty() || planTasks.isNotEmpty()
+        ) {
             val vk = versionKeyOverride?.takeIf { it > 0 }
                 ?: conversationRepository.getMessages(conversationId)
                     .lastOrNull { it.role == MessageRole.USER }?.id
@@ -575,7 +699,7 @@ class AgentRunCoordinator @Inject constructor(
                     reasoning = persistReasoning.takeIf { it.isNotBlank() },
                     toolCalls = calls,
                     agentNote = note,
-                    agentSteps = steps,
+                    agentSteps = persistSteps,
                     parentId = vk.takeIf { it > 0 },
                 ),
                 versionKey = vk,
@@ -610,6 +734,12 @@ class AgentRunCoordinator @Inject constructor(
                 triggerAutoTitle = triggerAutoTitle,
                 userTextForTitle = request.userTextForTitle,
                 titleSourceText = persistText.ifBlank { calls.lastOrNull()?.name ?: "" },
+                // 53 轮：状态栏结束摘要数据（VM 填 lastFinalBar 用）
+                planTasks = planTasks,
+                filesChanged = filesChanged,
+                linesAdded = linesAdded,
+                linesRemoved = linesRemoved,
+                wasCancelled = wasCancelled,
             ),
         )
     }
@@ -629,5 +759,14 @@ class AgentRunCoordinator @Inject constructor(
 
         /** 52 轮：ToolCallPending 占位卡片的临时 id 前缀（ToolStarted 按前缀+同名匹配替换）。 */
         private const val PENDING_TOOL_ID_PREFIX = "pending-"
+
+        /** 53 轮：update_task_status 的 status 文本 → PlanTaskStatus 映射（枚举外文本忽略）。 */
+        private val TASK_STATUS_BY_TEXT = mapOf(
+            "pending" to PlanTaskStatus.PENDING,
+            "in_progress" to PlanTaskStatus.IN_PROGRESS,
+            "done" to PlanTaskStatus.DONE,
+            "failed" to PlanTaskStatus.FAILED,
+            "cancelled" to PlanTaskStatus.CANCELLED,
+        )
     }
 }

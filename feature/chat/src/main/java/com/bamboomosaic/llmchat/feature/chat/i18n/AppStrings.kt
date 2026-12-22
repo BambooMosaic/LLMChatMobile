@@ -372,6 +372,21 @@ interface AppStrings {
     /** 时间线单步标签。 */
     val agentStepThinking: String
     val agentStepReport: String
+    // ===== 53 轮：智能体运行状态栏 =====
+    /** 状态栏计划进度：处理中 done/total（绿点运行中且有计划）。 */
+    fun statusBarProcessing(done: Int, total: Int): String
+    /** 状态栏计划进度：已完成 done/total（灰点历史摘要）。 */
+    fun statusBarDone(done: Int, total: Int): String
+    /** 状态栏计划进度：已中断 done/total（红点失败且有计划）。 */
+    fun statusBarInterrupted(done: Int, total: Int): String
+    /** 状态栏无计划时的运行中文案。 */
+    val statusBarRunning: String
+    /** 状态栏无计划时的中断文案。 */
+    val statusBarInterruptedPlain: String
+    /** 状态栏文件变更摘要：count 个文件变更 +added −removed（−为 U+2212，UI 按该 token 定位染色）。 */
+    fun statusBarFilesChanged(count: Int, added: Int, removed: Int): String
+    /** 状态栏 ask_user 挂起等待回答。 */
+    val statusBarWaitingAnswer: String
     // ===== 37 轮：模式弹窗双标签 + 智能体面板 / 工作区 =====
     /** 模式弹窗顶部标签。 */
     val agentTabChat: String
@@ -837,6 +852,14 @@ private val ZhCN = object : AppStrings {
     }
     override val agentStepThinking = "思考"
     override val agentStepReport = "汇报"
+    // ===== 53 轮：智能体运行状态栏 =====
+    override fun statusBarProcessing(done: Int, total: Int) = "处理中 $done/$total"
+    override fun statusBarDone(done: Int, total: Int) = "已完成 $done/$total"
+    override fun statusBarInterrupted(done: Int, total: Int) = "已中断 $done/$total"
+    override val statusBarRunning = "运行中"
+    override val statusBarInterruptedPlain = "已中断"
+    override fun statusBarFilesChanged(count: Int, added: Int, removed: Int) = "$count 个文件变更 +$added −$removed"
+    override val statusBarWaitingAnswer = "等待回答"
     // ===== 37 轮：模式弹窗双标签 + 智能体面板 / 工作区 =====
     override val agentTabChat = "对话"
     override val agentTabAgent = "智能体"
@@ -1248,6 +1271,14 @@ private val ZhTW = object : AppStrings {
     }
     override val agentStepThinking = "思考"
     override val agentStepReport = "匯報"
+    // ===== 53 輪：智能體運行狀態欄 =====
+    override fun statusBarProcessing(done: Int, total: Int) = "處理中 $done/$total"
+    override fun statusBarDone(done: Int, total: Int) = "已完成 $done/$total"
+    override fun statusBarInterrupted(done: Int, total: Int) = "已中斷 $done/$total"
+    override val statusBarRunning = "執行中"
+    override val statusBarInterruptedPlain = "已中斷"
+    override fun statusBarFilesChanged(count: Int, added: Int, removed: Int) = "$count 個檔案變更 +$added −$removed"
+    override val statusBarWaitingAnswer = "等待回答"
     // ===== 37 輪：模式彈窗雙標籤 + 智能體面板 / 工作區 =====
     override val agentTabChat = "對話"
     override val agentTabAgent = "智能體"
@@ -1659,6 +1690,14 @@ private val EnUS = object : AppStrings {
     }
     override val agentStepThinking = "Thinking"
     override val agentStepReport = "Report"
+    // ===== Round 53: agent run status bar =====
+    override fun statusBarProcessing(done: Int, total: Int) = "$done/$total in progress"
+    override fun statusBarDone(done: Int, total: Int) = "$done/$total completed"
+    override fun statusBarInterrupted(done: Int, total: Int) = "interrupted at $done/$total"
+    override val statusBarRunning = "running"
+    override val statusBarInterruptedPlain = "interrupted"
+    override fun statusBarFilesChanged(count: Int, added: Int, removed: Int) = "$count file(s) changed +$added −$removed"
+    override val statusBarWaitingAnswer = "waiting for you"
     // ===== Round 37: mode dialog tabs + agent panel / workspace =====
     override val agentTabChat = "Chat"
     override val agentTabAgent = "Agent"

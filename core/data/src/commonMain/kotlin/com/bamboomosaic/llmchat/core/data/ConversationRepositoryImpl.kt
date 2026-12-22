@@ -8,6 +8,8 @@ import com.bamboomosaic.llmchat.core.domain.ChatMessage
 import com.bamboomosaic.llmchat.core.domain.Conversation
 import com.bamboomosaic.llmchat.core.domain.ConversationRepository
 import com.bamboomosaic.llmchat.core.domain.MessageRole
+import com.bamboomosaic.llmchat.core.domain.PlanTask
+import com.bamboomosaic.llmchat.core.domain.PlanTaskStatus
 import com.bamboomosaic.llmchat.core.domain.ToolCallInfo
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -244,12 +246,22 @@ class ConversationRepositoryImpl @Inject constructor(
         val success: Boolean? = null,
     )
 
-    /** 41 轮：AgentStep 的 JSON DTO（t=类型标记；v=文本步内容；id=tool 步的 callId 引用）。 */
+    /** 41 轮：AgentStep 的 JSON DTO（t=类型标记；v=文本步内容；id=tool 步的 callId 引用；53 轮 p=plan 步的任务数组 JSON 字符串）。 */
     @Serializable
     private data class AgentStepDto(
         val t: String,
         val v: String? = null,
         val id: String? = null,
+        val p: String? = null,
+    )
+
+    /** 53 轮：PlanTask 的 JSON DTO（status 存枚举 name，decode 时非法值降级 PENDING）。 */
+    @Serializable
+    private data class PlanTaskDto(
+        val id: String,
+        val title: String,
+        val description: String? = null,
+        val status: String,
     )
 
     companion object {
@@ -276,9 +288,12 @@ class ConversationRepositoryImpl @Inject constructor(
          * 41 轮：AgentStep 的 JSON 编解码（模式照抄 toolCallCodec）。
          * 格式：[{"t":"think","v":".."},{"t":"tool","id":"call_xx"},{"t":"report","v":".."}]；
          * tool 步只存 callId 引用——[decode] 时按 id 回查消息的 toolCalls，查不到丢掉该步。
+         * 53 轮：plan 步存 p=任务数组 JSON 字符串（PlanTaskDto 列表）——解析失败静默丢步（与
+         * mapNotNull 既有行为一致），status 非法值降级 PENDING。
          */
         private val agentStepCodec = object {
             private val serializer = kotlinx.serialization.builtins.ListSerializer(AgentStepDto.serializer())
+            private val planTasksSerializer = kotlinx.serialization.builtins.ListSerializer(PlanTaskDto.serializer())
 
             fun encode(list: List<AgentStep>): String =
                 toolCallJson.encodeToString(
@@ -288,6 +303,20 @@ class ConversationRepositoryImpl @Inject constructor(
                             is AgentStep.Thinking -> AgentStepDto(t = "think", v = it.text)
                             is AgentStep.Tool -> AgentStepDto(t = "tool", id = it.callId)
                             is AgentStep.Report -> AgentStepDto(t = "report", v = it.text)
+                            is AgentStep.Plan -> AgentStepDto(
+                                t = "plan",
+                                p = toolCallJson.encodeToString(
+                                    planTasksSerializer,
+                                    it.tasks.map { task ->
+                                        PlanTaskDto(
+                                            id = task.id,
+                                            title = task.title,
+                                            description = task.description,
+                                            status = task.status.name,
+                                        )
+                                    },
+                                ),
+                            )
                         }
                     },
                 )
@@ -300,6 +329,21 @@ class ConversationRepositoryImpl @Inject constructor(
                         "tool" -> dto.id
                             ?.takeIf { id -> calls.any { it.id == id } }
                             ?.let { AgentStep.Tool(it) }
+                        "plan" -> dto.p
+                            ?.let { s ->
+                                runCatching {
+                                    toolCallJson.decodeFromString(planTasksSerializer, s).map { task ->
+                                        PlanTask(
+                                            id = task.id,
+                                            title = task.title,
+                                            description = task.description,
+                                            status = PlanTaskStatus.entries.firstOrNull { it.name == task.status }
+                                                ?: PlanTaskStatus.PENDING,
+                                        )
+                                    }
+                                }.getOrNull()
+                            }
+                            ?.let { AgentStep.Plan(it) }
                         else -> null
                     }
                 }

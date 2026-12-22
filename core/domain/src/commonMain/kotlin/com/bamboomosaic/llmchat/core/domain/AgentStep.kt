@@ -14,4 +14,7 @@ sealed interface AgentStep {
 
     /** 一轮的文本输出（中间汇报；最后一轮 = 最终汇报，同时作为消息正文渲染）。 */
     data class Report(val text: String) : AgentStep
+
+    /** 53 轮：运行级任务计划快照（随完成消息持久化，用于重启后重建状态栏摘要）。 */
+    data class Plan(val tasks: List<PlanTask>) : AgentStep
 }

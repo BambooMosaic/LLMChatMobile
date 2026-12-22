@@ -2,6 +2,10 @@ package com.bamboomosaic.llmchat.feature.chat
 
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -18,6 +22,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -75,6 +80,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -152,6 +158,8 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     val pendingAgentQuestion by viewModel.pendingAgentQuestion.collectAsState()
     // 48 轮 BUG-1：发送 / 重新生成 / 编辑重发后的滚底信号（tick 递增触发一次强制滚底）
     val scrollToBottomTick by viewModel.scrollToBottomTick.collectAsState()
+    // 53 轮：智能体运行状态栏（运行中 live 快照 → 会话内结束摘要 → 历史消息重建；null = 无可展示内容）
+    val agentStatusBar by viewModel.agentStatusBar.collectAsState()
 
     // 34 轮：rememberSaveable——旋转/折叠屏展开重建 Activity 时正在输入的文字不再丢失
     var input by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
@@ -701,11 +709,12 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                 messages
             }
 
+            // 53 轮：消息列表包进 Box——运行状态栏作为悬浮层浮在列表底部（不占布局流，
+            // 消息从 chips 底下滚过），避免出现「压缩列表 → 半行字被裁」的观感
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
+                modifier = Modifier.fillMaxSize(),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (chatSearchActive && chatSearchQuery.isNotBlank() && displayMessages.isEmpty()) {
@@ -787,8 +796,31 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                 // 底部锚点：scrollToItem 只能把某项"顶部"对齐视口，而单条消息可能很长
                 // （思考内容 + 正文），所以额外放一个空项作为真正的末尾参照。
                 item(key = "bottom-anchor") {
-                    Spacer(Modifier.height(1.dp))
+                    // 53 轮：状态栏悬浮时给列表底部留出 chips 高度，最新消息不被浮层遮住
+                    Spacer(
+                        Modifier.height(
+                            if (effectiveModeId == com.bamboomosaic.llmchat.core.domain.ModeConfig.AGENT &&
+                                agentStatusBar?.hasVisibleChip == true
+                            ) 52.dp else 1.dp
+                        ),
+                    )
                 }
+            }
+
+            // 53 轮：状态栏悬浮层——底部居中三枚独立悬浮小窗，浮在消息列表上层
+            // （文字从 chips 底下滚过；不占布局流、不压缩列表、不产生半行裁切）。
+            // 显式全限定顶层函数：Box 内会被外层 ColumnScope 的同名扩展遮蔽导致解析错误
+            androidx.compose.animation.AnimatedVisibility(
+                visible = effectiveModeId == com.bamboomosaic.llmchat.core.domain.ModeConfig.AGENT &&
+                    agentStatusBar?.hasVisibleChip == true,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+                modifier = Modifier.align(Alignment.BottomCenter),
+            ) {
+                agentStatusBar?.let { data ->
+                    if (data.hasVisibleChip) AgentStatusBarChips(data)
+                }
+            }
             }
 
             // 28 轮：网络 / 429 自动重试状态横幅
@@ -871,6 +903,8 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                     }
                 }
             }
+
+            // 53 轮状态栏已迁至消息列表悬浮层（见上方 LazyColumn 外层 Box），不再占布局流
 
             // 模型切换 + 深度思考已整合进输入栏底栏
             // 50 轮：实测输入栏整体高度（含内边距）供提问卡高度上限扣除
@@ -1888,6 +1922,128 @@ private fun AgentToolCallCard(call: com.bamboomosaic.llmchat.core.domain.ToolCal
 }
 
 /**
+ * 53 轮：智能体运行状态栏 chips（ZCode 风格运行摘要，1~3 枚独立悬浮小窗、底部居中；
+ * 每枚带投影与细描边，悬浮在消息列表上层）。
+ * chip① 状态圆点 + 计划进度（绿=运行中 / 红=失败或手动停止 / 灰=历史摘要）；
+ * chip② 文件变更数与增删行数（+绿 −红）；chip③ ask_user 挂起等待回答（黄点提示）。
+ * 数据由 [ChatViewModel.agentStatusBar] 提供；IDLE 且无计划/无文件变更时不渲染任何 chip
+ * （[AgentStatusBarData.hasVisibleChip] 已在外层 AnimatedVisibility 把关）。
+ */
+@Composable
+private fun AgentStatusBarChips(data: AgentStatusBarData) {
+    val s = LocalAppStrings.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // chip ①：状态圆点 + 计划进度（planTotal==0 时 IDLE 不渲染，其余状态永远渲染）
+        if (data.dot != StatusBarDot.IDLE || data.planTotal > 0) {
+            Row(
+                modifier = Modifier
+                    .shadow(elevation = 3.dp, shape = RoundedCornerShape(50), clip = false)
+                    .clip(RoundedCornerShape(50))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .border(width = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant, shape = RoundedCornerShape(50))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val dotColor = when (data.dot) {
+                    StatusBarDot.RUNNING -> androidx.compose.ui.graphics.Color(0xFF43A047)
+                    StatusBarDot.ERROR -> MaterialTheme.colorScheme.error
+                    StatusBarDot.IDLE -> MaterialTheme.colorScheme.outline
+                }
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .background(dotColor, RoundedCornerShape(50)),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = when (data.dot) {
+                        StatusBarDot.RUNNING ->
+                            if (data.planTotal > 0) {
+                                s.statusBarProcessing(data.planDone, data.planTotal)
+                            } else {
+                                s.statusBarRunning
+                            }
+                        StatusBarDot.ERROR ->
+                            if (data.planTotal > 0) {
+                                s.statusBarInterrupted(data.planDone, data.planTotal)
+                            } else {
+                                s.statusBarInterruptedPlain
+                            }
+                        StatusBarDot.IDLE -> s.statusBarDone(data.planDone, data.planTotal)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
+        // chip ②：文件变更摘要（filesChanged>0 才渲染；+/数字绿、−/数字红，取自完整文案内的 token 定位）
+        if (data.filesChanged > 0) {
+            Spacer(Modifier.width(6.dp))
+            val filesText = s.statusBarFilesChanged(data.filesChanged, data.linesAdded, data.linesRemoved)
+            val plusToken = "+${data.linesAdded}"
+            val minusToken = "−${data.linesRemoved}"
+            val filesAnnotated = androidx.compose.ui.text.buildAnnotatedString {
+                append(filesText)
+                filesText.indexOf(plusToken).takeIf { it >= 0 }?.let { idx ->
+                    addStyle(
+                        androidx.compose.ui.text.SpanStyle(
+                            color = androidx.compose.ui.graphics.Color(0xFF43A047),
+                        ),
+                        idx,
+                        idx + plusToken.length,
+                    )
+                }
+                filesText.indexOf(minusToken, filesText.indexOf(plusToken).coerceAtLeast(0)).takeIf { it >= 0 }
+                    ?.let { idx ->
+                        addStyle(
+                            androidx.compose.ui.text.SpanStyle(color = MaterialTheme.colorScheme.error),
+                            idx,
+                            idx + minusToken.length,
+                        )
+                    }
+            }
+            Row(
+                modifier = Modifier
+                    .shadow(elevation = 3.dp, shape = RoundedCornerShape(50), clip = false)
+                    .clip(RoundedCornerShape(50))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .border(width = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant, shape = RoundedCornerShape(50))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(text = filesAnnotated, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+        // chip ③：ask_user 挂起等待回答（黄色小点提示 + 文案）
+        if (data.waitingAnswer) {
+            Spacer(Modifier.width(6.dp))
+            Row(
+                modifier = Modifier
+                    .shadow(elevation = 3.dp, shape = RoundedCornerShape(50), clip = false)
+                    .clip(RoundedCornerShape(50))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .border(width = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant, shape = RoundedCornerShape(50))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .background(androidx.compose.ui.graphics.Color(0xFFFFB300), RoundedCornerShape(50)),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(text = s.statusBarWaitingAnswer, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
+/**
  * 41 轮：智能体步骤时间线——折叠头「已执行 N 步」+ ▸/▾，整条任务默认折叠
  * （流式中自动展开，完成后折叠；用户手动切换按消息 dbId 记忆）。展开后按序渲染每步：
  * Thinking（「思考」单步收起可展开）/ Tool（按 callId 回查 toolCalls 渲染卡片，查不到跳过）/
@@ -1921,7 +2077,8 @@ private fun AgentStepsTimeline(message: UiMessage) {
             )
             Spacer(Modifier.width(6.dp))
             Text(
-                text = s.agentStepsHeader(message.steps.size),
+                // 53 轮：Plan 步不计数（运行级计划快照不在时间线渲染，避免完成后计数比运行中多 1）
+                text = s.agentStepsHeader(message.steps.count { it !is AgentStep.Plan }),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
             )
@@ -1985,6 +2142,9 @@ private fun AgentStepsTimeline(message: UiMessage) {
                             }
                         }
                     }
+                    is AgentStep.Plan -> Unit
+                    // 53 轮：运行级计划快照不在时间线渲染（状态栏 chips 是它的显示面），
+                    // 此分支仅为 sealed when 穷举兜底
                 }
             }
         }

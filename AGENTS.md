@@ -9,10 +9,10 @@
 - 子 Agent 规格里的行号可能有偏移——按内容定位而非盲跟行号（多次实测）。
 - 模拟器 e2e 也派子 Agent 做（费上下文）：规格里写清 adb 命令、坐标技巧、截图路径。
 
-## 当前版本线（1.1.0 正式版，51 轮收口）
-- **移动端**：**1.1.0（versionCode 54）已发布正式版**（Latest，稳定通道=1.1.0；= rc.1 + 51 轮收尾四修复）
-- **桌面端**：Desktop beta0.1.0 已发布 prerelease（tag desktop-beta0.1.0，首个桌面 GH release）
-- 手机 f5673eee（22021211RC / munch）已装 1.1.0（vc54，用户验证通过）
+## 当前版本线（稳定 1.1.0 + 预发布 1.1.1-prerelease.1，53 轮）
+- **移动端**：稳定通道 **1.1.0（vc54，Latest）**；预发布 **1.1.1-prerelease.1（vc55）** = 53 轮状态栏/计划工具 + 52 轮修复随线
+- **桌面端**：Desktop beta0.1.0 已发布 prerelease（tag desktop-beta0.1.0，首个桌面 GH release）；beta0.2 待对齐移动端 1.1 末版
+- 手机 f5673eee（22021211RC / munch）已装 1.1.1-prerelease.1（vc55，悬浮窗样式用户验证通过）；模拟器 e2e 全矩阵通过（GLM glm-5.3-flash）
 
 ## 架构关键决策（防止遗忘）
 - 31 轮起 release 启用 R8 + 资源收缩，正式包 2.1~2.6MB 正常（1.0.0 = 2.13MB，1.1.0 = 2.51MB）
@@ -99,6 +99,26 @@
   守卫（pending 占位卡不渲染空参数区）；单测仍 127（改默认值断言 + 新增 4 条封顶断言）；
   真机验证通过（GLM 连续 4 次长推理为模型行为非回归）
 
+- 53 轮（12-22，**1.1.1-prerelease.1 已发布**，vc55）：**智能体运行状态栏**——输入区上方 1~3 枚
+  居中悬浮小窗（shadow 3dp + 0.5dp outlineVariant 描边 + surfaceVariant 底，浮在消息列表上层、
+  列表底部锚点悬浮时自动留 52dp 防遮最新消息）；状态圆点 绿=运行中/红=失败或 wasCancelled
+  手动停止/灰=历史摘要；任务计划进度 + 文件变更去重计数与 ±行数（settleToolResult 拦截
+  ToolFinished(success=true) 的 argumentsJson 记账，create/write 记 +行、edit_file 记 ±行
+  绝不 trim、delete 记文件；口径与 VM rebuildStatusBarFromMessages 完全一致）+ ask_user
+  黄点等待提示；普通聊天模式不显示；**任务计划三工具** `create_task_plan`（1~20 项）/ 
+  `update_task_status`（五状态，id 未命中回执附计划全貌）/ `mark_task_completed`——工具本体
+  只做校验回执 + 共享 TaskPlanStore（按 sessionId 隔离）做合法性校验，**真实记账在协调器拦截**，
+  两边同源天然一致；工具 20 → 23；AgentStep.Plan 快照随完成消息持久化（agentSteps JSON 加
+  "plan" tag，零 DB 迁移，decode 未知 tag 静默跳过双向兼容）；ChatScreen 悬浮层用全限定
+  `androidx.compose.animation.AnimatedVisibility`（Box 内会被外层 ColumnScope 同名扩展遮蔽，
+  编译实测踩坑）；时间线折叠头计数排除 Plan 步；**53 轮修复**：自动续推提示加「勿重新长篇
+  推理」+ 续推耗尽自停透出停止原因（GLM 思考模型开放任务空转 11 分钟诊断：每轮续推从头
+  重新推理所致，上限 3 次机制本身正常）；**双 agent 并行实现**（core 层/feature 层文件边界
+  互斥 + 锁死 API 契约，集成编译一次通过零修缝）；单测 141（core:agent 129 含 PlanToolsTest
+  14 + feature:chat 12）；e2e 平板模拟器全矩阵通过（GLM 429 横幅透出顺带复验）；悬浮样式
+  经用户反馈一版修正（原为右对齐占布局位胶囊行，压列表致半行裁切）；prerelease 直接发
+  （snapshot 线废弃，用户指定）
+
 ## 发布约定
 - 移动端：tag=裸版本号；资产 LLMChat_<版本>_android_release.apk
   + LLMChat_<版本>_source.zip（git archive --prefix=LLMChatMobile-<tag>/ 后剔除 screenshots/，
@@ -162,12 +182,11 @@
   8 小时过期，凭据助手不自动刷新会让 git push 报 "Invalid username or token"——先
   `gh api user`（走代理）触发自动刷新再推。
 
-## 下一轮计划（用户指定，12-21 规划）
-- **1.1.1**：智能体运行状态栏——任务清单进度（规划中引入 plan/todo 类工具让模型结构化输出）、
-  文件变更统计（+N −M）、轮次与正在调用工具、运行秒数（计时锚点 52 轮已备好）
+## 下一轮计划（用户指定，12-21 规划；1.1.1 状态栏已随 53 轮发布）
 - **1.1.2**：有头浏览器——应用内可见 WebView，agent 实时操作给用户看 + 用户可直接试运行产出页面
-  （browser_read 无头链路改造为有头/无头共用控制器）
-- **Desktop beta0.2**：对齐移动端 1.1 最后小版本（52 轮修复随线并入）
+  （browser_read 无头链路改造为有头/无头共用控制器；「试运行」可拆独立小步先行）
+- **Desktop beta0.2**：对齐移动端 1.1 末版（52/53 轮修复与状态栏随线并入）
 - **1.2.0**：本地部署 LLM + 本地 TTS——优先套现成框架（MediaPipe LLM Inference / llama.cpp 系、
-  Piper / Sherpa-ONNX 系），云端与本地引擎并存，离线免费可用
-- 顺带：exec_termux/exec_ssh 真机实测、看守任务周期化、横屏+键盘低优先、1.1.0 反馈跟踪
+  Piper / Sherpa-ONNX 系），云端与本地引擎并存，离线免费可用；本地小模型建议只开聊天模式
+- 顺带：exec_termux/exec_ssh 真机实测、看守任务周期化、横屏+键盘低优先、1.1.x 反馈跟踪；
+  思考空转的进一步优化候选（思考模型连续无工具轮的更聪明收束）

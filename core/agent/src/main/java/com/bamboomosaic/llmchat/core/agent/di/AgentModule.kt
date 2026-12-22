@@ -6,6 +6,7 @@ import com.bamboomosaic.llmchat.core.agent.tools.AskUserTool
 import com.bamboomosaic.llmchat.core.agent.tools.BrowserTool
 import com.bamboomosaic.llmchat.core.agent.tools.CreateDocxTool
 import com.bamboomosaic.llmchat.core.agent.tools.CreateFileTool
+import com.bamboomosaic.llmchat.core.agent.tools.CreateTaskPlanTool
 import com.bamboomosaic.llmchat.core.agent.tools.CreateXlsxTool
 import com.bamboomosaic.llmchat.core.agent.tools.DeleteAgentModeTool
 import com.bamboomosaic.llmchat.core.agent.tools.DeleteFileTool
@@ -14,6 +15,7 @@ import com.bamboomosaic.llmchat.core.agent.tools.EditFileTool
 import com.bamboomosaic.llmchat.core.agent.tools.ExecSshTool
 import com.bamboomosaic.llmchat.core.agent.tools.ExecTermuxTool
 import com.bamboomosaic.llmchat.core.agent.tools.ListFilesTool
+import com.bamboomosaic.llmchat.core.agent.tools.MarkTaskCompletedTool
 import com.bamboomosaic.llmchat.core.agent.tools.ReadFileTool
 import com.bamboomosaic.llmchat.core.agent.tools.RunCodeTool
 import com.bamboomosaic.llmchat.core.agent.tools.SaveAgentModeTool
@@ -21,6 +23,8 @@ import com.bamboomosaic.llmchat.core.agent.tools.SaveSkillTool
 import com.bamboomosaic.llmchat.core.agent.tools.SearchTool
 import com.bamboomosaic.llmchat.core.agent.tools.SshKnownHostsStore
 import com.bamboomosaic.llmchat.core.agent.tools.SvgToPngTool
+import com.bamboomosaic.llmchat.core.agent.tools.TaskPlanStore
+import com.bamboomosaic.llmchat.core.agent.tools.UpdateTaskStatusTool
 import com.bamboomosaic.llmchat.core.agent.tools.WebReadTool
 import com.bamboomosaic.llmchat.core.agent.tools.WebSearchTool
 import com.bamboomosaic.llmchat.core.agent.tools.WriteFileTool
@@ -58,6 +62,8 @@ object AgentModule {
         // 47 轮：save_skill 校验 allowed_tools 需要引用注册表，而它自身又是注册表成员——
         // 构造期直接注入会成环，用 holder 在注册表建好后回填引用（执行期才读取，无时序问题）
         val registryRef = arrayOfNulls<ToolRegistry>(1)
+        // 53 轮：任务计划三工具共用同一实例（id 合法性校验与状态推进都走它）
+        val taskPlanStore = TaskPlanStore()
         val tools = listOf(
             WebSearchTool(chatRepository, configRepository),
             WebReadTool(),
@@ -87,6 +93,12 @@ object AgentModule {
             SaveAgentModeTool(settingsRepository) { registryRef[0] },
             // 50 轮：删除自定义模式（与 save_agent_mode 幂等更新配套的自清理出口）
             DeleteAgentModeTool(settingsRepository),
+            // ===== 53 轮：任务计划三工具（共享同一 TaskPlanStore，按会话 id 隔离）=====
+            // 纯内存显示状态，不入 MUTATING_TOOLS——有重复调用去重缓存反而无害
+            // （缓存命中路径同样发 ToolStarted/Finished 事件，协调器记账不受影响）
+            CreateTaskPlanTool(taskPlanStore),
+            UpdateTaskStatusTool(taskPlanStore),
+            MarkTaskCompletedTool(taskPlanStore),
         )
         return ToolRegistry(tools).also { registryRef[0] = it }
     }

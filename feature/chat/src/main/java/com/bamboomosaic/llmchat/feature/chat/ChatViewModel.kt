@@ -23,6 +23,7 @@ import com.bamboomosaic.llmchat.core.domain.ContextWindowRepository
 import com.bamboomosaic.llmchat.core.domain.Conversation
 import com.bamboomosaic.llmchat.core.domain.ConversationRepository
 import com.bamboomosaic.llmchat.core.domain.MessageRole
+import com.bamboomosaic.llmchat.core.domain.PlanTaskStatus
 import com.bamboomosaic.llmchat.core.domain.SettingsRepository
 import com.bamboomosaic.llmchat.core.domain.ThemeMode
 import com.bamboomosaic.llmchat.core.domain.TokenTotals
@@ -90,6 +91,38 @@ data class UiMessage(
      */
     val steps: List<AgentStep> = emptyList(),
 )
+
+/** 53 轮：智能体运行状态栏的圆点状态（运行中绿 / 失败红 / 历史摘要灰）。 */
+enum class StatusBarDot { RUNNING, ERROR, IDLE }
+
+/**
+ * 53 轮：智能体运行状态栏数据（ZCode 风格 chips）。
+ * 来源优先级：运行中 live 快照 → 会话内结束摘要（lastFinalBar）→ 历史消息重建。
+ *
+ * @property dot 状态圆点颜色语义
+ * @property planDone 计划中已完成（DONE）任务数
+ * @property planTotal 计划任务总数（0 = 本轮未创建任务计划）
+ * @property filesChanged 变更文件数（去重；0 = 无文件操作）
+ * @property linesAdded 累计新增行数
+ * @property linesRemoved 累计移除行数
+ * @property waitingAnswer 是否正挂起等待用户回答 ask_user 提问
+ */
+data class AgentStatusBarData(
+    val dot: StatusBarDot,
+    val planDone: Int,
+    val planTotal: Int,
+    val filesChanged: Int,
+    val linesAdded: Int,
+    val linesRemoved: Int,
+    val waitingAnswer: Boolean,
+) {
+    /**
+     * 是否存在任一可见 chip（IDLE 且无计划/无文件变更/无等待时不渲染任何 chip，
+     * ChatScreen 的 AnimatedVisibility 据此整体隐藏，普通对话绝不出现空状态栏）。
+     */
+    val hasVisibleChip: Boolean
+        get() = dot != StatusBarDot.IDLE || planTotal > 0 || filesChanged > 0 || waitingAnswer
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
@@ -256,6 +289,84 @@ class ChatViewModel @Inject constructor(
         combine(agentCoordinator.activeRuns, _currentConversationId) { runs, curId ->
             runs[curId]?.pendingQuestion
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    // ===== 53 轮：智能体运行状态栏 =====
+
+    /**
+     * 53 轮：会话内结束摘要（completion 事件填入；普通 map 即可——VM 内存级缓存，
+     * 冷启动后由历史重建兜底）。combine 里 live 快照优先读取，天然「只填不覆盖 RUNNING」。
+     */
+    private val lastFinalBar = mutableMapOf<String, AgentStatusBarData>()
+
+    /**
+     * 53 轮：当前会话的智能体运行状态栏数据（null = 无可展示内容）。
+     * 取值优先级：运行中 live 快照（绿点，等待回答单独标志）→ 本会话最近一次结束摘要
+     * （红/灰点）→ 从最后一条 assistant 消息的 AgentStep.Plan + toolCalls 历史重建（灰点，
+     * 文件/行数与协调器 settleToolResult 同口径从工具参数重算）。
+     * _messages 参与 combine 会随消息更新重算——状态栏数据为轻量纯计算，可接受；
+     * StateFlow 按 data class 相等去重，无内容变化时不会向 UI 多发。
+     */
+    val agentStatusBar: StateFlow<AgentStatusBarData?> = combine(
+        agentCoordinator.activeRuns,
+        _currentConversationId,
+        _messages,
+    ) { runs, curId, msgs ->
+        runs[curId]?.let { live ->
+            AgentStatusBarData(
+                dot = StatusBarDot.RUNNING,
+                planDone = live.planTasks.count { it.status == PlanTaskStatus.DONE },
+                planTotal = live.planTasks.size,
+                filesChanged = live.filesChanged,
+                linesAdded = live.linesAdded,
+                linesRemoved = live.linesRemoved,
+                waitingAnswer = live.pendingQuestion != null,
+            )
+        } ?: lastFinalBar[curId] ?: rebuildStatusBarFromMessages(msgs)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    /**
+     * 53 轮：从消息列表最后一条 assistant 消息重建状态栏摘要（切回历史会话/冷启动兜底）。
+     * 计划取 AgentStep.Plan 快照；文件变更/增删行数从 toolCalls 的文件工具参数重算，
+     * 口径与协调器 settleToolResult 完全一致（success=true 才结算、行数 lines().size、
+     * 空串按 0、edit_file 绝不 trim、filesChanged = 去重文件数）。无可展示内容时返回 null
+     * （普通对话历史绝不出状态栏）。
+     */
+    private fun rebuildStatusBarFromMessages(msgs: List<UiMessage>): AgentStatusBarData? {
+        val last = msgs.lastOrNull { it.role == MessageRole.ASSISTANT } ?: return null
+        val plan = last.steps.filterIsInstance<AgentStep.Plan>().lastOrNull()?.tasks.orEmpty()
+        var linesAdded = 0
+        var linesRemoved = 0
+        val touched = mutableSetOf<String>()
+        for (call in last.toolCalls) {
+            if (call.success != true) continue
+            val args = runCatching { org.json.JSONObject(call.argumentsJson) }.getOrNull() ?: continue
+            when (call.name) {
+                "create_file", "write_file" -> {
+                    val content = args.optString("content")
+                    linesAdded += if (content.isEmpty()) 0 else content.lines().size
+                    touched += args.optString("path")
+                }
+                "edit_file" -> {
+                    val newText = args.optString("new_text")
+                    val oldText = args.optString("old_text")
+                    linesAdded += if (newText.isEmpty()) 0 else newText.lines().size
+                    linesRemoved += if (oldText.isEmpty()) 0 else oldText.lines().size
+                    touched += args.optString("path")
+                }
+                "delete_file" -> touched += args.optString("path")
+            }
+        }
+        val data = AgentStatusBarData(
+            dot = StatusBarDot.IDLE,
+            planDone = plan.count { it.status == PlanTaskStatus.DONE },
+            planTotal = plan.size,
+            filesChanged = touched.size,
+            linesAdded = linesAdded,
+            linesRemoved = linesRemoved,
+            waitingAnswer = false,
+        )
+        return data.takeIf { it.hasVisibleChip }
+    }
 
     /** 45 轮：用户回答提问（提交后 Agent 自动继续）。 */
     fun answerAgentQuestion(questionId: Long, answer: String) {
@@ -1032,6 +1143,23 @@ class ChatViewModel @Inject constructor(
                 if (agentCoordinator.activeRuns.value.containsKey(event.conversationId)) {
                     awaitingRemovalIds.add(event.conversationId)
                 }
+                // 53 轮：填充会话内结束摘要（任何会话都记，不只当前会话——切回时立即有数据）。
+                // 红点条件 = 显式 error 或用户手动停止（stopRun 走 CancellationException
+                // 取消路径，error 恒为 null，只能靠 wasCancelled 区分）；
+                // 运行中时 combine 先读 live 快照，天然「只填不覆盖 RUNNING」
+                lastFinalBar[event.conversationId] = AgentStatusBarData(
+                    dot = if (event.error != null || event.wasCancelled) {
+                        StatusBarDot.ERROR
+                    } else {
+                        StatusBarDot.IDLE
+                    },
+                    planDone = event.planTasks.count { it.status == PlanTaskStatus.DONE },
+                    planTotal = event.planTasks.size,
+                    filesChanged = event.filesChanged,
+                    linesAdded = event.linesAdded,
+                    linesRemoved = event.linesRemoved,
+                    waitingAnswer = false,
+                )
                 if (event.triggerAutoTitle) {
                     generateAutoTitle(event.conversationId, event.userTextForTitle, event.titleSourceText)
                 }
