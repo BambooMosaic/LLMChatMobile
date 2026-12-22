@@ -345,7 +345,7 @@ interface AppStrings {
     val agentMaxIterationsHint: String
     /** 工具卡片运行态：第 N 轮。 */
     fun agentRoundLabel(round: Int): String
-    /** 工具卡片状态。 */
+    /** 工具卡片运行态文案（与卡片标题的工具名组合，如「正在调用 web_search…」）。 */
     val agentToolRunning: String
     val agentToolSuccess: String
     val agentToolFailed: String
@@ -364,6 +364,11 @@ interface AppStrings {
     // ===== 41 轮：智能体步骤时间线 =====
     /** 时间线折叠头：已执行 N 步。 */
     fun agentStepsHeader(count: Int): String
+    /**
+     * 52 轮：时间线折叠头运行计时（仅在流式期间显示，追加在折叠头同一行）。
+     * seconds < 60 显示秒；≥ 60 转为「分 + 秒」组合。例：45 →「已工作 45 秒」，95 →「已工作 1 分 35 秒」。
+     */
+    fun agentStepsElapsed(seconds: Int): String
     /** 时间线单步标签。 */
     val agentStepThinking: String
     val agentStepReport: String
@@ -813,7 +818,7 @@ private val ZhCN = object : AppStrings {
     override val agentMaxIterationsLabel = "单次任务最大迭代轮次"
     override val agentMaxIterationsHint = "每轮「调用模型 + 执行工具」算一轮，到达上限自动停止（防止循环消耗）"
     override fun agentRoundLabel(round: Int) = "第 $round 轮"
-    override val agentToolRunning = "执行中…"
+    override val agentToolRunning = "正在调用…"
     override val agentToolSuccess = "完成"
     override val agentToolFailed = "失败"
     override val agentToolArgs = "参数"
@@ -825,6 +830,11 @@ private val ZhCN = object : AppStrings {
     override val agentDisabledHint = "Agent 功能总开关已关闭：请到 设置 → 偏好设置 → 启用 Agent 打开后再使用智能体模式"
     // ===== 41 轮：智能体步骤时间线 =====
     override fun agentStepsHeader(count: Int) = "已执行 $count 步"
+    override fun agentStepsElapsed(seconds: Int): String {
+        val m = seconds / 60
+        val s = seconds % 60
+        return if (m > 0) "已工作 $m 分 $s 秒" else "已工作 $seconds 秒"
+    }
     override val agentStepThinking = "思考"
     override val agentStepReport = "汇报"
     // ===== 37 轮：模式弹窗双标签 + 智能体面板 / 工作区 =====
@@ -1219,7 +1229,7 @@ private val ZhTW = object : AppStrings {
     override val agentMaxIterationsLabel = "單次任務最大迭代輪次"
     override val agentMaxIterationsHint = "每輪「調用模型 + 執行工具」算一輪，到達上限自動停止（防止循環消耗）"
     override fun agentRoundLabel(round: Int) = "第 $round 輪"
-    override val agentToolRunning = "執行中…"
+    override val agentToolRunning = "正在調用…"
     override val agentToolSuccess = "完成"
     override val agentToolFailed = "失敗"
     override val agentToolArgs = "參數"
@@ -1231,6 +1241,11 @@ private val ZhTW = object : AppStrings {
     override val agentDisabledHint = "Agent 功能總開關已關閉：請到 設定 → 偏好設定 → 啟用 Agent 開啟後再使用智能體模式"
     // ===== 41 輪：智能體步驟時間線 =====
     override fun agentStepsHeader(count: Int) = "已執行 $count 步"
+    override fun agentStepsElapsed(seconds: Int): String {
+        val m = seconds / 60
+        val s = seconds % 60
+        return if (m > 0) "已工作 $m 分 $s 秒" else "已工作 $seconds 秒"
+    }
     override val agentStepThinking = "思考"
     override val agentStepReport = "匯報"
     // ===== 37 輪：模式彈窗雙標籤 + 智能體面板 / 工作區 =====
@@ -1625,7 +1640,7 @@ private val EnUS = object : AppStrings {
     override val agentMaxIterationsLabel = "Max iterations per task"
     override val agentMaxIterationsHint = "One \"model call + tool execution\" counts as one iteration; the task stops automatically at the limit (loop protection)"
     override fun agentRoundLabel(round: Int) = "Round $round"
-    override val agentToolRunning = "Running…"
+    override val agentToolRunning = "Calling…"
     override val agentToolSuccess = "Done"
     override val agentToolFailed = "Failed"
     override val agentToolArgs = "Args"
@@ -1637,6 +1652,11 @@ private val EnUS = object : AppStrings {
     override val agentDisabledHint = "The Agent master switch is off — enable it in Settings → Preferences → Enable Agent before using Agent mode"
     // ===== Round 41: agent steps timeline =====
     override fun agentStepsHeader(count: Int) = "$count steps executed"
+    override fun agentStepsElapsed(seconds: Int): String {
+        val m = seconds / 60
+        val s = seconds % 60
+        return if (m > 0) "elapsed ${m}m ${s}s" else "elapsed ${s}s"
+    }
     override val agentStepThinking = "Thinking"
     override val agentStepReport = "Report"
     // ===== Round 37: mode dialog tabs + agent panel / workspace =====

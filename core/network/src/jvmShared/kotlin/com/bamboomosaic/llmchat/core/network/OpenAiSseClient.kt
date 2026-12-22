@@ -54,6 +54,13 @@ sealed interface SseEvent {
     /** 联网搜索：一次搜索类工具调用完成，携带本次返回的网页结果条数。 */
     data class SearchCompleted(val pageCount: Int) : SseEvent
 
+    /**
+     * 52 轮：某个工具调用的名字首片已到达（参数 JSON 仍在流式生成中）——聚合期间原本完全静默，
+     * 此事件让 UI 在模型生成参数的长静默窗内就能显示「正在调用 name」。每个 buffer 只发一次，
+     * 名字与最终 ToolCallsReady 中对应调用的 name 一致。
+     */
+    data class ToolCallPending(val name: String) : SseEvent
+
     /** 37 轮（Agent 试点）：finish_reason=tool_calls——模型请求执行工具，携带拼装完成的全部调用。 */
     data class ToolCallsReady(val calls: List<AssembledToolCall>) : SseEvent
 
@@ -420,6 +427,13 @@ class OpenAiSseClient(
                                 val buf = toolCallBuffers.getOrPut(tc.index) { ToolCallBuffer() }
                                 tc.id?.takeIf { it.isNotBlank() && buf.id.isBlank() }?.let { buf.id = it }
                                 tc.function?.name?.takeIf { it.isNotBlank() && buf.name.isBlank() }?.let { buf.name = it }
+                                // 52 轮：名字首片到达立即发 ToolCallPending（只发一次）——模型逐片生成
+                                // 参数 JSON 的整个静默窗内 UI 也能显示「正在调用」；发送失败（下游已关）
+                                // 不中断聚合，后续 ToolCallsReady 仍照常尝试交付
+                                if (!buf.pendingNotified && buf.name.isNotBlank()) {
+                                    buf.pendingNotified = true
+                                    trySend(SseEvent.ToolCallPending(buf.name))
+                                }
                                 tc.function?.arguments?.let { buf.arguments.append(it) }
                             }
                         }
@@ -623,5 +637,8 @@ class OpenAiSseClient(
         var id: String = ""
         var name: String = ""
         val arguments = StringBuilder()
+
+        /** 52 轮：ToolCallPending 已发标记（每个 buffer 只发一次，防参数逐片到达期间重发）。 */
+        var pendingNotified = false
     }
 }

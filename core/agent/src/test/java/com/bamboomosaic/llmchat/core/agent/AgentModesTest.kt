@@ -73,6 +73,11 @@ class AgentModesTest {
         for (id in listOf(AgentModes.STANDARD, AgentModes.DEV, AgentModes.FILE, "user:x", "nope")) {
             assertEquals(25, AgentModes.adjustedIterations(25, id))
         }
+        // 52 轮：结果统一封顶 100（max 档 base=80 时 ×2=160 → 100；其余档超 100 同样封顶）
+        assertEquals(100, AgentModes.adjustedIterations(80, AgentModes.MAX))
+        assertEquals(100, AgentModes.adjustedIterations(100, AgentModes.MAX))
+        assertEquals(100, AgentModes.adjustedIterations(300, AgentModes.STANDARD))
+        assertEquals(100, AgentModes.adjustedIterations(300, AgentModes.ECON))
     }
 
     // ==================== modeName ====================

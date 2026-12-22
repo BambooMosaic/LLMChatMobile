@@ -86,6 +86,19 @@
   SshKnownHostsStore 被 R8 改名属预期（直接引用无反射），known_hosts/fingerprint 字符串常量存活；
   单测 127（+SshKnownHostsStoreTest）
 
+- 52 轮（12-21，换机重建后首轮，修复未发版并入 1.1.1）：**工具调用即时显示**——根因是 SSE 层
+  聚合 tool_calls 参数 JSON 全程静默（引擎 ToolStarted→协调器→UI「执行中」链路本就齐全，缺口
+  在底层）：新增 `SseEvent.ToolCallPending(name)`（每 buffer 名字首片到达只发一次）→
+  `AgentEvent.ToolCallPending` 透传 → 协调器用 `pending-` 前缀临时 id 插占位卡（同名+空白参数+前缀
+  匹配替换，防同名并行调用双卡），`agentToolRunning` 三语改「正在调用…」；ChatRepositoryImpl 两处
+  穷尽 when 补忽略；**折叠行「已工作 N 秒」**——`LiveAgentRun.startedAtElapsedMillis`（elapsedRealtime
+  锚点，协调器应用级存活）→ UiMessage.runStartedAtElapsed → UI 按 `remember(anchor)` 换算，
+  切会话/切后台/重建组合均不清零；**默认轮次 25→100**（AgentRunParams/AppSettings/SettingsStore
+  三处默认 + `AgentModes.adjustedIterations` 统一 `.coerceAtMost(100)`——发现并堵住最大档 ×2
+  无封顶的暗坑，注释「上限仍 100」与实际不符已修正）；AgentToolCallCard 参数区块补 isNotBlank
+  守卫（pending 占位卡不渲染空参数区）；单测仍 127（改默认值断言 + 新增 4 条封顶断言）；
+  真机验证通过（GLM 连续 4 次长推理为模型行为非回归）
+
 ## 发布约定
 - 移动端：tag=裸版本号；资产 LLMChat_<版本>_android_release.apk
   + LLMChat_<版本>_source.zip（git archive --prefix=LLMChatMobile-<tag>/ 后剔除 screenshots/，
@@ -133,8 +146,22 @@
   （对照 D 盘备份 AVD配置/ 正常值 gpu host 可发现）；②崩报对话框开着时进程不退，锁文件清不掉——
   先 taskkill qemu-system-x86_64/emulator 再删 .android/avd/<avd>.avd/ 下
   hardware-qemu.ini.lock/ multiinstance.lock；③同一台机当天上午 gpu host 还能起、下午挂死，诱因未查明。
+- 52 轮（12-21 换机重建实测）：**工作区已迁至 `X:\workspace\workspace1`**（旧 C 盘路径已亡）；换机
+  备份全体存活于 **`X:\全部备份\LLMChat备份_20261214\`**（keystore 三件套 / AVD ini / 环境重建清单.md，
+  原 D 盘另存 D_2.zip.001~006 分卷）；**新机模拟器必须装 AEHD 提权驱动**（sdkmanager 渠道无此包，
+  从 google/android-emulator-hypervisor-driver GitHub release 装，BIOS SVM 需开），启动仍用
+  swiftshader_indirect；Java 21 在 `Z:\software\Java`（JAVA_HOME 已配）；手机无线 adb 换机后须
+  重新配对（12-21 已配好，`adb connect <ip>:<port>` 直连）；**`X:\workspace\deepseekAPI.txt` 是已删
+  旧 key（尾号 9ba6）恒 401，勿再用于 e2e**；换盘后 Gradle 配置缓存残留旧盘符会报 "different
+  roots"——`--stop` + 删项目 `.gradle` 即愈；非管理员 shell 里 winget/MSI 静默安装会因 UAC 静默
+  失败（EXITCODE≠0 无提示），装前先跟用户说一声点「是」。
 
-## 下一轮计划（用户指定）
-- 51 轮收口、**1.1.0 正式版已发布**（vc54）；52 轮起：**优化 + 修 BUG 专项**继续（桌面端 beta0.2
-  对齐 snapshot.11 修复线；exec_termux/exec_ssh 真机实测；看守任务周期化；
-  横屏+键盘布局根治低优先——用户确认平板多为窗口式键盘；1.1.0 用户反馈跟踪与修缮）
+## 下一轮计划（用户指定，12-21 规划）
+- **1.1.1**：智能体运行状态栏——任务清单进度（规划中引入 plan/todo 类工具让模型结构化输出）、
+  文件变更统计（+N −M）、轮次与正在调用工具、运行秒数（计时锚点 52 轮已备好）
+- **1.1.2**：有头浏览器——应用内可见 WebView，agent 实时操作给用户看 + 用户可直接试运行产出页面
+  （browser_read 无头链路改造为有头/无头共用控制器）
+- **Desktop beta0.2**：对齐移动端 1.1 最后小版本（52 轮修复随线并入）
+- **1.2.0**：本地部署 LLM + 本地 TTS——优先套现成框架（MediaPipe LLM Inference / llama.cpp 系、
+  Piper / Sherpa-ONNX 系），云端与本地引擎并存，离线免费可用
+- 顺带：exec_termux/exec_ssh 真机实测、看守任务周期化、横屏+键盘低优先、1.1.0 反馈跟踪

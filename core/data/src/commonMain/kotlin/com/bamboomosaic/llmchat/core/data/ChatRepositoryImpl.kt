@@ -77,7 +77,9 @@ class ChatRepositoryImpl(
                     // 思考内容通过回调单独送出，不混进正文流
                     is SseEvent.Reasoning -> onReasoning(event.chunk)
                     // 37 轮：普通聊天路径不使用工具调用与结束原因事件（Agent 引擎自行消费）
+                    // 52 轮：ToolCallPending 同为 Agent 专属事件，普通聊天路径忽略
                     is SseEvent.ToolCallsReady -> Unit
+                    is SseEvent.ToolCallPending -> Unit
                     is SseEvent.Finished -> Unit
                 }
             },
@@ -137,8 +139,9 @@ class ChatRepositoryImpl(
                     ),
                 )
                 is SseEvent.Reasoning -> Unit
-                // 37 轮：搜索代理不使用工具调用事件
+                // 37 轮：搜索代理不使用工具调用事件（52 轮：ToolCallPending 同样忽略）
                 is SseEvent.ToolCallsReady -> Unit
+                is SseEvent.ToolCallPending -> Unit
                 is SseEvent.Finished -> Unit
             }
         }

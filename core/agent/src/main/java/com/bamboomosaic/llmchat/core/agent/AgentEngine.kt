@@ -142,6 +142,8 @@ class AgentEngine @Inject constructor(
                                 emit(AgentEvent.ReasoningDelta(event.chunk))
                             }
                             is SseEvent.ToolCallsReady -> roundCalls = event.calls
+                            // 52 轮：工具名首片到达即透传（参数生成静默期 UI 先显示「正在调用」占位卡片）
+                            is SseEvent.ToolCallPending -> emit(AgentEvent.ToolCallPending(event.name))
                             is SseEvent.Finished -> roundFinishReason = event.reason
                             is SseEvent.Usage -> {
                                 roundPrompt += event.promptTokens

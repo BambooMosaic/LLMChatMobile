@@ -140,7 +140,7 @@ class SettingsStore(
             ttsVoiceGlm = prefs[ttsVoiceGlmKey]?.takeIf { it.isNotBlank() } ?: "tongtong",
             // 37 轮：Agent 试点（默认关；迭代轮次钳制 1~100）
             agentEnabled = prefs[agentEnabledKey] ?: false,
-            agentMaxIterations = (prefs[agentMaxIterationsKey] ?: 25).coerceIn(1, 100),
+            agentMaxIterations = (prefs[agentMaxIterationsKey] ?: 100).coerceIn(1, 100),
         )
     }
 

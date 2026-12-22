@@ -63,8 +63,8 @@ data class AgentRunParams(
     val maxTokens: Int? = null,
     val temperature: Float? = null,
     val topP: Float? = null,
-    /** 最大迭代轮次（一次"调模型 → 执行工具"算一轮）。 */
-    val maxIterations: Int = 25,
+    /** 最大迭代轮次（一次"调模型 → 执行工具"算一轮）；52 轮起默认 100（与设置层上限一致）。 */
+    val maxIterations: Int = 100,
     /** 整个任务累计 token 预算（prompt + completion），超出自动停止。50 轮：默认 500k → 5M（实际预算由模式 AgentModes.budgetFor 决定，VM 显式传入）。 */
     val tokenBudget: Long = 5_000_000,
     /** 工作区根目录（文件工具边界）；null = 未绑定。 */
@@ -96,6 +96,13 @@ sealed interface AgentEvent {
     data class TextDelta(val chunk: String) : AgentEvent
 
     data class ReasoningDelta(val chunk: String) : AgentEvent
+
+    /**
+     * 52 轮：模型已开始请求某个工具调用（工具名已解析、参数 JSON 仍在流式生成中）——
+     * 先于 [ToolStarted] 到达，UI 据此立即显示「正在调用」占位卡片；
+     * [ToolStarted] 携带正式 ToolCallInfo（含完整参数与服务端 id）随后到达。
+     */
+    data class ToolCallPending(val toolName: String) : AgentEvent
 
     /** 工具开始执行（call.success == null，卡片转"执行中"态）。 */
     data class ToolStarted(val call: ToolCallInfo) : AgentEvent

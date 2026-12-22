@@ -1,5 +1,6 @@
 package com.bamboomosaic.llmchat.feature.chat
 
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -60,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -1792,7 +1794,7 @@ private fun ReasoningSection(
 
 /**
  * 37 轮：Agent 工具调用卡片——折叠态一行（▸ 工具名 + 状态），展开显示参数与结果。
- * [running] = 流式中且该调用尚未回填结果（「执行中…」态）。
+ * [running] = 流式中且该调用尚未回填结果（「正在调用…」态）。
  */
 @Composable
 private fun AgentToolCallCard(call: com.bamboomosaic.llmchat.core.domain.ToolCallInfo, running: Boolean) {
@@ -1846,20 +1848,23 @@ private fun AgentToolCallCard(call: com.bamboomosaic.llmchat.core.domain.ToolCal
                 }
             }
             if (expanded) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = s.agentToolArgs,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = runCatching {
-                        org.json.JSONObject(call.argumentsJson).toString(2)
-                    }.getOrDefault(call.argumentsJson),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(6.dp))
+                // 52 轮：参数区块仅在 argumentsJson 非空白时渲染（pending 占位卡片参数尚未生成，不显示空区块）
+                if (call.argumentsJson.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = s.agentToolArgs,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = runCatching {
+                            org.json.JSONObject(call.argumentsJson).toString(2)
+                        }.getOrDefault(call.argumentsJson),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                }
                 Text(
                     text = s.agentToolResult,
                     style = MaterialTheme.typography.labelSmall,
@@ -1920,6 +1925,28 @@ private fun AgentStepsTimeline(message: UiMessage) {
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
             )
+            // 52 轮：流式期间折叠头同一行追加「已工作 N 秒」运行计时。计时锚点为协调器的运行
+            // 起始时刻（runStartedAtElapsed），UI 只按锚点换算——切会话/切后台导致本 Composable
+            // 离开组合再回来时，秒数从真实已过时长继续，不会清零重计。仅流式消息显示
+            if (message.isStreaming) {
+                val anchor = message.runStartedAtElapsed
+                if (anchor != null) {
+                    var elapsedSeconds by remember(anchor) {
+                        mutableIntStateOf(((SystemClock.elapsedRealtime() - anchor) / 1000).toInt().coerceAtLeast(0))
+                    }
+                    LaunchedEffect(anchor) {
+                        while (true) {
+                            delay(1000)
+                            elapsedSeconds = ((SystemClock.elapsedRealtime() - anchor) / 1000).toInt().coerceAtLeast(0)
+                        }
+                    }
+                    Text(
+                        text = " · " + s.agentStepsElapsed(elapsedSeconds),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
         }
         if (expanded) {
             Spacer(Modifier.height(4.dp))

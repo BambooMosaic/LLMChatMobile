@@ -113,12 +113,12 @@ object AgentModes {
 
     /**
      * 按模式调整迭代轮次：max → base×2（发挥上限）；econ → max(3, base/2)（省轮次但保底 3 轮）；
-     * 其余模式不调整。
+     * 其余模式不调整。结果统一封顶 100（与全局设置上限一致；base 已在设置层钳制 1~100）。
      */
     fun adjustedIterations(base: Int, modeId: String): Int = when (modeId) {
-        MAX -> base * 2
-        ECON -> maxOf(3, base / 2)
-        else -> base
+        MAX -> (base * 2).coerceAtMost(100)
+        ECON -> maxOf(3, base / 2).coerceAtMost(100)
+        else -> base.coerceAtMost(100)
     }
 
     /**

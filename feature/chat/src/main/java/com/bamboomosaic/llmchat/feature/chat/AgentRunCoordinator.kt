@@ -58,6 +58,12 @@ data class LiveAgentRun(
     val statusSummary: String,
     /** 45 轮：当前挂起等待用户回答的提问；null = 无。 */
     val pendingQuestion: PendingUserQuestion? = null,
+    /**
+     * 52 轮：本次运行起始时刻（SystemClock.elapsedRealtime 毫秒）——折叠行「已工作 N 秒」
+     * 的换算锚点。用 elapsedRealtime 保证单调（不受系统时间校准影响）；协调器应用级存活，
+     * 切会话/切后台/锁屏后计时不清零。
+     */
+    val startedAtElapsedMillis: Long = 0L,
 )
 
 data class AgentRunCompletion(
@@ -204,6 +210,7 @@ class AgentRunCoordinator @Inject constructor(
                 completionTokens = 0L,
                 statusSummary = "准备中...",
                 pendingQuestion = null,
+                startedAtElapsedMillis = android.os.SystemClock.elapsedRealtime(),
             ))
         }
         AgentForegroundService.startOrUpdate(appContext, "准备中...", _activeRuns.value.size)
@@ -212,6 +219,8 @@ class AgentRunCoordinator @Inject constructor(
         currentJob = scope.launch(start = CoroutineStart.LAZY) {
             var text = ""
             var reasoning = ""
+            // 52 轮：运行起始锚点（与 startRun 初始写入的取值口径一致），随每次快照发布给 UI
+            val startedAtElapsed = android.os.SystemClock.elapsedRealtime()
             val calls = mutableListOf<ToolCallInfo>()
             var round = 0
             var note: String? = null
@@ -270,6 +279,7 @@ class AgentRunCoordinator @Inject constructor(
                     completionTokens = completionTokens,
                     statusSummary = statusSummary,
                     pendingQuestion = pendingQuestion,
+                    startedAtElapsedMillis = startedAtElapsed,
                 )
                 _activeRuns.update { map ->
                     if (jobs[conversationId] === currentJob) map + (conversationId to snapshot) else map
@@ -351,9 +361,43 @@ class AgentRunCoordinator @Inject constructor(
                             curReasoning.append(event.chunk)
                             publishLive(force = false)
                         }
+                        is AgentEvent.ToolCallPending -> {
+                            // 52 轮：工具名首片到达（参数 JSON 仍在生成中）——先用临时 id 插入占位卡片，
+                            // 时间线立即出现「正在调用」态（running 分支因 success==null 自然命中）；
+                            // ToolStarted 到达时按前缀+同名匹配替换为正式 id（防双卡片）。
+                            // 同名 pending 已存在（同 attempt 不重复发；上一次 attempt 断流重试后
+                            // 同名工具再次开始生成）不重复加卡片；最终未产生 ToolCallsReady 的残留
+                            // 与既有 ToolStarted 后中断的行为一致，不做特殊清理
+                            val hasSamePending = calls.any {
+                                it.name == event.toolName && it.success == null &&
+                                    it.argumentsJson.isBlank() && it.id.startsWith(PENDING_TOOL_ID_PREFIX)
+                            }
+                            if (!hasSamePending) {
+                                val pendingId = PENDING_TOOL_ID_PREFIX + java.util.UUID.randomUUID()
+                                calls += ToolCallInfo(id = pendingId, name = event.toolName, argumentsJson = "")
+                                roundCallIds += pendingId
+                            }
+                            statusSummary = "第 $round 轮 · 正在调用 ${event.toolName}"
+                            publishLive(force = true)
+                            refreshNotification(statusSummary)
+                        }
                         is AgentEvent.ToolStarted -> {
-                            val idx = calls.indexOfFirst { it.id == event.call.id }
-                            if (idx >= 0) calls[idx] = event.call else calls += event.call
+                            // 52 轮：pending 占位替换优先——存在「同名 + 未执行 + 参数为空」的临时条目
+                            // 时视为同一次调用的占位（ToolCallPending 先行发出），用正式 id 原位替换
+                            // （roundCallIds 同步替换），保证时间线上同一次调用只出现一张卡片
+                            val pendingIdx = calls.indexOfFirst {
+                                it.name == event.call.name && it.success == null &&
+                                    it.argumentsJson.isBlank() && it.id.startsWith(PENDING_TOOL_ID_PREFIX)
+                            }
+                            if (pendingIdx >= 0) {
+                                val replaced = calls[pendingIdx]
+                                calls[pendingIdx] = event.call
+                                val rid = roundCallIds.indexOf(replaced.id)
+                                if (rid >= 0) roundCallIds[rid] = event.call.id
+                            } else {
+                                val idx = calls.indexOfFirst { it.id == event.call.id }
+                                if (idx >= 0) calls[idx] = event.call else calls += event.call
+                            }
                             if (roundCallIds.none { it == event.call.id }) roundCallIds += event.call.id
                             statusSummary = "第 $round 轮 · 执行 ${event.call.name}"
                             publishLive(force = true)
@@ -582,5 +626,8 @@ class AgentRunCoordinator @Inject constructor(
         private const val MAX_TITLE_LENGTH = 24
         private const val LIVE_UPDATE_INTERVAL_MS = 80L
         private const val NOTIF_UPDATE_INTERVAL_MS = 800L
+
+        /** 52 轮：ToolCallPending 占位卡片的临时 id 前缀（ToolStarted 按前缀+同名匹配替换）。 */
+        private const val PENDING_TOOL_ID_PREFIX = "pending-"
     }
 }

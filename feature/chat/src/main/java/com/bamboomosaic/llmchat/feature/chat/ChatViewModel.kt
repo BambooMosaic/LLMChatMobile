@@ -66,6 +66,11 @@ data class UiMessage(
     val images: List<String> = emptyList(),
     /** 联网搜索到的网页累计数。null = 本轮未开启搜索；0 = 已发起尚未有结果。 */
     val searchPages: Int? = null,
+    /**
+     * 52 轮：智能体运行起始锚点（SystemClock.elapsedRealtime 毫秒）——折叠行「已工作 N 秒」
+     * 按锚点换算，切会话/切后台后回到本消息时从真实已过时长继续。仅流式中的智能体消息非空。
+     */
+    val runStartedAtElapsed: Long? = null,
     /** 消息数据库 id（0 = 尚未持久化，如正在流式生成的消息）。 */
     val dbId: Long = 0,
     /** 版本号：同一用户提问下的第 N 版 AI 回复。 */
@@ -298,6 +303,7 @@ class ChatViewModel @Inject constructor(
         agentNote = agentNote,
         agentRound = round,
         steps = steps,
+        runStartedAtElapsed = startedAtElapsedMillis,
     )
 
     /**
@@ -1011,6 +1017,7 @@ class ChatViewModel @Inject constructor(
                             agentRound = live.round,
                             agentNote = live.agentNote,
                             steps = live.steps,
+                            runStartedAtElapsed = live.startedAtElapsedMillis,
                             isStreaming = true,
                         )
                     } else {
@@ -1732,7 +1739,7 @@ class ChatViewModel @Inject constructor(
                         maxTokens = agentMaxTokens,
                         temperature = bundle.temperature,
                         topP = bundle.topP,
-                        // 47 轮：模式档位调整轮次（如节能档降轮次），上限仍 100
+                        // 47 轮：模式档位调整轮次（最大档 ×2、节能档减半保底 3），adjustedIterations 统一封顶 100
                         maxIterations = com.bamboomosaic.llmchat.core.agent.skill.AgentModes.adjustedIterations(
                             currentSettings.agentMaxIterations, agentModeId,
                         ),
