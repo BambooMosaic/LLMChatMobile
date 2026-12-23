@@ -547,6 +547,21 @@ interface AppStrings {
     /** 删除自定义模式回执 toast。 */
     val userAgentModeDeleted: String
 
+    // ===== 56 轮：思考强度 / 思考方式 =====
+    /** 模型菜单底部「思考强度」子菜单入口（后缀拼当前档位值）。 */
+    val agentThinkingEffortMenu: String
+    /** 思考强度五档：跟随默认（null）/ 关闭 / 低 / 中 / 高。 */
+    val effortDefault: String
+    val effortOff: String
+    val effortLow: String
+    val effortMedium: String
+    val effortHigh: String
+    /** 模式编辑器智能体面板「思考方式」输入框标签与占位提示。 */
+    val modeThinkingStyleLabel: String
+    val modeThinkingStyleHint: String
+    /** 模式编辑器智能体面板「思考强度」下拉行标签。 */
+    val modeThinkingEffortLabel: String
+
     // ===== 48 轮：技能管理 / 模式管理三级页（智能体设置内，删除 + 导出）=====
     /** 「技能管理」入口与三级页标题。 */
     val skillManageTitle: String
@@ -1006,6 +1021,18 @@ private val ZhCN = object : AppStrings {
     override val agentModeLockedHint = "已开始对话，模式不可更改"
     override val userAgentModeDeleted = "已删除自定义模式"
 
+    // ===== 56 轮：思考强度 / 思考方式 =====
+    override val agentThinkingEffortMenu = "思考强度"
+    override val effortDefault = "跟随默认"
+    override val effortOff = "关闭"
+    override val effortLow = "低"
+    override val effortMedium = "中"
+    override val effortHigh = "高"
+    override val modeThinkingStyleLabel = "思考方式"
+    override val modeThinkingStyleHint =
+        "注入给模型的思考偏好提示，如：简短思考直接行动，不要在思考里写完整代码"
+    override val modeThinkingEffortLabel = "思考强度"
+
     // ===== 48 轮：技能管理 / 模式管理三级页 =====
     override val skillManageTitle = "技能管理"
     override val skillManageEntryHint = "已保存技能的删除与导出（SKILL.md）"
@@ -1438,6 +1465,18 @@ private val ZhTW = object : AppStrings {
         "標準/開發/檔案/最大/節能為內建模式；自訂模式由智能體經 save_agent_mode 建立，可在此刪除"
     override val agentModeLockedHint = "已開始對話，模式不可更改"
     override val userAgentModeDeleted = "已刪除自訂模式"
+
+    // ===== 56 輪：思考強度 / 思考方式 =====
+    override val agentThinkingEffortMenu = "思考強度"
+    override val effortDefault = "跟隨預設"
+    override val effortOff = "關閉"
+    override val effortLow = "低"
+    override val effortMedium = "中"
+    override val effortHigh = "高"
+    override val modeThinkingStyleLabel = "思考方式"
+    override val modeThinkingStyleHint =
+        "注入給模型的思考偏好提示，如：簡短思考直接行動，不要在思考裡寫完整程式碼"
+    override val modeThinkingEffortLabel = "思考強度"
 
     // ===== 48 輪：技能管理 / 模式管理三級頁 =====
     override val skillManageTitle = "技能管理"
@@ -1873,6 +1912,18 @@ private val EnUS = object : AppStrings {
         "Standard/Dev/File/Max/Eco are built-in modes; custom modes are created by the agent via save_agent_mode and can be deleted here"
     override val agentModeLockedHint = "Mode cannot be changed after conversation starts"
     override val userAgentModeDeleted = "Custom mode deleted"
+
+    // ===== Round 56: thinking effort / thinking style =====
+    override val agentThinkingEffortMenu = "Thinking effort"
+    override val effortDefault = "Follow default"
+    override val effortOff = "Off"
+    override val effortLow = "Low"
+    override val effortMedium = "Medium"
+    override val effortHigh = "High"
+    override val modeThinkingStyleLabel = "Thinking style"
+    override val modeThinkingStyleHint =
+        "Prompt hint for how the model should reason, e.g. keep reasoning short and act directly"
+    override val modeThinkingEffortLabel = "Thinking effort"
 
     // ===== Round 48: skill / mode management sub-pages =====
     override val skillManageTitle = "Skill management"

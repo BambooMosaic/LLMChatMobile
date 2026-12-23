@@ -51,6 +51,8 @@ class ChatRepositoryImpl(
                 model = effectiveModel,
                 messages = messages,
                 thinkingEnabled = thinkingEnabled,
+                // 56 轮：API 思考强度（当前配置级；null = 旧行为不发思考参数）
+                thinkingEffort = config?.thinkingEffort,
                 maxTokens = maxTokens,
                 searchEnabled = searchEnabled,
                 temperature = temperature,

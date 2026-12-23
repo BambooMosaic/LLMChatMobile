@@ -237,6 +237,9 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     // 47 轮：智能体模式（当前会话生效 id）+ 用户自定义模式列表（模式弹窗选择器 / 设置页模式管理）
     val agentMode by viewModel.agentMode.collectAsState()
     val userAgentModes by viewModel.userAgentModes.collectAsState()
+    // 56 轮：思考方式/强度当前生效值（模式弹窗初值回显）
+    val agentThinkingStyle by viewModel.agentThinkingStyle.collectAsState()
+    val agentThinkingEffort by viewModel.agentThinkingEffort.collectAsState()
     // 45 轮：智能体 ask_user 待回答提问（coordinator 挂起时写入；combine 保证仅当前会话显示）
     val pendingAgentQuestion by viewModel.pendingAgentQuestion.collectAsState()
     // 48 轮 BUG-1：发送 / 重新生成 / 编辑重发后的滚底信号（tick 递增触发一次强制滚底）
@@ -1093,6 +1096,9 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                 modelConfigs = apiConfigs,
                 onSelectModel = viewModel::selectConfig,
                 onOpenApiSettings = { showSettings = true },
+                // 56 轮：思考强度（API 级设置）——模型菜单子菜单选择并写回当前配置
+                thinkingEffort = currentConfig?.thinkingEffort,
+                onSelectThinkingEffort = viewModel::setConfigThinkingEffort,
                 // 正式会话读库；临时会话读内存草稿
                 modeName = com.bamboomosaic.llmchat.core.domain.ChatModes.find(
                     effectiveModeId, settings.language,
@@ -1308,6 +1314,10 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             agentMode = agentMode,
             userAgentModes = userAgentModes,
             onSetAgentMode = viewModel::setAgentMode,
+            // 56 轮：思考方式/强度（会话级+全局双写，确认时提交）
+            initialThinkingStyle = agentThinkingStyle,
+            initialThinkingEffort = agentThinkingEffort,
+            onSetAgentThinking = viewModel::setAgentThinking,
             // 40 轮：技能超级菜单（多选 + 导入 + 删除）
             agentSkillsAll = skillSelection.all,
             agentSelectedIds = skillSelection.selectedIds,
@@ -1366,6 +1376,10 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             agentMode = agentMode,
             userAgentModes = userAgentModes,
             onSetAgentMode = viewModel::setAgentMode,
+            // 56 轮：思考方式/强度（会话级+全局双写，确认时提交）
+            initialThinkingStyle = agentThinkingStyle,
+            initialThinkingEffort = agentThinkingEffort,
+            onSetAgentThinking = viewModel::setAgentThinking,
             // 40 轮：技能超级菜单（多选 + 导入 + 删除）
             agentSkillsAll = skillSelection.all,
             agentSelectedIds = skillSelection.selectedIds,

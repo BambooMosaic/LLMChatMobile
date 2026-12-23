@@ -18,6 +18,11 @@ data class ApiConfig(
     val maxContextTokens: Int? = null,
     /** 该配置独立的最大输出长度；null = 用全局默认（API 高级选项）。 */
     val maxOutputTokens: Int? = null,
+    /**
+     * 56 轮：API 思考强度——null=跟随默认不发参数；off/low/medium/high。
+     * 部分供应商/模型不支持显式思考参数时可能报错，此时设回 null。
+     */
+    val thinkingEffort: String? = null,
 )
 
 /** 多套 API 配置的持久化仓储，ViewModel 只注入此接口。 */

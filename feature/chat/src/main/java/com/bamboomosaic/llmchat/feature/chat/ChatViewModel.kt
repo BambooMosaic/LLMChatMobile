@@ -744,6 +744,35 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    // ===== 56 轮：思考方式 / 思考强度（会话级 + 全局双写；发送时注入）=====
+
+    /**
+     * 56 轮：当前会话生效的思考方式提示（会话键非空优先，否则全局默认；空 = 不注入）。
+     * 仓库读函数已内置「会话优先回退全局」解析，切会话/改设置随流自动重算。
+     */
+    val agentThinkingStyle: StateFlow<String> = _currentConversationId
+        .flatMapLatest { settingsRepository.observeAgentThinkingStyle(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
+
+    /**
+     * 56 轮：当前会话生效的思考强度档位（会话键非空优先，否则全局默认；空 = 跟随默认）。
+     * 发送时优先于 API 配置的 thinkingEffort（见 startAgentRun 组装链）。
+     */
+    val agentThinkingEffort: StateFlow<String> = _currentConversationId
+        .flatMapLatest { settingsRepository.observeAgentThinkingEffort(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
+
+    /**
+     * 56 轮：设置思考方式/强度——仓库写函数一次调用双写「全局默认 + 会话级覆盖」（"" = 清除/跟随默认）。
+     * 模式弹窗智能体面板确认时调用；内置/自定义模式一律可设（存设置键，非 UserAgentMode 本体）。
+     */
+    fun setAgentThinking(style: String, effort: String) {
+        viewModelScope.launch {
+            settingsRepository.setAgentThinkingStyle(style, _currentConversationId.value)
+            settingsRepository.setAgentThinkingEffort(effort, _currentConversationId.value)
+        }
+    }
+
     /** 删除一个用户自定义模式（智能体设置页「模式管理」删除按钮）；同时清理指向它的默认/会话绑定。 */
     fun deleteUserAgentMode(id: String) {
         viewModelScope.launch {
@@ -770,6 +799,14 @@ class ChatViewModel @Inject constructor(
         val userModes = runCatching { settingsRepository.observeUserAgentModes().first() }.getOrDefault(emptyList())
         return if (userModes.any { "user:${it.id}" == resolved }) resolved else "standard"
     }
+
+    /** 56 轮：一次性解析思考方式提示（仓库读函数已做会话优先回退全局；空 = 不注入；后台发送直接读流保证新鲜）。 */
+    private suspend fun resolveAgentThinkingStyle(conversationId: String): String =
+        runCatching { settingsRepository.observeAgentThinkingStyle(conversationId).first() }.getOrDefault("")
+
+    /** 56 轮：一次性解析思考强度档位（同上；空 = 跟随 API 配置默认）。 */
+    private suspend fun resolveAgentThinkingEffort(conversationId: String): String =
+        runCatching { settingsRepository.observeAgentThinkingEffort(conversationId).first() }.getOrDefault("")
 
     /**
      * 模式弹窗/选择弹窗的工作区 UI 快照（列表 + 当前选中）。
@@ -1960,6 +1997,16 @@ class ChatViewModel @Inject constructor(
                 val modeWorkStyle = com.bamboomosaic.llmchat.core.agent.skill.AgentModes.workStyleLineFor(
                     agentModeId, userModes,
                 )
+                // 56 轮：思考方式提示行（会话/全局设置非空才注入；拼接在模式提示词与工作节奏行之后）
+                val thinkingStyle = resolveAgentThinkingStyle(conversationId)
+                val thinkingStyleLine = if (thinkingStyle.isNotBlank()) {
+                    "\n\n[思考偏好] " + thinkingStyle.trim()
+                } else {
+                    ""
+                }
+                // 56 轮：思考强度解析（模式/会话设置优先于 API 配置；null = 引擎跟随服务端默认）
+                val agentThinkingEffortResolved = resolveAgentThinkingEffort(conversationId)
+                    .takeIf { it.isNotBlank() } ?: cfg?.thinkingEffort
                 val mergedAllowed: Set<String>? = when {
                     modeAllowed != null && allowedTools != null -> modeAllowed intersect allowedTools
                     modeAllowed != null -> modeAllowed
@@ -2005,10 +2052,13 @@ class ChatViewModel @Inject constructor(
                         // 50 轮：技能白名单与模式级白名单已合并（modeAllowed ∩ 技能并集，任一 null = 该边不限制）
                         allowedTools = mergedAllowed,
                         // 47 轮：智能体模式提示词（内置模式或用户 DIY 模式，空串 = 标准）；
-                        // 50 轮：拼接模式工作节奏提示行（one_shot/incremental；空串无影响）
+                        // 50 轮：拼接模式工作节奏提示行（one_shot/incremental；空串无影响）；
+                        // 56 轮：拼接思考偏好提示行（非空才注入）
                         agentModePrompt = com.bamboomosaic.llmchat.core.agent.skill.AgentModes.promptFor(
                             agentModeId, userModes,
-                        ) + modeWorkStyle,
+                        ) + modeWorkStyle + thinkingStyleLine,
+                        // 56 轮：思考强度（会话/模式设置 > API 配置；null = 跟随默认）
+                        thinkingEffort = agentThinkingEffortResolved,
                         // 50 轮：模式级 read_file 结果回传上限（null = 引擎默认 10 万）
                         readResultCap = modeReadCap,
                         // 45 轮：SSH 主机表（exec_ssh 别名查表；读出即明文）
@@ -3040,6 +3090,16 @@ class ChatViewModel @Inject constructor(
 
     fun saveConfig(config: ApiConfig) {
         viewModelScope.launch { configRepository.save(config) }
+    }
+
+    /**
+     * 56 轮：设置当前 API 配置的思考强度（模型菜单子菜单选择；null = 跟随默认）。
+     * 传 apiKey = "" 安全：ConfigRepositoryImpl.save 对已有配置（id != 0）空 Key
+     * 不覆盖已存密文（34 轮守卫，原密文回填后再 update）。
+     */
+    fun setConfigThinkingEffort(effort: String?) {
+        val cfg = currentConfig.value ?: return
+        viewModelScope.launch { configRepository.save(cfg.copy(thinkingEffort = effort, apiKey = "")) }
     }
 
     fun deleteConfig(id: Long) {

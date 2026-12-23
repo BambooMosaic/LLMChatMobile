@@ -127,6 +127,8 @@ class AgentEngine @Inject constructor(
                         model = params.model,
                         messages = working,
                         thinkingEnabled = params.thinkingEnabled,
+                        // 56 轮：API 思考强度覆盖（非 null 时接管 thinking/reasoning_effort 构造）
+                        thinkingEffort = params.thinkingEffort,
                         maxTokens = params.maxTokens,
                         temperature = params.temperature,
                         topP = params.topP,

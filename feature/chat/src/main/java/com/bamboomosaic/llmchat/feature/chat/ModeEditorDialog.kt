@@ -95,6 +95,13 @@ fun ModeEditorDialog(
     userAgentModes: List<com.bamboomosaic.llmchat.core.domain.UserAgentMode> = emptyList(),
     /** 选择智能体模式（绑定当前会话 + 设为全局默认）。 */
     onSetAgentMode: (String) -> Unit = {},
+    // ===== 56 轮：思考方式 / 思考强度（会话级 + 全局双写，确认时提交）=====
+    /** 当前生效的思考方式提示初值（空 = 不注入）。 */
+    initialThinkingStyle: String = "",
+    /** 当前生效的思考强度档位初值（"" = 跟随默认；"off"/"low"/"medium"/"high"）。 */
+    initialThinkingEffort: String = "",
+    /** 提交思考方式/强度（VM 双写会话级 + 全局设置；非 UserAgentMode 本体）。 */
+    onSetAgentThinking: (style: String, effort: String) -> Unit = { _, _ -> },
     // ===== 40 轮：技能二级菜单（勾选即时持久化：绑会话 + 全局默认）=====
     /** 全部可选技能（内置 + 导入合并条目，label/description 已按界面语言取好）。 */
     agentSkillsAll: List<ChatViewModel.SkillEntry> = emptyList(),
@@ -119,6 +126,10 @@ fun ModeEditorDialog(
     var dropdownOpen by remember { mutableStateOf(false) }
     // 37 轮：顶部 对话 / 智能体 标签——智能体是独立模式（modeId=agent），不走对话模式列表
     var agentTab by remember { mutableStateOf(initialAgentTab) }
+    // ===== 56 轮：思考方式 / 思考强度（智能体面板字段；确认时经 onSetAgentThinking 提交）=====
+    var thinkingStyle by remember { mutableStateOf(initialThinkingStyle) }
+    var thinkingEffortSel by remember { mutableStateOf(initialThinkingEffort) }
+    var thinkingEffortDropdown by remember { mutableStateOf(false) }
     // 42 轮：技能子页面开关（设置窗口二级导航风格——技能行点进去，← 返回）
     var agentSkillPage by remember { mutableStateOf(false) }
     // 45 轮（snapshot.8）：定时任务排程弹窗状态（入口在智能体面板「定时任务」行）
@@ -579,6 +590,87 @@ fun ModeEditorDialog(
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
+        // ===== 56 轮：思考方式（多行输入，确认时经 onSetAgentThinking 提交；内置/自定义模式一律可设）=====
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = thinkingStyle,
+            onValueChange = { thinkingStyle = it },
+            label = { Text(s.modeThinkingStyleLabel) },
+            placeholder = { Text(s.modeThinkingStyleHint) },
+            minLines = 2,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        // ===== 56 轮：思考强度五档下拉（照智能体模式选择下拉的触发框+RadioButton 写法；"" = 跟随默认）=====
+        Spacer(Modifier.height(10.dp))
+        val effortOptions: List<Pair<String, String>> = listOf(
+            "" to s.effortDefault,
+            "off" to s.effortOff,
+            "low" to s.effortLow,
+            "medium" to s.effortMedium,
+            "high" to s.effortHigh,
+        )
+        val effortSelLabel = effortOptions.firstOrNull { it.first == thinkingEffortSel }?.second ?: s.effortDefault
+        androidx.compose.foundation.layout.BoxWithConstraints {
+            val menuWidth = maxWidth
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { thinkingEffortDropdown = !thinkingEffortDropdown },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = s.modeThinkingEffortLabel + "：" + effortSelLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = if (thinkingEffortDropdown) "▾" else "▸",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            androidx.compose.material3.DropdownMenu(
+                expanded = thinkingEffortDropdown,
+                onDismissRequest = { thinkingEffortDropdown = false },
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.width(menuWidth),
+            ) {
+                effortOptions.forEach { (value, label) ->
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(
+                                    selected = thinkingEffortSel == value,
+                                    onClick = {
+                                        thinkingEffortSel = value
+                                        thinkingEffortDropdown = false
+                                    },
+                                    colors = RadioButtonDefaults.colors(
+                                        selectedColor = MaterialTheme.colorScheme.primary,
+                                    ),
+                                )
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                        },
+                        onClick = {
+                            thinkingEffortSel = value
+                            thinkingEffortDropdown = false
+                        },
+                    )
+                }
+            }
+        }
     }
 
     // ===== 42 轮：技能子页面（设置窗口二级页面导航风格：← 返回 + 名称/描述行右侧 CheckBox 多选）=====
@@ -1020,6 +1112,8 @@ fun ModeEditorDialog(
                         // 37 轮：智能体标签页确认 = 创建/切换到智能体模式（modeId=agent）
                         // 42 轮：agentModeLocked 兜底，已开始对话的智能体会话绝不提交非 AGENT 的 modeId
                         if (agentTab || agentModeLocked) {
+                            // 56 轮：思考方式/强度随确认提交（会话级 + 全局双写；智能体面板编辑，内置/自定义模式一律可设）
+                            onSetAgentThinking(thinkingStyle.trim(), thinkingEffortSel)
                             onConfirm(
                                 ModeConfig.AGENT,
                                 freePrompt.trim().takeIf { it.isNotBlank() },

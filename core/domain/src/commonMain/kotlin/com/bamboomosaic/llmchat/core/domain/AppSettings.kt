@@ -330,6 +330,20 @@ interface SettingsRepository {
     /** 覆盖保存用户 DIY 智能体模式列表。 */
     suspend fun setUserAgentModes(modes: List<UserAgentMode>)
 
+    // ===== 56 轮：API 思考强度（全局默认 + 会话级覆盖，双键命名照抄智能体模式）=====
+    /** 思考方式文本（注入智能体模式指令）：会话级非空优先，否则全局默认；
+     *  conversationId 为 null/空白时只读全局。空串 = 不注入。 */
+    fun observeAgentThinkingStyle(conversationId: String?): kotlinx.coroutines.flow.Flow<String>
+
+    /** 双写思考方式文本：全局默认 + 会话级覆盖（conversationId 为 null/空白 = 只写全局；空白值 = 清除会话键）。 */
+    suspend fun setAgentThinkingStyle(value: String, conversationId: String?)
+
+    /** API 思考强度（off/low/medium/high；空串 = 跟随 ApiConfig.thinkingEffort）：会话级非空优先，否则全局默认。 */
+    fun observeAgentThinkingEffort(conversationId: String?): kotlinx.coroutines.flow.Flow<String>
+
+    /** 双写 API 思考强度：全局默认 + 会话级覆盖（conversationId 为 null/空白 = 只写全局；空白值 = 清除会话键）。 */
+    suspend fun setAgentThinkingEffort(value: String, conversationId: String?)
+
     /** 28 轮：会话草稿（空串清除）。 */
     suspend fun setDraft(conversationId: String, text: String)
 

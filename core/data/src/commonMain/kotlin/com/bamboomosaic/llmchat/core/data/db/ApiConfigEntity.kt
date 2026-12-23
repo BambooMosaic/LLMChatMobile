@@ -1,5 +1,6 @@
 package com.bamboomosaic.llmchat.core.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import kotlinx.serialization.Serializable
@@ -22,4 +23,11 @@ data class ApiConfigEntity(
     val maxContextTokens: Int? = null,
     /** 该配置独立的最大输出长度；null = 用全局默认。 */
     val maxOutputTokens: Int? = null,
+    /**
+     * 56 轮：API 思考强度（null = 跟随默认不发参数；off/low/medium/high）。
+     * 列名显式定成 MIGRATION_15_16 的 thinking_effort（snake_case，与旧列 camelCase 风格不一致属有意为之，
+     * Room 打开时按列名校验 schema，两边必须一致）。@Serializable 默认值保证 29 轮备份兼容。
+     */
+    @ColumnInfo(name = "thinking_effort")
+    val thinkingEffort: String? = null,
 )

@@ -21,7 +21,7 @@ private fun SQLiteConnection.execSQL(sql: String) {
         ApiConfigEntity::class,
     ],
     views = [ModelStatsView::class],
-    version = 15,
+    version = 16,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -184,6 +184,16 @@ abstract class AppDatabase : RoomDatabase() {
         }
 
         /**
+         * 56 轮：API 思考强度——api_configs 加 thinking_effort（TEXT 可空，
+         * null = 跟随默认不发任何思考参数；off/low/medium/high）。
+         */
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SQLiteConnection) {
+                db.execSQL("ALTER TABLE api_configs ADD COLUMN thinking_effort TEXT")
+            }
+        }
+
+        /**
          * 全量迁移集：Android / Desktop 两侧 builder 共用（桌面端第 2 轮抽出）。
          * 顺序即版本序；22 轮曾漏注册 v9_10 导致升级清库，勿再漏。
          */
@@ -201,6 +211,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_12_13,
             MIGRATION_13_14,
             MIGRATION_14_15,
+            MIGRATION_15_16,
         )
     }
 }

@@ -96,6 +96,12 @@ class SettingsStore(
     private val agentModeConvPrefix = "agent_mode_conv_"
     // 47 轮：用户 DIY 智能体模式列表（JSON 数组；name/prompt 非敏感，随备份导出，同技能多选级别）
     private val agentModesUserKey = stringPreferencesKey("agent_modes_user_json")
+    // 56 轮：API 思考强度——思考方式文本与思考强度档位，全局默认 + 会话级覆盖双键
+    // （agent_thinking_*_conv_<id>，命名模式照抄 agent_mode_conv）
+    private val agentThinkingStyleKey = stringPreferencesKey("agent_thinking_style")
+    private val agentThinkingStyleConvPrefix = "agent_thinking_style_conv_"
+    private val agentThinkingEffortKey = stringPreferencesKey("agent_thinking_effort")
+    private val agentThinkingEffortConvPrefix = "agent_thinking_effort_conv_"
 
     override fun observeSettings(): Flow<AppSettings> = dataStore.data.map { prefs ->
         val language = AppLanguage.fromTag(prefs[languageKey])
@@ -525,6 +531,9 @@ class SettingsStore(
         val allowedTools: List<String>? = null,
         val readFileMaxChars: Int? = null,
         val workStyle: String = "",
+        // 56 轮：思考方式文本 + 思考强度档位（空串 = 跟随 ApiConfig）；默认值保证旧 JSON 缺字段兼容
+        val thinkingStyle: String = "",
+        val thinkingEffort: String = "",
     )
 
     private val userAgentModesJson = Json { ignoreUnknownKeys = true }
@@ -546,6 +555,8 @@ class SettingsStore(
                     allowedTools = it.allowedTools,
                     readFileMaxChars = it.readFileMaxChars,
                     workStyle = it.workStyle,
+                    thinkingStyle = it.thinkingStyle,
+                    thinkingEffort = it.thinkingEffort,
                 )
             }
             ?: emptyList()
@@ -565,9 +576,49 @@ class SettingsStore(
                         allowedTools = it.allowedTools,
                         readFileMaxChars = it.readFileMaxChars,
                         workStyle = it.workStyle,
+                        thinkingStyle = it.thinkingStyle,
+                        thinkingEffort = it.thinkingEffort,
                     )
                 },
             )
+        }
+    }
+
+    // ===== 56 轮：API 思考强度（全局默认 + 会话级覆盖，键拼接照抄 agent_mode_conv）=====
+
+    /** 会话级覆盖读：会话键非空优先，否则回退全局默认；conversationId 为 null/空白 = 只看全局。 */
+    override fun observeAgentThinkingStyle(conversationId: String?): Flow<String> =
+        dataStore.data.map { prefs ->
+            val session = conversationId?.takeIf { it.isNotBlank() }
+                ?.let { prefs[stringPreferencesKey(agentThinkingStyleConvPrefix + it)] }
+            session?.takeIf { it.isNotBlank() } ?: prefs[agentThinkingStyleKey].orEmpty()
+        }
+
+    /** 双写：全局默认 + 会话级覆盖（conversationId 为 null/空白 = 只写全局；空白值 = 清除会话键）。 */
+    override suspend fun setAgentThinkingStyle(value: String, conversationId: String?) {
+        dataStore.edit { prefs ->
+            prefs[agentThinkingStyleKey] = value
+            if (conversationId.isNullOrBlank()) return@edit
+            val key = stringPreferencesKey(agentThinkingStyleConvPrefix + conversationId)
+            if (value.isBlank()) prefs.remove(key) else prefs[key] = value
+        }
+    }
+
+    /** 会话级覆盖读：会话键非空优先，否则回退全局默认；空串 = 跟随 ApiConfig.thinkingEffort。 */
+    override fun observeAgentThinkingEffort(conversationId: String?): Flow<String> =
+        dataStore.data.map { prefs ->
+            val session = conversationId?.takeIf { it.isNotBlank() }
+                ?.let { prefs[stringPreferencesKey(agentThinkingEffortConvPrefix + it)] }
+            session?.takeIf { it.isNotBlank() } ?: prefs[agentThinkingEffortKey].orEmpty()
+        }
+
+    /** 双写：全局默认 + 会话级覆盖（conversationId 为 null/空白 = 只写全局；空白值 = 清除会话键）。 */
+    override suspend fun setAgentThinkingEffort(value: String, conversationId: String?) {
+        dataStore.edit { prefs ->
+            prefs[agentThinkingEffortKey] = value
+            if (conversationId.isNullOrBlank()) return@edit
+            val key = stringPreferencesKey(agentThinkingEffortConvPrefix + conversationId)
+            if (value.isBlank()) prefs.remove(key) else prefs[key] = value
         }
     }
 

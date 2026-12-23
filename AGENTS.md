@@ -9,10 +9,10 @@
 - 子 Agent 规格里的行号可能有偏移——按内容定位而非盲跟行号（多次实测）。
 - 模拟器 e2e 也派子 Agent 做（费上下文）：规格里写清 adb 命令、坐标技巧、截图路径。
 
-## 当前版本线（稳定 1.1.0 + 预发布 1.1.1-prerelease.3，55 轮）
-- **移动端**：稳定通道 **1.1.0（vc54，Latest）**；预发布 **1.1.1-prerelease.3（vc57）** = 55 轮文件面板/附件/检测修复 + 54 轮面板展开/半透明适配/无头静音 + 53 轮状态栏/计划工具 + 52 轮修复随线
+## 当前版本线（稳定 1.1.0 + 预发布 1.1.1-prerelease.4，56 轮）
+- **移动端**：稳定通道 **1.1.0（vc54，Latest）**；预发布 **1.1.1-prerelease.4（vc58）** = 56 轮思考强度/思考注入 + 55 轮文件面板/附件 + 54 轮面板展开 + 53 轮状态栏/计划工具 + 52 轮修复随线
 - **桌面端**：Desktop beta0.1.0 已发布 prerelease（tag desktop-beta0.1.0，首个桌面 GH release）；beta0.2 待对齐移动端 1.1 末版
-- 手机 f5673eee（22021211RC / munch）已装 1.1.1-prerelease.3（vc57）；模拟器 e2e 全矩阵通过（GLM glm-5.3-flash）
+- 手机 f5673eee（22021211RC / munch）已装 1.1.1-prerelease.4（vc58）；模拟器 e2e 全矩阵通过（GLM glm-5.3-flash）
 
 ## 架构关键决策（防止遗忘）
 - 31 轮起 release 启用 R8 + 资源收缩，正式包 2.1~2.6MB 正常（1.0.0 = 2.13MB，1.1.0 = 2.51MB）
@@ -151,6 +151,26 @@
   子 agent 实现（文件面板 → 附件 → 检测修复），主会话逐 diff 复核；发布约定补充：
   **版本标题一律纯版本号（prerelease 也是）**，说明尾部统一加「下载 …apk 安装后即可使用
   （同签名覆盖安装，数据无损）」+ 单测/包体行
+
+- 56 轮（12-24，**1.1.1-prerelease.4 已发布**，vc58）：**API 思考强度**（每配置 ApiConfig
+  .thinkingEffort: String?，null=跟随默认**零参数直连**防自定义供应商 400；off/low/medium/high
+  五档 UI；请求层按供应商映射 thinkingParamsFor——DeepSeek reasoning_effort+thinking 开关 /
+  其他 reasoning_effort（off=none）/ 智谱仅 thinking 开关诚实降级；显式档位覆盖聊天页
+  thinkingEnabled 现状行为，null 保持逐字不变；Room **迁移 v16** api_configs 加
+  thinking_effort TEXT——**既有表列名全 camelCase，新列必须 @ColumnInfo(name=snake_case)
+  对齐否则 Room schema 校验升级即崩**）+ **模式思考方式/强度**（UserAgentMode.thinkingStyle/
+  thinkingEffort 字段本轮只存不用——模式编辑器 agent 面板加「思考方式」多行文本（注入
+  `[思考偏好]` 段拼在 agentModePrompt）与「思考强度」五档（**会话级+全局双写**
+  agent_thinking_style(_conv_<id>)/agent_thinking_effort(_conv_<id>)，SettingsRepository 新接口
+  observeAgentThinkingStyle/Effort(conversationId) 会话优先合并读 + set 双写）；
+  强度解析链：会话设置 > ApiConfig > null（VM resolveAgentThinkingEffort.first() 一次性解析
+  保证定时任务后台触发也拿新鲜值）；普通聊天路径 cfg.thinkingEffort 由
+  ChatRepositoryImpl 内部透传；模型菜单底部加「思考强度」二级菜单（无 isAgentMode 门禁，
+  API 级设置全模式可见）；供应商参数调研结论：DeepSeek reasoning_effort（low/medium/high
+  服务端映射档位）+ thinking 开关 / OpenAI reasoning_effort（none~max）/ GLM thinking 仅
+  开关（档位诚实降级为 enabled）/ 通义 enable_thinking+thinking_budget / 自定义不发；
+  单测 143（+2 payload 断言：off→disabled、low→reasoning_effort）；56 轮由双 agent 并行实现
+  （core 四模块 / feature 五文件），主会话逐 diff 复核
 
 ## 发布约定
 - 移动端：tag=裸版本号；资产 LLMChat_<版本>_android_release.apk

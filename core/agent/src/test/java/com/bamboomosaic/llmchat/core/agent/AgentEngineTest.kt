@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -21,6 +23,7 @@ import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -101,6 +104,65 @@ class AgentEngineTest {
         ).toList()
 
         assertFalse(requests[0].contains("[智能体模式指令]"))
+    }
+
+    // ==================== 56 轮：API 思考强度（thinkingEffort 覆盖 wire 参数）====================
+
+    @Test
+    fun engineThinkingEffortOffSendsDisabledThinkingOnDeepSeek() = runBlocking {
+        val requests = mutableListOf<String>()
+        val responses = ArrayDeque(listOf(sseText("已完成。", finishReason = "stop")))
+        val engine = AgentEngine(
+            sseClient = fakeSseClient(requests, responses),
+            toolRegistry = ToolRegistry(listOf(ReadFileTool())),
+        )
+
+        // thinkingEnabled 默认 true（智能体策略）：off 覆盖后 DeepSeek 侧必须收到 disabled
+        engine.run(
+            AgentRunParams(
+                baseUrl = "https://api.deepseek.com/v1",
+                apiKey = "k",
+                model = "m",
+                messages = listOf(
+                    ChatMessage(role = MessageRole.SYSTEM, content = "sys"),
+                    ChatMessage(role = MessageRole.USER, content = "hi"),
+                ),
+                thinkingEffort = "off",
+            ),
+        ).toList()
+
+        val payload = Json.parseToJsonElement(requests[0]).jsonObject
+        assertEquals("disabled", payload["thinking"]?.jsonObject?.get("type")?.jsonPrimitive?.content)
+        // off 档 DeepSeek 不带 reasoning_effort（explicitNulls=false，null 字段不序列化）
+        assertNull(payload["reasoning_effort"])
+    }
+
+    @Test
+    fun engineThinkingEffortLowSendsReasoningEffortOnOpenAiCompatible() = runBlocking {
+        val requests = mutableListOf<String>()
+        val responses = ArrayDeque(listOf(sseText("已完成。", finishReason = "stop")))
+        val engine = AgentEngine(
+            sseClient = fakeSseClient(requests, responses),
+            toolRegistry = ToolRegistry(listOf(ReadFileTool())),
+        )
+
+        // mock.local 非 DeepSeek/智谱：low 直接落 reasoning_effort，不发 thinking 字段
+        engine.run(
+            AgentRunParams(
+                baseUrl = "https://mock.local/v1",
+                apiKey = "k",
+                model = "m",
+                messages = listOf(
+                    ChatMessage(role = MessageRole.SYSTEM, content = "sys"),
+                    ChatMessage(role = MessageRole.USER, content = "hi"),
+                ),
+                thinkingEffort = "low",
+            ),
+        ).toList()
+
+        val payload = Json.parseToJsonElement(requests[0]).jsonObject
+        assertEquals("low", payload["reasoning_effort"]?.jsonPrimitive?.content)
+        assertNull(payload["thinking"])
     }
 
     // ==================== EditFileTool ====================

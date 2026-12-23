@@ -133,6 +133,7 @@ class ConfigRepositoryImpl @Inject constructor(
         isDefault = isDefault == 1,
         maxContextTokens = maxContextTokens,
         maxOutputTokens = maxOutputTokens,
+        thinkingEffort = thinkingEffort,
     )
 
     private fun ApiConfig.toEntity() = ApiConfigEntity(
@@ -146,5 +147,6 @@ class ConfigRepositoryImpl @Inject constructor(
         isDefault = if (isDefault) 1 else 0,
         maxContextTokens = maxContextTokens,
         maxOutputTokens = maxOutputTokens,
+        thinkingEffort = thinkingEffort,
     )
 }

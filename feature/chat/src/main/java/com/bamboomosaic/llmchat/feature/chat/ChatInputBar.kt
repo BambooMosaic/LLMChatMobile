@@ -86,6 +86,11 @@ fun ChatInputBar(
     modelConfigs: List<ApiConfig>,
     onSelectModel: (Long) -> Unit,
     onOpenApiSettings: () -> Unit = {},
+    // ===== 56 轮：思考强度（API 级设置，任何模式可见）=====
+    /** 当前选中 ApiConfig 的思考强度（null = 跟随默认；"off"/"low"/"medium"/"high"）。 */
+    thinkingEffort: String? = null,
+    /** 选择思考强度档位（null = 跟随默认；写回当前 ApiConfig）。 */
+    onSelectThinkingEffort: (String?) -> Unit = {},
     modeName: String? = null,
     modeLocked: Boolean = false,
     onOpenModeEditor: () -> Unit = {},
@@ -107,6 +112,8 @@ fun ChatInputBar(
     val scope = rememberCoroutineScope()
     var readError by remember { mutableStateOf<String?>(null) }
     var modelMenuExpanded by remember { mutableStateOf(false) }
+    // 56 轮：思考强度二级子菜单展开态（锚点在模型菜单内的「思考强度」项）
+    var effortMenuExpanded by remember { mutableStateOf(false) }
     var uploadMenuExpanded by remember { mutableStateOf(false) }
     var visionHint by remember { mutableStateOf(false) }
 
@@ -396,6 +403,63 @@ fun ChatInputBar(
                                     },
                                 )
                             }
+                            // ===== 56 轮：思考强度子菜单（API 级设置，任何模式可见；嵌套 DropdownMenu）=====
+                            Box {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = s.agentThinkingEffortMenu + " · " +
+                                                effortLabelOf(thinkingEffort, s),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        Text(
+                                            text = if (effortMenuExpanded) "▾" else "▸",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    },
+                                    onClick = { effortMenuExpanded = true },
+                                )
+                                DropdownMenu(
+                                    expanded = effortMenuExpanded,
+                                    onDismissRequest = { effortMenuExpanded = false },
+                                    shape = RoundedCornerShape(16.dp),
+                                    containerColor = glassSurfaceColor(),
+                                    shadowElevation = if (LocalGlassLevel.current >= 1) 0.dp else 8.dp,
+                                    modifier = Modifier.widthIn(max = LocalConfiguration.current.screenWidthDp.dp / 2),
+                                ) {
+                                    GlassPopupEffect()
+                                    // 五档：null = 跟随默认；当前档位项前缀「✓」
+                                    listOf(
+                                        null to s.effortDefault,
+                                        "off" to s.effortOff,
+                                        "low" to s.effortLow,
+                                        "medium" to s.effortMedium,
+                                        "high" to s.effortHigh,
+                                    ).forEach { (value, label) ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = (if (thinkingEffort == value) "✓ " else "") + label,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = if (thinkingEffort == value) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurface
+                                                    },
+                                                )
+                                            },
+                                            onClick = {
+                                                effortMenuExpanded = false
+                                                modelMenuExpanded = false
+                                                onSelectThinkingEffort(value)
+                                            },
+                                        )
+                                    }
+                                }
+                            }
                             // 底部固定：跳转设置页 API 配置
                             DropdownMenuItem(
                                 text = {
@@ -668,6 +732,16 @@ private fun priceTierOf(model: String): PriceTier? {
         else -> null
     }
 }
+
+/** 56 轮：思考强度档位值（null = 跟随默认；"off"/"low"/"medium"/"high"）→ 界面文案。 */
+private fun effortLabelOf(effort: String?, s: com.bamboomosaic.llmchat.feature.chat.i18n.AppStrings): String =
+    when (effort) {
+        "off" -> s.effortOff
+        "low" -> s.effortLow
+        "medium" -> s.effortMedium
+        "high" -> s.effortHigh
+        else -> s.effortDefault
+    }
 
 /** 价格档位标签：带档位底色的小圆角文字（深浅主题用固定深底浅字保证对比度）。 */
 @Composable

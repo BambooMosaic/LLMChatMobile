@@ -92,6 +92,11 @@ class DeleteAgentModeToolTest {
         override fun observeAgentModeFor(conversationId: String): Flow<String?> = TODO()
         override suspend fun setAgentMode(modeId: String) = TODO()
         override suspend fun setAgentModeFor(conversationId: String, modeId: String) = TODO()
+        // 56 轮：API 思考强度（本工具不触达，保持 TODO 便于及时发现意外调用）
+        override fun observeAgentThinkingStyle(conversationId: String?): Flow<String> = TODO()
+        override suspend fun setAgentThinkingStyle(value: String, conversationId: String?) = TODO()
+        override fun observeAgentThinkingEffort(conversationId: String?): Flow<String> = TODO()
+        override suspend fun setAgentThinkingEffort(value: String, conversationId: String?) = TODO()
         override suspend fun setDraft(conversationId: String, text: String) = TODO()
         override suspend fun getDraft(conversationId: String): String = TODO()
         override fun observeMajorVersionChanged(): Flow<Boolean> = TODO()

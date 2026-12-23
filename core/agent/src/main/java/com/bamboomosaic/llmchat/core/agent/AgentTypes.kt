@@ -60,6 +60,8 @@ data class AgentRunParams(
     val messages: List<ChatMessage>,
     /** 智能体模式强制开启深度思考（37 轮策略：用户不可在该模式关闭）。 */
     val thinkingEnabled: Boolean = true,
+    /** 56 轮：API 思考强度覆盖（off/low/medium/high）；null = 按 ApiConfig/现状行为。 */
+    val thinkingEffort: String? = null,
     val maxTokens: Int? = null,
     val temperature: Float? = null,
     val topP: Float? = null,

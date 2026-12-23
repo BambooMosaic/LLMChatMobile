@@ -109,8 +109,9 @@ private data class FunctionDefDto(
     val parameters: JsonElement,
 )
 
+/** DeepSeek/智谱系思考开关（thinking.type）。56 轮起 internal：[OpenAiSseClient.thinkingParamsFor] 的返回类型。 */
 @Serializable
-private data class ThinkingDto(val type: String)
+internal data class ThinkingDto(val type: String)
 
 @Serializable
 private data class StreamOptionsDto(
@@ -241,6 +242,9 @@ class OpenAiSseClient(
         model: String,
         messages: List<ChatMessage>,
         thinkingEnabled: Boolean = false,
+        // 56 轮：API 思考强度（off/low/medium/high）——非 null 时接管 thinking/reasoning_effort 构造；
+        // null = 跟随默认不发任何思考参数（走 thinkingEnabled 既有策略，行为逐字不变）
+        thinkingEffort: String? = null,
         maxTokens: Int? = null,
         searchEnabled: Boolean = false,
         temperature: Float? = null,
@@ -268,6 +272,12 @@ class OpenAiSseClient(
                 add(ToolDefDto("deepseek_web_search"))
             }
         }
+        // 56 轮：API 思考强度——非 null 时完全接管 thinking/reasoning_effort 的构造（覆盖 thinkingEnabled
+        // 老策略）；null 时 thinkingOverride 为 null，elvis 落回下方原表达式，既有行为逐字不变。
+        // 空白串按契约外异常输入兜底为 null（不发参数），防止 reasoning_effort:"" 空串被序列化出去报 400。
+        val thinkingOverride = thinkingEffort
+            ?.takeIf { it.isNotBlank() }
+            ?.let { thinkingParamsFor(it, isDeepSeek, isZhipu) }
         val payload = ChatRequestDto(
             model = model,
             messages = messages.flatMap { it.toWireDtos() },
@@ -275,12 +285,14 @@ class OpenAiSseClient(
             stream = true,
             streamOptions = StreamOptionsDto(includeUsage = true),
             maxTokens = maxTokens,
-            thinking = if (isDeepSeek || isZhipu) {
-                ThinkingDto(if (thinkingEnabled) "enabled" else "disabled")
-            } else {
-                null
-            },
-            reasoningEffort = if (thinkingEnabled && !isDeepSeek) "high" else null,
+            thinking = thinkingOverride?.first
+                ?: if (isDeepSeek || isZhipu) {
+                    ThinkingDto(if (thinkingEnabled) "enabled" else "disabled")
+                } else {
+                    null
+                },
+            reasoningEffort = thinkingOverride?.second
+                ?: if (thinkingEnabled && !isDeepSeek) "high" else null,
             tools = toolDefs.takeIf { it.isNotEmpty() },
             toolChoice = if (!tools.isNullOrEmpty()) "auto" else null,
             // 模式绑定的采样参数（Float -> Double 序列化）
@@ -317,7 +329,7 @@ class OpenAiSseClient(
 
             override fun onResponse(call: Call, response: Response) {
                 response.use { resp ->
-                    println("[SSE] ${resp.code} $endpoint model=$model thinking=$thinkingEnabled maxTokens=$maxTokens temp=$temperature topP=$topP tools=${tools?.size ?: 0}")
+                    println("[SSE] ${resp.code} $endpoint model=$model thinking=$thinkingEnabled effort=$thinkingEffort maxTokens=$maxTokens temp=$temperature topP=$topP tools=${tools?.size ?: 0}")
                     if (!resp.isSuccessful) {
                         val errBody = runCatching { resp.body?.string() }.getOrNull()
                         println("[SSE] error body=${errBody?.take(500)}")
@@ -622,7 +634,42 @@ class OpenAiSseClient(
         return MessageDto(role, parts)
     }
 
-    private companion object {
+    /**
+     * 56 轮：伴生常量容器由 private 放宽为 internal——[thinkingParamsFor] 纯函数供同模块
+     * （未来 core/network 测试）直接以 OpenAiSseClient.thinkingParamsFor 调用；
+     * 其余常量保持 private 成员可见性，外部不可见。
+     */
+    internal companion object {
+
+        /**
+         * 56 轮：API 思考强度 → 供应商 wire 参数的纯映射（无副作用，便于单测）。
+         * - null：原样返回 (null, null)，调用方据此走 thinkingEnabled 既有策略，行为逐字不变。
+         * - "off"：DeepSeek/智谱 → thinking=disabled（无 reasoning_effort）；
+         *   其他 → reasoning_effort="none"（OpenAI GPT-5.1+ 支持 none），无 thinking 字段。
+         * - "low"/"medium"/"high"（及未来透传档位）：DeepSeek → thinking=enabled + reasoning_effort=同值
+         *   （DeepSeek 文档接受 low/medium/high 并内部映射档位）；智谱 → 仅 thinking=enabled
+         *   （GLM 无档位参数，诚实降级为开）；其他 → reasoning_effort=同值。
+         * 返回 (thinking DTO, reasoningEffort)；某分量为 null = 该字段不序列化（explicitNulls=false）。
+         */
+        internal fun thinkingParamsFor(
+            effort: String?,
+            isDeepSeek: Boolean,
+            isZhipu: Boolean,
+        ): Pair<ThinkingDto?, String?> {
+            if (effort == null) return null to null
+            return when {
+                effort == "off" -> when {
+                    isDeepSeek || isZhipu -> ThinkingDto("disabled") to null
+                    else -> null to "none"
+                }
+                else -> when {
+                    isDeepSeek -> ThinkingDto("enabled") to effort
+                    isZhipu -> ThinkingDto("enabled") to null
+                    else -> null to effort
+                }
+            }
+        }
+
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         const val DATA_PREFIX = "data:"
         const val DONE_TOKEN = "[DONE]"
