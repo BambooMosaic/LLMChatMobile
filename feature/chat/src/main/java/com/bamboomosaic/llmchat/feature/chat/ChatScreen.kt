@@ -160,6 +160,8 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     val scrollToBottomTick by viewModel.scrollToBottomTick.collectAsState()
     // 53 轮：智能体运行状态栏（运行中 live 快照 → 会话内结束摘要 → 历史消息重建；null = 无可展示内容）
     val agentStatusBar by viewModel.agentStatusBar.collectAsState()
+    // 54 轮：任务面板展开态——挂 chatBody 层，展开时列表区加「点击任意处关闭」的透明拦截层
+    var planPanelExpanded by remember { mutableStateOf(false) }
 
     // 34 轮：rememberSaveable——旋转/折叠屏展开重建 Activity 时正在输入的文字不再丢失
     var input by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
@@ -807,6 +809,16 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                 }
             }
 
+            // 54 轮：面板展开时给列表区加透明拦截层——点击任意处关闭任务面板（拦截层在
+            // LazyColumn 之上、面板之下；面板/chips 自身的点击不被拦截）
+            if (planPanelExpanded && agentStatusBar?.hasVisibleChip == true) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) { detectTapGestures { planPanelExpanded = false } },
+                )
+            }
+
             // 53 轮：状态栏悬浮层——底部居中三枚独立悬浮小窗，浮在消息列表上层
             // （文字从 chips 底下滚过；不占布局流、不压缩列表、不产生半行裁切）。
             // 显式全限定顶层函数：Box 内会被外层 ColumnScope 的同名扩展遮蔽导致解析错误
@@ -818,7 +830,13 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                 modifier = Modifier.align(Alignment.BottomCenter),
             ) {
                 agentStatusBar?.let { data ->
-                    if (data.hasVisibleChip) AgentStatusBarChips(data)
+                    if (data.hasVisibleChip) {
+                        AgentStatusBarChips(
+                            data = data,
+                            expanded = planPanelExpanded,
+                            onExpandedChange = { planPanelExpanded = it },
+                        )
+                    }
                 }
             }
             }
@@ -1928,105 +1946,151 @@ private fun AgentToolCallCard(call: com.bamboomosaic.llmchat.core.domain.ToolCal
  * chip② 文件变更数与增删行数（+绿 −红）；chip③ ask_user 挂起等待回答（黄点提示）。
  * 数据由 [ChatViewModel.agentStatusBar] 提供；IDLE 且无计划/无文件变更时不渲染任何 chip
  * （[AgentStatusBarData.hasVisibleChip] 已在外层 AnimatedVisibility 把关）。
+ * （[AgentStatusBarData.hasVisibleChip] 已在外层 AnimatedVisibility 把关）。
+ * 54 轮：chip 行可点击（有任务计划时）——展开/收起 [AgentPlanPanel] 大悬浮窗（仍在消息
+ * 列表上层的浮层，非居中弹窗），逐项查看任务与完成状态；点击屏幕其他位置收起
+ * （收起拦截层由调用方挂载在列表区，展开态提升至 chatBody 层经参数传入）。
  */
 @Composable
-private fun AgentStatusBarChips(data: AgentStatusBarData) {
+private fun AgentStatusBarChips(
+    data: AgentStatusBarData,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+) {
     val s = LocalAppStrings.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // chip ①：状态圆点 + 计划进度（planTotal==0 时 IDLE 不渲染，其余状态永远渲染）
-        if (data.dot != StatusBarDot.IDLE || data.planTotal > 0) {
-            Row(
-                modifier = Modifier
-                    .shadow(elevation = 3.dp, shape = RoundedCornerShape(50), clip = false)
-                    .clip(RoundedCornerShape(50))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .border(width = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant, shape = RoundedCornerShape(50))
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val dotColor = when (data.dot) {
-                    StatusBarDot.RUNNING -> androidx.compose.ui.graphics.Color(0xFF43A047)
-                    StatusBarDot.ERROR -> MaterialTheme.colorScheme.error
-                    StatusBarDot.IDLE -> MaterialTheme.colorScheme.outline
-                }
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .background(dotColor, RoundedCornerShape(50)),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = when (data.dot) {
-                        StatusBarDot.RUNNING ->
-                            if (data.planTotal > 0) {
-                                s.statusBarProcessing(data.planDone, data.planTotal)
-                            } else {
-                                s.statusBarRunning
-                            }
-                        StatusBarDot.ERROR ->
-                            if (data.planTotal > 0) {
-                                s.statusBarInterrupted(data.planDone, data.planTotal)
-                            } else {
-                                s.statusBarInterruptedPlain
-                            }
-                        StatusBarDot.IDLE -> s.statusBarDone(data.planDone, data.planTotal)
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                )
-            }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        if (expanded && data.planTasks.isNotEmpty()) {
+            AgentPlanPanel(data)
+            Spacer(Modifier.height(6.dp))
         }
-        // chip ②：文件变更摘要（filesChanged>0 才渲染；+/数字绿、−/数字红，取自完整文案内的 token 定位）
-        if (data.filesChanged > 0) {
-            Spacer(Modifier.width(6.dp))
-            val filesText = s.statusBarFilesChanged(data.filesChanged, data.linesAdded, data.linesRemoved)
-            val plusToken = "+${data.linesAdded}"
-            val minusToken = "−${data.linesRemoved}"
-            val filesAnnotated = androidx.compose.ui.text.buildAnnotatedString {
-                append(filesText)
-                filesText.indexOf(plusToken).takeIf { it >= 0 }?.let { idx ->
-                    addStyle(
-                        androidx.compose.ui.text.SpanStyle(
-                            color = androidx.compose.ui.graphics.Color(0xFF43A047),
-                        ),
-                        idx,
-                        idx + plusToken.length,
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // chip ①：状态圆点 + 计划进度（planTotal==0 时 IDLE 不渲染，其余状态永远渲染）
+            if (data.dot != StatusBarDot.IDLE || data.planTotal > 0) {
+                Row(
+                    // 54 轮：点击展开任务面板——clickable 放在 clip 之后，涟漪限制在胶囊内；
+                    // 玻璃档（半透明/毛玻璃）背景半透明 + 无投影
+                    modifier = Modifier
+                        .shadow(
+                            elevation = if (LocalGlassLevel.current >= 1) 0.dp else 3.dp,
+                            shape = RoundedCornerShape(50),
+                            clip = false,
+                        )
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            if (LocalGlassLevel.current >= 1) {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.82f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                        )
+                        .border(width = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant, shape = RoundedCornerShape(50))
+                        .clickable(enabled = data.planTotal > 0) { onExpandedChange(!expanded) }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val dotColor = when (data.dot) {
+                        StatusBarDot.RUNNING -> androidx.compose.ui.graphics.Color(0xFF43A047)
+                        StatusBarDot.ERROR -> MaterialTheme.colorScheme.error
+                        StatusBarDot.IDLE -> MaterialTheme.colorScheme.outline
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .background(dotColor, RoundedCornerShape(50)),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = when (data.dot) {
+                            StatusBarDot.RUNNING ->
+                                if (data.planTotal > 0) {
+                                    s.statusBarProcessing(data.planDone, data.planTotal)
+                                } else {
+                                    s.statusBarRunning
+                                }
+                            StatusBarDot.ERROR ->
+                                if (data.planTotal > 0) {
+                                    s.statusBarInterrupted(data.planDone, data.planTotal)
+                                } else {
+                                    s.statusBarInterruptedPlain
+                                }
+                            StatusBarDot.IDLE -> s.statusBarDone(data.planDone, data.planTotal)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
                     )
                 }
-                filesText.indexOf(minusToken, filesText.indexOf(plusToken).coerceAtLeast(0)).takeIf { it >= 0 }
-                    ?.let { idx ->
+            }
+            // chip ②：文件变更摘要（filesChanged>0 才渲染；+/数字绿、−/数字红，取自完整文案内的 token 定位）
+            if (data.filesChanged > 0) {
+                Spacer(Modifier.width(6.dp))
+                val filesText = s.statusBarFilesChanged(data.filesChanged, data.linesAdded, data.linesRemoved)
+                val plusToken = "+${data.linesAdded}"
+                val minusToken = "−${data.linesRemoved}"
+                val filesAnnotated = androidx.compose.ui.text.buildAnnotatedString {
+                    append(filesText)
+                    filesText.indexOf(plusToken).takeIf { it >= 0 }?.let { idx ->
                         addStyle(
-                            androidx.compose.ui.text.SpanStyle(color = MaterialTheme.colorScheme.error),
+                            androidx.compose.ui.text.SpanStyle(
+                                color = androidx.compose.ui.graphics.Color(0xFF43A047),
+                            ),
                             idx,
-                            idx + minusToken.length,
+                            idx + plusToken.length,
                         )
                     }
+                    filesText.indexOf(minusToken, filesText.indexOf(plusToken).coerceAtLeast(0)).takeIf { it >= 0 }
+                        ?.let { idx ->
+                            addStyle(
+                                androidx.compose.ui.text.SpanStyle(color = MaterialTheme.colorScheme.error),
+                                idx,
+                                idx + minusToken.length,
+                            )
+                        }
+                }
+                Row(
+                    modifier = Modifier
+                        .shadow(
+                            elevation = if (LocalGlassLevel.current >= 1) 0.dp else 3.dp,
+                            shape = RoundedCornerShape(50),
+                            clip = false,
+                        )
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            if (LocalGlassLevel.current >= 1) {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.82f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                        )
+                        .border(width = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant, shape = RoundedCornerShape(50))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(text = filesAnnotated, style = MaterialTheme.typography.labelSmall)
+                }
             }
+            // chip ③：ask_user 挂起等待回答（黄色小点提示 + 文案）
+            if (data.waitingAnswer) {
+                Spacer(Modifier.width(6.dp))
             Row(
                 modifier = Modifier
-                    .shadow(elevation = 3.dp, shape = RoundedCornerShape(50), clip = false)
+                    .shadow(
+                        elevation = if (LocalGlassLevel.current >= 1) 0.dp else 3.dp,
+                        shape = RoundedCornerShape(50),
+                        clip = false,
+                    )
                     .clip(RoundedCornerShape(50))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .border(width = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant, shape = RoundedCornerShape(50))
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(text = filesAnnotated, style = MaterialTheme.typography.labelSmall)
-            }
-        }
-        // chip ③：ask_user 挂起等待回答（黄色小点提示 + 文案）
-        if (data.waitingAnswer) {
-            Spacer(Modifier.width(6.dp))
-            Row(
-                modifier = Modifier
-                    .shadow(elevation = 3.dp, shape = RoundedCornerShape(50), clip = false)
-                    .clip(RoundedCornerShape(50))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .background(
+                        if (LocalGlassLevel.current >= 1) {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.82f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                    )
                     .border(width = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant, shape = RoundedCornerShape(50))
                     .padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2039,6 +2103,98 @@ private fun AgentStatusBarChips(data: AgentStatusBarData) {
                 Spacer(Modifier.width(6.dp))
                 Text(text = s.statusBarWaitingAnswer, style = MaterialTheme.typography.labelSmall)
             }
+            }
+        }
+    }
+}
+
+/**
+ * 54 轮：任务面板大悬浮窗——状态栏点击展开的浮层（非居中弹窗），浮在消息列表上层。
+ * 逐项展示任务标题/可选描述 + 状态圆点（DONE 绿 / IN_PROGRESS 主题色 / FAILED 红 /
+ * PENDING·CANCELLED 灰描边），完成项标题划线置灰；头部带「任务计划 + 已完成 x/y」。
+ * 高度上限 300dp，超长列表内部滚动。
+ */
+@Composable
+private fun AgentPlanPanel(data: AgentStatusBarData) {
+    val s = LocalAppStrings.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth(0.94f)
+            .shadow(
+                elevation = if (LocalGlassLevel.current >= 1) 0.dp else 6.dp,
+                shape = RoundedCornerShape(16.dp),
+                clip = false,
+            )
+            .clip(RoundedCornerShape(16.dp))
+            // 54 轮：面板面积大、文字密——透明度比小 chips（0.82）更高（0.92），防底下消息透字干扰阅读
+            .background(
+                if (LocalGlassLevel.current >= 1) {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                },
+            )
+            .border(width = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant, shape = RoundedCornerShape(16.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .heightIn(max = 300.dp)
+            .verticalScroll(rememberScrollState()),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = s.statusBarPlanTitle,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = s.statusBarDone(data.planDone, data.planTotal),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        data.planTasks.forEach { task ->
+            Row(verticalAlignment = Alignment.Top) {
+                val dotColor = when (task.status) {
+                    com.bamboomosaic.llmchat.core.domain.PlanTaskStatus.DONE -> androidx.compose.ui.graphics.Color(0xFF43A047)
+                    com.bamboomosaic.llmchat.core.domain.PlanTaskStatus.IN_PROGRESS -> MaterialTheme.colorScheme.primary
+                    com.bamboomosaic.llmchat.core.domain.PlanTaskStatus.FAILED -> MaterialTheme.colorScheme.error
+                    com.bamboomosaic.llmchat.core.domain.PlanTaskStatus.PENDING,
+                    com.bamboomosaic.llmchat.core.domain.PlanTaskStatus.CANCELLED,
+                    -> MaterialTheme.colorScheme.outline
+                }
+                Box(
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .size(8.dp)
+                        .background(dotColor, RoundedCornerShape(50)),
+                )
+                Spacer(Modifier.width(8.dp))
+                Column {
+                    Text(
+                        text = task.title,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (task.status == com.bamboomosaic.llmchat.core.domain.PlanTaskStatus.DONE) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        textDecoration = if (task.status == com.bamboomosaic.llmchat.core.domain.PlanTaskStatus.DONE) {
+                            androidx.compose.ui.text.style.TextDecoration.LineThrough
+                        } else {
+                            null
+                        },
+                    )
+                    task.description?.takeIf { it.isNotBlank() }?.let { desc ->
+                        Text(
+                            text = desc,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
         }
     }
 }

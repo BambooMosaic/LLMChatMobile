@@ -25,9 +25,9 @@ android {
         applicationId = "com.bamboomosaic.llmchat"
         minSdk = 24
         targetSdk = 35
-        // 53 轮：1.1.1-prerelease.1——智能体运行状态栏（任务计划进度/文件变更/状态点）+ 任务计划三工具（含 52 轮修复随线）
-        versionCode = 55
-        versionName = "1.1.1-prerelease.1"
+        // 54 轮：1.1.1-prerelease.2——任务面板点击展开/点外部收起 + 涟漪限定胶囊内 + 半透明档适配 + 无头浏览器静音
+        versionCode = 56
+        versionName = "1.1.1-prerelease.2"
     }
 
     compileOptions {

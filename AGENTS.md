@@ -9,10 +9,10 @@
 - 子 Agent 规格里的行号可能有偏移——按内容定位而非盲跟行号（多次实测）。
 - 模拟器 e2e 也派子 Agent 做（费上下文）：规格里写清 adb 命令、坐标技巧、截图路径。
 
-## 当前版本线（稳定 1.1.0 + 预发布 1.1.1-prerelease.1，53 轮）
-- **移动端**：稳定通道 **1.1.0（vc54，Latest）**；预发布 **1.1.1-prerelease.1（vc55）** = 53 轮状态栏/计划工具 + 52 轮修复随线
+## 当前版本线（稳定 1.1.0 + 预发布 1.1.1-prerelease.2，54 轮）
+- **移动端**：稳定通道 **1.1.0（vc54，Latest）**；预发布 **1.1.1-prerelease.2（vc56）** = 54 轮任务面板展开/半透明适配/无头静音 + 53 轮状态栏/计划工具 + 52 轮修复随线
 - **桌面端**：Desktop beta0.1.0 已发布 prerelease（tag desktop-beta0.1.0，首个桌面 GH release）；beta0.2 待对齐移动端 1.1 末版
-- 手机 f5673eee（22021211RC / munch）已装 1.1.1-prerelease.1（vc55，悬浮窗样式用户验证通过）；模拟器 e2e 全矩阵通过（GLM glm-5.3-flash）
+- 手机 f5673eee（22021211RC / munch）已装 1.1.1-prerelease.2（vc56）；模拟器 e2e 全矩阵通过（GLM glm-5.3-flash）
 
 ## 架构关键决策（防止遗忘）
 - 31 轮起 release 启用 R8 + 资源收缩，正式包 2.1~2.6MB 正常（1.0.0 = 2.13MB，1.1.0 = 2.51MB）
@@ -118,6 +118,22 @@
   14 + feature:chat 12）；e2e 平板模拟器全矩阵通过（GLM 429 横幅透出顺带复验）；悬浮样式
   经用户反馈一版修正（原为右对齐占布局位胶囊行，压列表致半行裁切）；prerelease 直接发
   （snapshot 线废弃，用户指定）
+
+- 54 轮（12-23，**1.1.1-prerelease.2 已发布**，vc56）：**任务面板展开**——chips 行可点击
+  （有计划时）展开 `AgentPlanPanel` 大悬浮窗（fillMaxWidth(0.94f)+heightIn(max=300dp)+
+  verticalScroll，浮层非居中弹窗）：逐项任务标题/可选描述 + 状态圆点（DONE 绿划线置灰 /
+  IN_PROGRESS 主题色 / FAILED 红 / PENDING·CANCELLED 灰）+ 头部「任务计划 + 已完成 x/y」；
+  **点击屏幕其他位置收起**——展开态提升至 chatBody 层（`planPanelExpanded`），展开时列表区
+  挂透明拦截层（pointerInput + detectTapGestures，置于 LazyColumn 之上、面板之下）；
+  **涟漪限定胶囊内**（clickable 从整行挪到 chip① 内、置于 clip 之后）；
+  **半透明材质适配**——chips 82% / 面板 92% 透明（`LocalGlassLevel.current >= 1` 时
+  surfaceVariant.copy(alpha)，面板文字密故 0.92，玻璃档投影归零对齐 ChatInputBar 0.82 口径）；
+  **无头浏览器静音**（BrowserTool：`mediaPlaybackRequiresUserGesture = true` + onPageFinished
+  注入 JS muted+pause 全部 video/audio——修华为 ROM browser_read 外放）；
+  AgentStatusBarData 增 planTasks 字段（三处构造：live/lastFinalBar/rebuild 全接）；
+  发布流程注：gh release create 会按远端 main HEAD 自动建 tag——文档同步提交后发版要
+  把 tag 挪到最终提交（`gh api -X PATCH .../git/refs/tags/<tag> -f sha=<sha> -F force=true`，
+  -f 传的 force 是字符串会 422，必须 -F）；单测 141 不变（纯 UI/交互改动）
 
 ## 发布约定
 - 移动端：tag=裸版本号；资产 LLMChat_<版本>_android_release.apk

@@ -198,8 +198,17 @@ class BrowserTool @Inject constructor(
         webView?.let { return it }
         val wv = WebView(appContext)
         wv.layoutParams = android.view.ViewGroup.LayoutParams(1, 1) // 1x1：从不挂视图，仅作渲染载体
+        // 54 轮：无头浏览器必须静音——禁自动播放（无用户手势不得出声），
+        // 页面加载完成后再兜底静音/暂停全部媒体元素（华为等 ROM 自带浏览器内核
+        // 对 autoplay 策略执行不一，实测会外放声音）
+        wv.settings.mediaPlaybackRequiresUserGesture = true
         wv.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String) {
+                view.evaluateJavascript(
+                    "javascript:(function(){var m=document.querySelectorAll('video,audio');" +
+                        "for(var i=0;i<m.length;i++){try{m[i].muted=true;m[i].pause()}catch(e){}}})()",
+                    null,
+                )
                 resumePendingPageLoad()
             }
 

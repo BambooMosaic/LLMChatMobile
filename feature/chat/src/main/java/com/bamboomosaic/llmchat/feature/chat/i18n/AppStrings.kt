@@ -387,6 +387,8 @@ interface AppStrings {
     fun statusBarFilesChanged(count: Int, added: Int, removed: Int): String
     /** 状态栏 ask_user 挂起等待回答。 */
     val statusBarWaitingAnswer: String
+    /** 54 轮：状态栏展开面板标题。 */
+    val statusBarPlanTitle: String
     // ===== 37 轮：模式弹窗双标签 + 智能体面板 / 工作区 =====
     /** 模式弹窗顶部标签。 */
     val agentTabChat: String
@@ -860,6 +862,7 @@ private val ZhCN = object : AppStrings {
     override val statusBarInterruptedPlain = "已中断"
     override fun statusBarFilesChanged(count: Int, added: Int, removed: Int) = "$count 个文件变更 +$added −$removed"
     override val statusBarWaitingAnswer = "等待回答"
+    override val statusBarPlanTitle = "任务计划"
     // ===== 37 轮：模式弹窗双标签 + 智能体面板 / 工作区 =====
     override val agentTabChat = "对话"
     override val agentTabAgent = "智能体"
@@ -1279,6 +1282,7 @@ private val ZhTW = object : AppStrings {
     override val statusBarInterruptedPlain = "已中斷"
     override fun statusBarFilesChanged(count: Int, added: Int, removed: Int) = "$count 個檔案變更 +$added −$removed"
     override val statusBarWaitingAnswer = "等待回答"
+    override val statusBarPlanTitle = "任務計劃"
     // ===== 37 輪：模式彈窗雙標籤 + 智能體面板 / 工作區 =====
     override val agentTabChat = "對話"
     override val agentTabAgent = "智能體"
@@ -1698,6 +1702,7 @@ private val EnUS = object : AppStrings {
     override val statusBarInterruptedPlain = "interrupted"
     override fun statusBarFilesChanged(count: Int, added: Int, removed: Int) = "$count file(s) changed +$added −$removed"
     override val statusBarWaitingAnswer = "waiting for you"
+    override val statusBarPlanTitle = "Task plan"
     // ===== Round 37: mode dialog tabs + agent panel / workspace =====
     override val agentTabChat = "Chat"
     override val agentTabAgent = "Agent"
