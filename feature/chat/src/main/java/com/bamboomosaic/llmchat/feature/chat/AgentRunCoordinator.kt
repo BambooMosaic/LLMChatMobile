@@ -407,6 +407,14 @@ class AgentRunCoordinator @Inject constructor(
                         // 删除行数不可知，仅登记文件（已记过行数的保留原累计）
                         fileStats.putIfAbsent(args.optString("path"), IntArray(2))
                     }
+                    // 55 轮：svg_to_png 的 PNG 产物登记为文件变更（二进制不记行数）——
+                    // 否则渲染出的图片不进文件面板/附件卡
+                    "svg_to_png" -> {
+                        val svgPath = args.optString("svg_path")
+                        val pngPath = args.optString("png_path").takeIf { it.isNotBlank() }
+                            ?: svgPath.substringBeforeLast('.') + ".png"
+                        fileStats.putIfAbsent(pngPath, IntArray(2))
+                    }
                 }
                 // 55 轮：每次结算后汇总值全部由 fileStats 派生（与 rebuildStatusBarFromMessages 同源口径）
                 filesChanged = fileStats.size

@@ -402,6 +402,8 @@ interface AppStrings {
     val agentAttachmentViewCode: String
     /** 附件菜单：使用外部打开（拷贝 cacheDir/shared 后 FileProvider + ACTION_VIEW）。 */
     val agentAttachmentOpenExternal: String
+    /** 56 轮：附件卡打开菜单按钮（「打开 ⌄」）。 */
+    val agentAttachmentOpen: String
     /** 附件代码预览截断提示：文件较大，仅显示前 limit 字符（55 轮修复改单参数，有界读取拿不到完整字符数）。 */
     fun agentAttachmentTruncated(limit: Int): String
     /** 附件图片解码失败 / 文本读取失败的通用错误文案。 */
@@ -893,6 +895,7 @@ private val ZhCN = object : AppStrings {
     override val agentAttachmentViewImage = "查看图片"
     override val agentAttachmentViewCode = "查看代码"
     override val agentAttachmentOpenExternal = "使用外部打开"
+    override val agentAttachmentOpen = "打开"
     override fun agentAttachmentTruncated(limit: Int) = "文件较大，仅显示前 $limit 字符"
     override val agentAttachmentLoadFailed = "加载失败"
     override val agentAttachmentTooLarge = "文件过大，无法外部打开"
@@ -1325,6 +1328,7 @@ private val ZhTW = object : AppStrings {
     override val agentAttachmentViewImage = "查看圖片"
     override val agentAttachmentViewCode = "查看代碼"
     override val agentAttachmentOpenExternal = "使用外部開啟"
+    override val agentAttachmentOpen = "打開"
     override fun agentAttachmentTruncated(limit: Int) = "檔案較大，僅顯示前 $limit 字元"
     override val agentAttachmentLoadFailed = "載入失敗"
     override val agentAttachmentTooLarge = "檔案過大，無法外部開啟"
@@ -1757,6 +1761,7 @@ private val EnUS = object : AppStrings {
     override val agentAttachmentViewImage = "View image"
     override val agentAttachmentViewCode = "View code"
     override val agentAttachmentOpenExternal = "Open externally"
+    override val agentAttachmentOpen = "Open"
     override fun agentAttachmentTruncated(limit: Int) = "File too large — showing only the first $limit characters"
     override val agentAttachmentLoadFailed = "Failed to load"
     override val agentAttachmentTooLarge = "File too large to open externally"

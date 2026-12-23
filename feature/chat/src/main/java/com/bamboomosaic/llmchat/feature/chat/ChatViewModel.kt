@@ -102,8 +102,8 @@ data class FileChangeStat(
     val removed: Int,      // 累计移除行数
 )
 
-/** 55 轮：文件类工具名全集（附件卡片的渲染门禁与派生口径同源）。 */
-internal val AgentFileToolNames = setOf("create_file", "write_file", "edit_file", "delete_file")
+/** 55 轮：文件类工具名全集（附件卡片的渲染门禁与派生口径同源）；56 轮加 svg_to_png（PNG 产物附件/文件面板追踪）。 */
+internal val AgentFileToolNames = setOf("create_file", "write_file", "edit_file", "delete_file", "svg_to_png")
 
 /**
  * 55 轮修复：行数统计统一口径——`content.lines()` 对以 \n 结尾的内容会多计 1 个空行
@@ -145,6 +145,13 @@ private fun deriveFileChanges(toolCalls: List<com.bamboomosaic.llmchat.core.doma
                 fileStats[args.optString("path")] = prev
             }
             "delete_file" -> fileStats.putIfAbsent(args.optString("path"), IntArray(2))
+            // 56 轮：svg_to_png 的 PNG 产物登记（二进制不记行数）
+            "svg_to_png" -> {
+                val svgPath = args.optString("svg_path")
+                val pngPath = args.optString("png_path").takeIf { it.isNotBlank() }
+                    ?: svgPath.substringBeforeLast('.') + ".png"
+                fileStats.putIfAbsent(pngPath, IntArray(2))
+            }
         }
     }
     return fileStats.map { FileChangeStat(it.key, it.value[0], it.value[1]) }
@@ -168,6 +175,13 @@ internal fun deriveAttachmentPaths(toolCalls: List<com.bamboomosaic.llmchat.core
         when (call.name) {
             "create_file", "write_file", "edit_file" -> lastOp[args.optString("path")] = true
             "delete_file" -> lastOp[args.optString("path")] = false
+            // 56 轮：svg_to_png 的 PNG 产物视为产出文件
+            "svg_to_png" -> {
+                val svgPath = args.optString("svg_path")
+                val pngPath = args.optString("png_path").takeIf { it.isNotBlank() }
+                    ?: svgPath.substringBeforeLast('.') + ".png"
+                lastOp[pngPath] = true
+            }
         }
     }
     return lastOp.filterValues { it }.keys.toList()

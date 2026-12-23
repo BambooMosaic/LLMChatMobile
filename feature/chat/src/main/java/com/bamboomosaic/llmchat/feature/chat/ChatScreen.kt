@@ -925,6 +925,8 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                         onViewAttachmentImage = { showAttachmentImage(it) },
                         onViewAttachmentCode = { showAttachmentCode(it) },
                         onOpenAttachmentExternally = { openAttachmentExternally(it) },
+                        // 56 轮：图片内联直出的文件解析
+                        resolveAttachmentFile = { viewModel.resolveAgentAttachmentFile(it) },
                     )
                     }
                 }
@@ -1689,6 +1691,8 @@ private fun MessageBubble(
     onViewAttachmentCode: ((String) -> Unit)? = null,
     /** 55 轮：附件操作（入参 = 工作区相对路径）——拷贝后交系统外部打开。 */
     onOpenAttachmentExternally: ((String) -> Unit)? = null,
+    /** 56 轮：工作区相对路径 → File 解析（图片内联直出用）；null = 不渲染附件卡片。 */
+    resolveAttachmentFile: (suspend (String) -> java.io.File?)? = null,
 ) {
     val s = LocalAppStrings.current
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
@@ -1907,11 +1911,13 @@ private fun MessageBubble(
                     if (attachmentPaths.isNotEmpty() &&
                         onViewAttachmentImage != null &&
                         onViewAttachmentCode != null &&
-                        onOpenAttachmentExternally != null
+                        onOpenAttachmentExternally != null &&
+                        resolveAttachmentFile != null
                     ) {
                         Spacer(Modifier.height(8.dp))
                         AgentAttachmentCards(
                             paths = attachmentPaths,
+                            resolveFile = resolveAttachmentFile,
                             onViewImage = onViewAttachmentImage,
                             onViewCode = onViewAttachmentCode,
                             onOpenExternally = onOpenAttachmentExternally,
@@ -2504,6 +2510,7 @@ private fun AgentFilePanel(data: AgentStatusBarData) {
 @Composable
 private fun AgentAttachmentCards(
     paths: List<String>,
+    resolveFile: suspend (String) -> java.io.File?,
     onViewImage: (String) -> Unit,
     onViewCode: (String) -> Unit,
     onOpenExternally: (String) -> Unit,
@@ -2512,13 +2519,13 @@ private fun AgentAttachmentCards(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .heightIn(max = 220.dp)
-            .verticalScroll(rememberScrollState()),
+            .clip(RoundedCornerShape(12.dp)),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         paths.forEach { path ->
             val isImage = isImageAttachmentPath(path)
+            val name = path.substringAfterLast('/')
+            val ext = name.substringAfterLast('.', "").uppercase()
             var menuExpanded by remember(path) { mutableStateOf(false) }
             Surface(
                 shape = RoundedCornerShape(12.dp),
@@ -2527,58 +2534,106 @@ private fun AgentAttachmentCards(
                 } else {
                     MaterialTheme.colorScheme.surfaceVariant
                 },
+                // 56 轮：长按卡片弹打开菜单（删掉了原「打开 ⌄」按钮）
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { menuExpanded = true },
+                    .pointerInput(path) {
+                        detectTapGestures(onLongPress = { menuExpanded = true })
+                    },
             ) {
-                Box {
+                Column {
+                    // 56 轮：图片类附件直接内联展示（点击进大图查看器）
+                    if (isImage) {
+                        var resolved by remember(path) { mutableStateOf<java.io.File?>(null) }
+                        var resolveFailed by remember(path) { mutableStateOf(false) }
+                        LaunchedEffect(path) {
+                            resolved = resolveFile(path)
+                            if (resolved == null) resolveFailed = true
+                        }
+                        when {
+                            resolved != null -> {
+                                val file = resolved!! // 委托属性不能 smart cast，显式断言（17 轮已知坑同款）
+                                val bmp by produceState<android.graphics.Bitmap?>(null, file.path) {
+                                    value = withContext(Dispatchers.IO) {
+                                        runCatching { decodeSampledBitmap(file) }.getOrNull()
+                                    }
+                                }
+                                // 56 轮：对话内固定预览框（裁切填满，不随原图比例撑高）+ 细圆角边框
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(190.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .border(width = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant, shape = RoundedCornerShape(8.dp))
+                                        .clickable { onViewImage(path) },
+                                ) {
+                                    bmp?.let {
+                                        androidx.compose.foundation.Image(
+                                            bitmap = it.asImageBitmap(),
+                                            contentDescription = name,
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    } ?: Box(Modifier.fillMaxSize())
+                                }
+                            }
+                            resolveFailed -> Text(
+                                text = s.agentAttachmentLoadFailed,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                     ) {
+                        // 56 轮：扩展名徽标（参考 ZCode 文件卡样式）
+                        Text(
+                            text = ext.ifBlank { if (isImage) "IMG" else "FILE" },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier
+                                .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(6.dp))
+                                .padding(horizontal = 6.dp, vertical = 3.dp),
+                        )
+                        Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
-                            val name = path.substringAfterLast('/')
                             Text(
                                 text = name,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
-                            if (path != name) {
-                                Text(
-                                    text = path,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                            Text(
+                                text = "${if (isImage) s.agentAttachmentTypeImage else s.agentAttachmentTypeCode} · $ext",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                         Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (isImage) s.agentAttachmentTypeImage else s.agentAttachmentTypeCode,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false },
-                        containerColor = glassSurfaceColor(),
-                        shadowElevation = if (LocalGlassLevel.current >= 1) 0.dp else 8.dp,
-                    ) {
-                        GlassPopupEffect()
-                        DropdownMenuItem(
-                            text = { Text(if (isImage) s.agentAttachmentViewImage else s.agentAttachmentViewCode) },
-                            onClick = {
-                                menuExpanded = false
-                                if (isImage) onViewImage(path) else onViewCode(path)
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(s.agentAttachmentOpenExternal) },
-                            onClick = {
-                                menuExpanded = false
-                                onOpenExternally(path)
-                            },
-                        )
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false },
+                            containerColor = glassSurfaceColor(),
+                            shadowElevation = if (LocalGlassLevel.current >= 1) 0.dp else 8.dp,
+                        ) {
+                            GlassPopupEffect()
+                            DropdownMenuItem(
+                                text = { Text(if (isImage) s.agentAttachmentViewImage else s.agentAttachmentViewCode) },
+                                onClick = {
+                                    menuExpanded = false
+                                    if (isImage) onViewImage(path) else onViewCode(path)
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(s.agentAttachmentOpenExternal) },
+                                onClick = {
+                                    menuExpanded = false
+                                    onOpenExternally(path)
+                                },
+                            )
+                        }
                     }
                 }
             }
