@@ -302,6 +302,16 @@ private fun TestNoticePage(s: com.bamboomosaic.llmchat.feature.chat.i18n.AppStri
         Text(s.about, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground)
         Spacer(Modifier.height(20.dp))
         Text(s.testNotice, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(12.dp))
+        // 57 轮：关于页补版本行（testNotice 改版本无关文案后，版本号在此单独展示）
+        val versionLabel = try {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "—"
+        } catch (t: Throwable) { "—" }
+        Text(
+            text = "版本 / $versionLabel",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Spacer(Modifier.height(24.dp))
         Text("${s.developer}: BambooMosaic", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         TextButton(onClick = {

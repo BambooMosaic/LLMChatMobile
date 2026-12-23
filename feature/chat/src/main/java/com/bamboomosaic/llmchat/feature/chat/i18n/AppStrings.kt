@@ -706,7 +706,7 @@ private val ZhCN = object : AppStrings {
     override val developer = "开发者"
     override val githubRepo = "GitHub 仓库"
     override val iKnow = "我已知晓"
-    override val testNotice = "LLMChatMobile 1.0 正式版。\n感谢所有测试用户的反馈与支持，祝您使用愉快！"
+    override val testNotice = "感谢所有用户的反馈与支持。最新版本与源码见 GitHub 仓库。"
     override val regenerate = "重新生成"
     override val agentRegenConfirmTitle = "重新运行智能体任务"
     override val agentRegenConfirmBody = "重新生成会从头再跑一遍整个智能体任务（多轮模型调用与工具执行），消耗较多 Token 与时间。确定继续吗？"
@@ -875,7 +875,7 @@ private val ZhCN = object : AppStrings {
 
     // ===== 37 轮：Agent 试点 =====
     override val agentShort = "智能体"
-    override val agentSectionTitle = "Agent 功能（实验）"
+    override val agentSectionTitle = "Agent 功能"
     override val agentEnableLabel = "启用 Agent"
     override val agentEnableHint = "开启后，模式弹窗出现「智能体」标签：AI 循环调用模型并使用工具（联网搜索、网页阅读、工作区文件读写）自动完成任务。需要模型支持 Function Calling（DeepSeek V3.2+、GLM、GPT 等均支持）。"
     override val agentMaxIterationsLabel = "单次任务最大迭代轮次"
@@ -1154,7 +1154,7 @@ private val ZhTW = object : AppStrings {
     override val developer = "開發者"
     override val githubRepo = "GitHub 倉庫"
     override val iKnow = "我已知曉"
-    override val testNotice = "LLMChatMobile 1.0 正式版。\n感謝所有測試用戶的回饋與支持，祝您使用愉快！"
+    override val testNotice = "感謝所有用戶的回饋與支持。最新版本與原始碼見 GitHub 存儲庫。"
     override val regenerate = "重新生成"
     override val agentRegenConfirmTitle = "重新執行智能體任務"
     override val agentRegenConfirmBody = "重新生成會從頭再跑一遍整個智能體任務（多輪模型呼叫與工具執行），消耗較多 Token 與時間。確定繼續嗎？"
@@ -1323,7 +1323,7 @@ private val ZhTW = object : AppStrings {
 
     // ===== 37 輪：Agent 試點 =====
     override val agentShort = "智能體"
-    override val agentSectionTitle = "Agent 功能（實驗）"
+    override val agentSectionTitle = "Agent 功能"
     override val agentEnableLabel = "啟用 Agent"
     override val agentEnableHint = "開啟後，模式彈窗出現「智能體」標籤：AI 循環調用模型並使用工具（聯網搜尋、網頁閱讀、工作區檔案讀寫）自動完成任務。需要模型支援 Function Calling（DeepSeek V3.2+、GLM、GPT 等均支援）。"
     override val agentMaxIterationsLabel = "單次任務最大迭代輪次"
@@ -1602,7 +1602,7 @@ private val EnUS = object : AppStrings {
     override val developer = "Developer"
     override val githubRepo = "GitHub Repository"
     override val iKnow = "Got it"
-    override val testNotice = "LLMChatMobile 1.0 — the first stable release.\nThank you to all beta testers for your feedback and support. Enjoy!"
+    override val testNotice = "Thanks to all users for feedback and support. See the GitHub repo for the latest release and source code."
     override val regenerate = "Regenerate"
     override val agentRegenConfirmTitle = "Re-run agent task"
     override val agentRegenConfirmBody = "Regenerating re-runs the entire agent task from scratch (multiple model calls and tool executions), consuming more tokens and time. Continue?"
@@ -1771,7 +1771,7 @@ private val EnUS = object : AppStrings {
 
     // ===== Round 37: Agent pilot =====
     override val agentShort = "Agent"
-    override val agentSectionTitle = "Agent (experimental)"
+    override val agentSectionTitle = "Agent features"
     override val agentEnableLabel = "Enable Agent"
     override val agentEnableHint = "When enabled, an \"Agent\" tab appears in the mode dialog: the AI can call the model in a loop and use tools (web search, page reader, workspace file read/write) to finish tasks automatically. Requires a model with Function Calling (DeepSeek V3.2+, GLM, GPT, etc.)."
     override val agentMaxIterationsLabel = "Max iterations per task"
