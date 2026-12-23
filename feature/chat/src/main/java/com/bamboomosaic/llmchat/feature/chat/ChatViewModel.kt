@@ -95,6 +95,84 @@ data class UiMessage(
 /** 53 轮：智能体运行状态栏的圆点状态（运行中绿 / 失败红 / 历史摘要灰）。 */
 enum class StatusBarDot { RUNNING, ERROR, IDLE }
 
+/** 55 轮：单文件变更统计（状态栏文件面板逐行渲染用）。 */
+data class FileChangeStat(
+    val path: String,      // 工作区相对路径
+    val added: Int,        // 累计新增行数（delete_file 记 0）
+    val removed: Int,      // 累计移除行数
+)
+
+/** 55 轮：文件类工具名全集（附件卡片的渲染门禁与派生口径同源）。 */
+internal val AgentFileToolNames = setOf("create_file", "write_file", "edit_file", "delete_file")
+
+/**
+ * 55 轮修复：行数统计统一口径——`content.lines()` 对以 \n 结尾的内容会多计 1 个空行
+ * （"a\nb\n".lines() = ["a", "b", ""]），先剥掉尾部换行再数；空串按 0 行。
+ * 只影响计数显示（状态栏/文件面板），不影响 edit_file 工具层的 old_text 匹配逻辑。
+ * 协调器 settleToolResult 与本文件两处派生同用此函数（同包直用，三方口径一致）。
+ */
+internal fun countContentLines(content: String): Int =
+    if (content.isEmpty()) 0 else content.trimEnd('\n', '\r').lines().size
+
+/**
+ * 55 轮：从一次消息的 toolCalls 派生文件变更统计（文件级函数，状态栏重建与消息附件共用）。
+ * 口径与协调器 settleToolResult 完全一致：success=true 才结算；create_file/write_file 记 +行、
+ * edit_file 记 ±行（old_text/new_text 与工具层同口径绝不 trim：行数按原文结算含缩进换行）、
+ * delete_file 记文件（行数 0）；去重按 path，顺序 = 首次触及顺序（LinkedHashMap 保序），
+ * 汇总值（filesChanged/linesAdded/linesRemoved）直接由结果派生，两边同源天然一致。
+ * 55 轮：消息附件不落库，渲染期从 toolCalls 派生（零持久化改动，历史消息自然回显）。
+ * 55 轮修复：行数改用 [countContentLines]（结尾换行不再多计 1 空行）。
+ */
+private fun deriveFileChanges(toolCalls: List<com.bamboomosaic.llmchat.core.domain.ToolCallInfo>): List<FileChangeStat> {
+    val fileStats = LinkedHashMap<String, IntArray>()
+    for (call in toolCalls) {
+        if (call.success != true) continue
+        val args = runCatching { org.json.JSONObject(call.argumentsJson) }.getOrNull() ?: continue
+        when (call.name) {
+            "create_file", "write_file" -> {
+                val content = args.optString("content")
+                val prev = fileStats[args.optString("path")] ?: IntArray(2)
+                prev[0] += countContentLines(content)
+                fileStats[args.optString("path")] = prev
+            }
+            "edit_file" -> {
+                // old_text/new_text 与工具层同口径绝不 trim：行数按原文结算（含缩进换行）
+                val newText = args.optString("new_text")
+                val oldText = args.optString("old_text")
+                val prev = fileStats[args.optString("path")] ?: IntArray(2)
+                prev[0] += countContentLines(newText)
+                prev[1] += countContentLines(oldText)
+                fileStats[args.optString("path")] = prev
+            }
+            "delete_file" -> fileStats.putIfAbsent(args.optString("path"), IntArray(2))
+        }
+    }
+    return fileStats.map { FileChangeStat(it.key, it.value[0], it.value[1]) }
+}
+
+/**
+ * 55 轮：消息附件的工作区相对路径列表（去重保序，按首次触及顺序）——
+ * 附件不落库，渲染期从 toolCalls 派生（零持久化改动，历史消息自然回显）。
+ * 55 轮修复：按 toolCalls 顺序跟踪每个 path 的最后一次文件操作——create/write/edit
+ * 置 keep、delete 置 delete，最终只输出 keep 的 path（LinkedHashMap put 覆盖 value
+ * 不改位次，保序按首次登记自然成立）。delete_file 成功后文件已不存在，附件卡点开
+ * 必报「文件不存在」，不再出现在附件里；失败调用不结算（与 deriveFileChanges 门禁
+ * 同口径：失败的 delete 无副作用，文件仍在，原 keep 维持）。[deriveFileChanges]
+ * 保持 private（文件面板仍需含 delete 登记行），本函数是给 ChatScreen 的唯一出口。
+ */
+internal fun deriveAttachmentPaths(toolCalls: List<com.bamboomosaic.llmchat.core.domain.ToolCallInfo>): List<String> {
+    val lastOp = LinkedHashMap<String, Boolean>() // path -> true=keep / false=deleted
+    for (call in toolCalls) {
+        if (call.success != true) continue
+        val args = runCatching { org.json.JSONObject(call.argumentsJson) }.getOrNull() ?: continue
+        when (call.name) {
+            "create_file", "write_file", "edit_file" -> lastOp[args.optString("path")] = true
+            "delete_file" -> lastOp[args.optString("path")] = false
+        }
+    }
+    return lastOp.filterValues { it }.keys.toList()
+}
+
 /**
  * 53 轮：智能体运行状态栏数据（ZCode 风格 chips）。
  * 来源优先级：运行中 live 快照 → 会话内结束摘要（lastFinalBar）→ 历史消息重建。
@@ -105,6 +183,7 @@ enum class StatusBarDot { RUNNING, ERROR, IDLE }
  * @property filesChanged 变更文件数（去重；0 = 无文件操作）
  * @property linesAdded 累计新增行数
  * @property linesRemoved 累计移除行数
+ * @property fileChanges 逐文件变更统计（chip② 点击展开的文件面板渲染用，顺序 = 首次触及顺序）
  * @property waitingAnswer 是否正挂起等待用户回答 ask_user 提问
  */
 data class AgentStatusBarData(
@@ -116,6 +195,8 @@ data class AgentStatusBarData(
     val filesChanged: Int,
     val linesAdded: Int,
     val linesRemoved: Int,
+    /** 55 轮：逐文件变更统计（文件面板渲染用，与 filesChanged 去重口径同源）。 */
+    val fileChanges: List<FileChangeStat> = emptyList(),
     val waitingAnswer: Boolean,
 ) {
     /**
@@ -322,6 +403,7 @@ class ChatViewModel @Inject constructor(
                 filesChanged = live.filesChanged,
                 linesAdded = live.linesAdded,
                 linesRemoved = live.linesRemoved,
+                fileChanges = live.fileChanges,
                 waitingAnswer = live.pendingQuestion != null,
             )
         } ?: lastFinalBar[curId] ?: rebuildStatusBarFromMessages(msgs)
@@ -330,43 +412,26 @@ class ChatViewModel @Inject constructor(
     /**
      * 53 轮：从消息列表最后一条 assistant 消息重建状态栏摘要（切回历史会话/冷启动兜底）。
      * 计划取 AgentStep.Plan 快照；文件变更/增删行数从 toolCalls 的文件工具参数重算，
-     * 口径与协调器 settleToolResult 完全一致（success=true 才结算、行数 lines().size、
-     * 空串按 0、edit_file 绝不 trim、filesChanged = 去重文件数）。无可展示内容时返回 null
-     * （普通对话历史绝不出状态栏）。
+     * 口径与协调器 settleToolResult 完全一致（success=true 才结算、行数 countContentLines、
+     * 结尾换行不多计、空串按 0、edit_file 绝不 trim、filesChanged = 去重文件数）。
+     * 55 轮：逐文件统计提取为文件级 [deriveFileChanges]（与消息附件共用同一派生口径），
+     * 汇总值由结果直接派生（与协调器同源同口径），并随 [AgentStatusBarData.fileChanges]
+     * 供文件面板渲染。
+     * 无可展示内容时返回 null（普通对话历史绝不出状态栏）。
      */
     private fun rebuildStatusBarFromMessages(msgs: List<UiMessage>): AgentStatusBarData? {
         val last = msgs.lastOrNull { it.role == MessageRole.ASSISTANT } ?: return null
         val plan = last.steps.filterIsInstance<AgentStep.Plan>().lastOrNull()?.tasks.orEmpty()
-        var linesAdded = 0
-        var linesRemoved = 0
-        val touched = mutableSetOf<String>()
-        for (call in last.toolCalls) {
-            if (call.success != true) continue
-            val args = runCatching { org.json.JSONObject(call.argumentsJson) }.getOrNull() ?: continue
-            when (call.name) {
-                "create_file", "write_file" -> {
-                    val content = args.optString("content")
-                    linesAdded += if (content.isEmpty()) 0 else content.lines().size
-                    touched += args.optString("path")
-                }
-                "edit_file" -> {
-                    val newText = args.optString("new_text")
-                    val oldText = args.optString("old_text")
-                    linesAdded += if (newText.isEmpty()) 0 else newText.lines().size
-                    linesRemoved += if (oldText.isEmpty()) 0 else oldText.lines().size
-                    touched += args.optString("path")
-                }
-                "delete_file" -> touched += args.optString("path")
-            }
-        }
+        val fileChanges = deriveFileChanges(last.toolCalls)
         val data = AgentStatusBarData(
             dot = StatusBarDot.IDLE,
             planDone = plan.count { it.status == PlanTaskStatus.DONE },
             planTotal = plan.size,
             planTasks = plan,
-            filesChanged = touched.size,
-            linesAdded = linesAdded,
-            linesRemoved = linesRemoved,
+            filesChanged = fileChanges.size,
+            linesAdded = fileChanges.sumOf { it.added },
+            linesRemoved = fileChanges.sumOf { it.removed },
+            fileChanges = fileChanges,
             waitingAnswer = false,
         )
         return data.takeIf { it.hasVisibleChip }
@@ -571,6 +636,44 @@ class ChatViewModel @Inject constructor(
         if (bound != name) settingsRepository.setAgentWorkspaceFor(conversationId, name)
         java.io.File(resolveWorkspacesRoot(), name).mkdirs()
         return name
+    }
+
+    /**
+     * 55 轮：解析智能体附件的工作区文件（只读，零副作用——历史消息回显绝不触发
+     * 建目录/补写绑定，故不走 [resolveAgentWorkspace]）。工作区名口径同源：
+     * 会话绑定 > 全局默认 > 根下第一个工作区；相对路径校验与
+     * [WorkspaceFileManager.readFilePreview] 同款（拒绝绝对路径 / NUL / 盘符冒号 /
+     * `..` 段穿越），再经 canonicalFile 归一并确认仍落在工作区目录内。
+     * 工作区永远是真实文件目录（private=filesDir/workspaces，public=/storage 根下
+     * workspace，均非 SAF DocumentFile），故三个操作（看图/看码/外部打开）都可用真实 File。
+     * 返回 null = 工作区不存在 / 路径非法 / 文件已删除（调用方按「文件不存在」提示）。
+     */
+    suspend fun resolveAgentAttachmentFile(relativePath: String): java.io.File? = withContext(Dispatchers.IO) {
+        val root = resolveWorkspacesRoot()
+        val conversationId = _currentConversationId.value
+        val bound = settingsRepository.observeAgentWorkspaceFor(conversationId).first()
+        val global = settingsRepository.observeAgentWorkspace().first()
+        val name = bound?.takeIf { it.isNotBlank() }
+            ?: global.takeIf { it.isNotBlank() }
+            ?: root.listFiles { f -> f.isDirectory }?.map { it.name }?.sorted()?.firstOrNull()
+            ?: return@withContext null
+        val dir = WorkspaceFileManager.resolveWorkspaceDir(root, name) ?: return@withContext null
+        if (!dir.isDirectory) return@withContext null
+        if (relativePath.isBlank()) return@withContext null
+        val normalized = relativePath.replace('\\', '/')
+        if (normalized.startsWith("/") ||
+            normalized.contains('\u0000') ||
+            normalized.contains(':') ||
+            normalized.split('/').any { it == ".." }
+        ) {
+            return@withContext null
+        }
+        val base = dir.canonicalFile
+        val file = runCatching { java.io.File(base, normalized).canonicalFile }.getOrNull()
+            ?: return@withContext null
+        if (!file.path.startsWith(base.path + java.io.File.separator)) return@withContext null
+        if (!file.exists() || !file.isFile) return@withContext null
+        file
     }
 
     /** 工作区选择弹窗：选中即绑定当前会话并设为全局默认。 */
@@ -1163,6 +1266,7 @@ class ChatViewModel @Inject constructor(
                     filesChanged = event.filesChanged,
                     linesAdded = event.linesAdded,
                     linesRemoved = event.linesRemoved,
+                    fileChanges = event.fileChanges,
                     waitingAnswer = false,
                 )
                 if (event.triggerAutoTitle) {

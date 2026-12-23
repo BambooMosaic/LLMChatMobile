@@ -70,10 +70,12 @@ data class LiveAgentRun(
     val planTasks: List<PlanTask> = emptyList(),
     /** 53 轮：本次运行已变更（创建/写入/编辑/删除）的去重文件数。 */
     val filesChanged: Int = 0,
-    /** 53 轮：本次运行累计新增行数（写工具 content / edit_file new_text 按 lines().size 结算）。 */
+    /** 53 轮：本次运行累计新增行数（写工具 content / edit_file new_text 结算；55 轮修复起按 countContentLines 口径，结尾换行不多计）。 */
     val linesAdded: Int = 0,
-    /** 53 轮：本次运行累计移除行数（edit_file old_text 按 lines().size 结算）。 */
+    /** 53 轮：本次运行累计移除行数（edit_file old_text 结算；55 轮修复起按 countContentLines 口径）。 */
     val linesRemoved: Int = 0,
+    /** 55 轮：本次运行逐文件变更统计（文件面板渲染用；快照时转不可变列表防可变泄漏）。 */
+    val fileChanges: List<FileChangeStat> = emptyList(),
 )
 
 data class AgentRunCompletion(
@@ -99,6 +101,8 @@ data class AgentRunCompletion(
     val linesAdded: Int = 0,
     /** 53 轮：本次运行累计移除行数。 */
     val linesRemoved: Int = 0,
+    /** 55 轮：本次运行逐文件变更统计（VM 填 lastFinalBar → 文件面板渲染用）。 */
+    val fileChanges: List<FileChangeStat> = emptyList(),
     /**
      * 53 轮：本次完成是否来自用户手动停止（stopRun/stopAll 触发的 CancellationException 路径）。
      * 手动停止时 error 为 null（取消路径 explicitError=null），状态栏红点只能靠本标志区分。
@@ -239,6 +243,7 @@ class AgentRunCoordinator @Inject constructor(
                 filesChanged = 0,
                 linesAdded = 0,
                 linesRemoved = 0,
+                fileChanges = emptyList(),
             ))
         }
         AgentForegroundService.startOrUpdate(appContext, "准备中...", _activeRuns.value.size)
@@ -265,7 +270,9 @@ class AgentRunCoordinator @Inject constructor(
             var filesChanged = 0
             var linesAdded = 0
             var linesRemoved = 0
-            val touchedFiles = mutableSetOf<String>()
+            // 55 轮：逐文件统计（key=path，value=[added, removed] 累计；LinkedHashMap 保持
+            // 首次触及顺序，文件面板按此顺序逐行渲染）——替代原 touchedFiles 去重集合
+            val fileStats = LinkedHashMap<String, IntArray>()
 
             val steps = mutableListOf<AgentStep>()
             var curReasoning = StringBuilder()
@@ -320,6 +327,8 @@ class AgentRunCoordinator @Inject constructor(
                     filesChanged = filesChanged,
                     linesAdded = linesAdded,
                     linesRemoved = linesRemoved,
+                    // 55 轮：逐文件统计转不可变列表快照（防 LinkedHashMap/IntArray 可变泄漏）
+                    fileChanges = fileStats.map { FileChangeStat(it.key, it.value[0], it.value[1]) },
                 )
                 _activeRuns.update { map ->
                     if (jobs[conversationId] === currentJob) map + (conversationId to snapshot) else map
@@ -342,6 +351,9 @@ class AgentRunCoordinator @Inject constructor(
              * 计划任务 / 文件变更 / 增删行数。参数解析失败或键缺失一律静默跳过
              * （记账是纯展示增强，绝不影响工具执行主链路）。文件工具参数键名
              * 以 WorkspaceFileTools.kt 真实 schema 为准：path/content/old_text/new_text。
+             * 55 轮修复：行数改用 [countContentLines]（ChatViewModel 同包 internal，
+             * 结尾换行不再多计 1 空行，与 rebuildStatusBarFromMessages/deriveFileChanges
+             * 三方同源同口径）。
              */
             fun settleToolResult(call: ToolCallInfo) {
                 if (call.success != true) return
@@ -376,24 +388,30 @@ class AgentRunCoordinator @Inject constructor(
                     }
                     "create_file", "write_file" -> {
                         val content = args.optString("content")
-                        linesAdded += if (content.isEmpty()) 0 else content.lines().size
-                        touchedFiles += args.optString("path")
-                        filesChanged = touchedFiles.size
+                        val path = args.optString("path")
+                        val prev = fileStats[path] ?: IntArray(2)
+                        prev[0] += countContentLines(content)
+                        fileStats[path] = prev
                     }
                     "edit_file" -> {
                         // old_text/new_text 与工具层同口径绝不 trim：行数按原文结算（含缩进换行）
                         val newText = args.optString("new_text")
                         val oldText = args.optString("old_text")
-                        linesAdded += if (newText.isEmpty()) 0 else newText.lines().size
-                        linesRemoved += if (oldText.isEmpty()) 0 else oldText.lines().size
-                        touchedFiles += args.optString("path")
-                        filesChanged = touchedFiles.size
+                        val path = args.optString("path")
+                        val prev = fileStats[path] ?: IntArray(2)
+                        prev[0] += countContentLines(newText)
+                        prev[1] += countContentLines(oldText)
+                        fileStats[path] = prev
                     }
                     "delete_file" -> {
-                        touchedFiles += args.optString("path")
-                        filesChanged = touchedFiles.size
+                        // 删除行数不可知，仅登记文件（已记过行数的保留原累计）
+                        fileStats.putIfAbsent(args.optString("path"), IntArray(2))
                     }
                 }
+                // 55 轮：每次结算后汇总值全部由 fileStats 派生（与 rebuildStatusBarFromMessages 同源口径）
+                filesChanged = fileStats.size
+                linesAdded = fileStats.values.sumOf { it[0] }
+                linesRemoved = fileStats.values.sumOf { it[1] }
             }
 
             try {
@@ -555,6 +573,7 @@ class AgentRunCoordinator @Inject constructor(
                     filesChanged = filesChanged,
                     linesAdded = linesAdded,
                     linesRemoved = linesRemoved,
+                    fileChanges = fileStats.map { FileChangeStat(it.key, it.value[0], it.value[1]) },
                 )
             } catch (failure: AgentFailure) {
                 val error = classifyAgentError(failure.event.message, request.unsupportedHint)
@@ -578,6 +597,7 @@ class AgentRunCoordinator @Inject constructor(
                     filesChanged = filesChanged,
                     linesAdded = linesAdded,
                     linesRemoved = linesRemoved,
+                    fileChanges = fileStats.map { FileChangeStat(it.key, it.value[0], it.value[1]) },
                 )
             } catch (ce: CancellationException) {
                 flushRound()
@@ -603,6 +623,7 @@ class AgentRunCoordinator @Inject constructor(
                         filesChanged = filesChanged,
                         linesAdded = linesAdded,
                         linesRemoved = linesRemoved,
+                        fileChanges = fileStats.map { FileChangeStat(it.key, it.value[0], it.value[1]) },
                     )
                 }
                 throw ce
@@ -661,6 +682,7 @@ class AgentRunCoordinator @Inject constructor(
         filesChanged: Int = 0,
         linesAdded: Int = 0,
         linesRemoved: Int = 0,
+        fileChanges: List<FileChangeStat> = emptyList(),
     ) {
         val conversationId = request.conversationId
         val persistText = finalText.ifBlank { text }
@@ -739,6 +761,7 @@ class AgentRunCoordinator @Inject constructor(
                 filesChanged = filesChanged,
                 linesAdded = linesAdded,
                 linesRemoved = linesRemoved,
+                fileChanges = fileChanges,
                 wasCancelled = wasCancelled,
             ),
         )

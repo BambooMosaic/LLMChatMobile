@@ -389,6 +389,29 @@ interface AppStrings {
     val statusBarWaitingAnswer: String
     /** 54 轮：状态栏展开面板标题。 */
     val statusBarPlanTitle: String
+    /** 54/55 轮：状态栏文件面板标题。 */
+    val statusBarFilesTitle: String
+    // ===== 55 轮：智能体最终输出附件卡片（消息底部文件卡片 + 应用内查看器 + 外部打开）=====
+    /** 附件类型标签：图片类文件。 */
+    val agentAttachmentTypeImage: String
+    /** 附件类型标签：代码/文本等其他文件。 */
+    val agentAttachmentTypeCode: String
+    /** 附件菜单：查看图片（应用内 Dialog）。 */
+    val agentAttachmentViewImage: String
+    /** 附件菜单：查看代码/文本（应用内滚动预览）。 */
+    val agentAttachmentViewCode: String
+    /** 附件菜单：使用外部打开（拷贝 cacheDir/shared 后 FileProvider + ACTION_VIEW）。 */
+    val agentAttachmentOpenExternal: String
+    /** 附件代码预览截断提示：文件较大，仅显示前 limit 字符（55 轮修复改单参数，有界读取拿不到完整字符数）。 */
+    fun agentAttachmentTruncated(limit: Int): String
+    /** 附件图片解码失败 / 文本读取失败的通用错误文案。 */
+    val agentAttachmentLoadFailed: String
+    /** 附件外部打开：文件超 50MB 拒绝拷贝。 */
+    val agentAttachmentTooLarge: String
+    /** 附件外部打开：拷贝/拉起外部应用失败（IO/Security/无处理应用）。 */
+    val agentAttachmentOpenFailed: String
+    /** 附件操作：工作区相对路径解析失败（文件不存在/已删除/路径非法）。 */
+    val agentAttachmentNotFound: String
     // ===== 37 轮：模式弹窗双标签 + 智能体面板 / 工作区 =====
     /** 模式弹窗顶部标签。 */
     val agentTabChat: String
@@ -863,6 +886,18 @@ private val ZhCN = object : AppStrings {
     override fun statusBarFilesChanged(count: Int, added: Int, removed: Int) = "$count 个文件变更 +$added −$removed"
     override val statusBarWaitingAnswer = "等待回答"
     override val statusBarPlanTitle = "任务计划"
+    override val statusBarFilesTitle = "文件变更"
+    // ===== 55 轮：智能体最终输出附件卡片 =====
+    override val agentAttachmentTypeImage = "图片"
+    override val agentAttachmentTypeCode = "代码"
+    override val agentAttachmentViewImage = "查看图片"
+    override val agentAttachmentViewCode = "查看代码"
+    override val agentAttachmentOpenExternal = "使用外部打开"
+    override fun agentAttachmentTruncated(limit: Int) = "文件较大，仅显示前 $limit 字符"
+    override val agentAttachmentLoadFailed = "加载失败"
+    override val agentAttachmentTooLarge = "文件过大，无法外部打开"
+    override val agentAttachmentOpenFailed = "外部打开失败"
+    override val agentAttachmentNotFound = "文件不存在或已被删除"
     // ===== 37 轮：模式弹窗双标签 + 智能体面板 / 工作区 =====
     override val agentTabChat = "对话"
     override val agentTabAgent = "智能体"
@@ -1283,6 +1318,18 @@ private val ZhTW = object : AppStrings {
     override fun statusBarFilesChanged(count: Int, added: Int, removed: Int) = "$count 個檔案變更 +$added −$removed"
     override val statusBarWaitingAnswer = "等待回答"
     override val statusBarPlanTitle = "任務計劃"
+    override val statusBarFilesTitle = "檔案變更"
+    // ===== 55 輪：智能體最終輸出附件卡片 =====
+    override val agentAttachmentTypeImage = "圖片"
+    override val agentAttachmentTypeCode = "代碼"
+    override val agentAttachmentViewImage = "查看圖片"
+    override val agentAttachmentViewCode = "查看代碼"
+    override val agentAttachmentOpenExternal = "使用外部開啟"
+    override fun agentAttachmentTruncated(limit: Int) = "檔案較大，僅顯示前 $limit 字元"
+    override val agentAttachmentLoadFailed = "載入失敗"
+    override val agentAttachmentTooLarge = "檔案過大，無法外部開啟"
+    override val agentAttachmentOpenFailed = "外部開啟失敗"
+    override val agentAttachmentNotFound = "檔案不存在或已被刪除"
     // ===== 37 輪：模式彈窗雙標籤 + 智能體面板 / 工作區 =====
     override val agentTabChat = "對話"
     override val agentTabAgent = "智能體"
@@ -1703,6 +1750,18 @@ private val EnUS = object : AppStrings {
     override fun statusBarFilesChanged(count: Int, added: Int, removed: Int) = "$count file(s) changed +$added −$removed"
     override val statusBarWaitingAnswer = "waiting for you"
     override val statusBarPlanTitle = "Task plan"
+    override val statusBarFilesTitle = "Files changed"
+    // ===== Round 55: agent final-output attachment cards =====
+    override val agentAttachmentTypeImage = "Image"
+    override val agentAttachmentTypeCode = "Code"
+    override val agentAttachmentViewImage = "View image"
+    override val agentAttachmentViewCode = "View code"
+    override val agentAttachmentOpenExternal = "Open externally"
+    override fun agentAttachmentTruncated(limit: Int) = "File too large — showing only the first $limit characters"
+    override val agentAttachmentLoadFailed = "Failed to load"
+    override val agentAttachmentTooLarge = "File too large to open externally"
+    override val agentAttachmentOpenFailed = "Failed to open externally"
+    override val agentAttachmentNotFound = "File not found or deleted"
     // ===== Round 37: mode dialog tabs + agent panel / workspace =====
     override val agentTabChat = "Chat"
     override val agentTabAgent = "Agent"

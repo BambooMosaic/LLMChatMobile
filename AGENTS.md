@@ -9,10 +9,10 @@
 - 子 Agent 规格里的行号可能有偏移——按内容定位而非盲跟行号（多次实测）。
 - 模拟器 e2e 也派子 Agent 做（费上下文）：规格里写清 adb 命令、坐标技巧、截图路径。
 
-## 当前版本线（稳定 1.1.0 + 预发布 1.1.1-prerelease.2，54 轮）
-- **移动端**：稳定通道 **1.1.0（vc54，Latest）**；预发布 **1.1.1-prerelease.2（vc56）** = 54 轮任务面板展开/半透明适配/无头静音 + 53 轮状态栏/计划工具 + 52 轮修复随线
+## 当前版本线（稳定 1.1.0 + 预发布 1.1.1-prerelease.3，55 轮）
+- **移动端**：稳定通道 **1.1.0（vc54，Latest）**；预发布 **1.1.1-prerelease.3（vc57）** = 55 轮文件面板/附件/检测修复 + 54 轮面板展开/半透明适配/无头静音 + 53 轮状态栏/计划工具 + 52 轮修复随线
 - **桌面端**：Desktop beta0.1.0 已发布 prerelease（tag desktop-beta0.1.0，首个桌面 GH release）；beta0.2 待对齐移动端 1.1 末版
-- 手机 f5673eee（22021211RC / munch）已装 1.1.1-prerelease.2（vc56）；模拟器 e2e 全矩阵通过（GLM glm-5.3-flash）
+- 手机 f5673eee（22021211RC / munch）已装 1.1.1-prerelease.3（vc57）；模拟器 e2e 全矩阵通过（GLM glm-5.3-flash）
 
 ## 架构关键决策（防止遗忘）
 - 31 轮起 release 启用 R8 + 资源收缩，正式包 2.1~2.6MB 正常（1.0.0 = 2.13MB，1.1.0 = 2.51MB）
@@ -134,6 +134,23 @@
   发布流程注：gh release create 会按远端 main HEAD 自动建 tag——文档同步提交后发版要
   把 tag 挪到最终提交（`gh api -X PATCH .../git/refs/tags/<tag> -f sha=<sha> -F force=true`，
   -f 传的 force 是字符串会 422，必须 -F）；单测 141 不变（纯 UI/交互改动）
+
+- 55 轮（12-23，**1.1.1-prerelease.3 已发布**，vc57）：**文件面板**（chip② 可点击 →
+  AgentFilePanel 逐文件名/相对路径/累计 ±行；`fileStats: LinkedHashMap<String, IntArray>` 按路径
+  累计，汇总值（filesChanged/两行数）全部由 map 派生，协调器/VM rebuild 同源）+
+  **输出附带文件**（最终消息底部附件卡：`deriveAttachmentPaths` 从消息 toolCalls 渲染期派生
+  ——零持久化改动，历史自动回显；delete 为某路径末次操作时剔除；图片「查看图片」采样解码
+  ≤2048px 深底 Dialog / 文本「查看代码」限长 10 万流式读取+截断提示 / 均可「使用外部打开」
+  FileProvider cacheDir/shared + ACTION_VIEW ≤50MB 拷贝 IO 化）；manifest 加 FileProvider
+  （authorities=${applicationId}.fileprovider）+ res/xml/file_paths.xml 仅开放 cache/shared；
+  **双路检测修复 5 项**：外部打开拷贝 Dispatchers.IO（原主线程可 ANR）/ 代码查看器限长流式读
+  （原 readText 全量载入 50MB 级附件可 OOM）/ 切会话 LaunchedEffect(currentId) 重置双面板
+  展开态 / 附件剔除已删除文件（lastOp 顺序感知）/ 行数统计 countContentLines
+  （trimEnd 尾换行修多计 1，协调器+VM 三处同口径）；单测 141 不变；双路检测（静态
+  2P1+3P2 全修 + 平板 e2e 六场景全 PASS，GLM 429 限流横幅再验）；54/55 两轮由三个顺序
+  子 agent 实现（文件面板 → 附件 → 检测修复），主会话逐 diff 复核；发布约定补充：
+  **版本标题一律纯版本号（prerelease 也是）**，说明尾部统一加「下载 …apk 安装后即可使用
+  （同签名覆盖安装，数据无损）」+ 单测/包体行
 
 ## 发布约定
 - 移动端：tag=裸版本号；资产 LLMChat_<版本>_android_release.apk

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 55 轮：智能体附件「使用外部打开」的 FileProvider 共享路径——
+     仅开放 cacheDir/shared/（openFileExternally 拷贝目标目录，其余目录一律不可分享） -->
+<paths>
+    <cache-path
+        name="shared"
+        path="shared/" />
+</paths>

@@ -25,9 +25,9 @@ android {
         applicationId = "com.bamboomosaic.llmchat"
         minSdk = 24
         targetSdk = 35
-        // 54 轮：1.1.1-prerelease.2——任务面板点击展开/点外部收起 + 涟漪限定胶囊内 + 半透明档适配 + 无头浏览器静音
-        versionCode = 56
-        versionName = "1.1.1-prerelease.2"
+        // 55 轮：1.1.1-prerelease.3——文件面板 + 输出附带文件/图片 + 双路检测修复 5 项（含 prerelease.1/.2 全部内容）
+        versionCode = 57
+        versionName = "1.1.1-prerelease.3"
     }
 
     compileOptions {

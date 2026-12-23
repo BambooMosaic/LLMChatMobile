@@ -89,6 +89,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -106,8 +107,10 @@ import com.bamboomosaic.llmchat.core.domain.ChatMessage
 import com.bamboomosaic.llmchat.core.domain.MessageRole
 import com.bamboomosaic.llmchat.core.domain.Providers
 import com.bamboomosaic.llmchat.feature.chat.i18n.LocalAppStrings
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val MessageSpacing = 12.dp
 private val TurnSpacing = 24.dp
@@ -120,6 +123,86 @@ private var notifPermissionRequestedInProcess = false
 /** 48 轮：导出建议文件名清洗——Windows/Android 非法文件名字符替换为下划线。 */
 private fun String.sanitizedFileName(): String =
     replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifBlank { "export" }
+
+/** 55 轮：附件「使用外部打开」的拷贝上限（50MB，超出直接拒绝不拷贝）。 */
+private const val EXTERNAL_OPEN_MAX_BYTES = 50L * 1024 * 1024
+
+/** 55 轮：附件代码/文本预览的字符上限（超出截断并附提示行）。 */
+private const val CODE_PREVIEW_MAX_CHARS = 100_000
+
+/** 55 轮：图片类附件扩展名（命中走图片查看器，其余走代码/文本查看器）。 */
+private val IMAGE_ATTACHMENT_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
+
+/** 55 轮：按扩展名判定附件是否图片类（取 `/` 后最后一段的 `.` 后缀，小写比对）。 */
+private fun isImageAttachmentPath(path: String): Boolean =
+    path.substringAfterLast('/').substringAfterLast('.', "").lowercase() in IMAGE_ATTACHMENT_EXTENSIONS
+
+/**
+ * 55 轮：智能体附件「使用外部打开」——工作区文件拷贝到 cacheDir/shared/（目录先建，
+ * 同名覆盖）后经 FileProvider（authorities = "<packageName>.fileprovider"，见
+ * AndroidManifest 的 provider 声明与 res/xml/file_paths.xml 的 cache-path）取只读
+ * content:// URI，按扩展名配 MIME（未知回退 application/octet-stream）后 ACTION_VIEW。
+ * 文件 >50MB 拒绝拷贝；返回 null = 成功，否则返回错误文案（调用方 Toast 提示）。
+ * 55 轮修复：length()/mkdirs()/copyTo() 属磁盘 IO，整体挂到 Dispatchers.IO
+ * （调用点在 rememberCoroutineScope().launch 协程内，直接兼容 suspend）。
+ */
+private suspend fun openFileExternally(
+    context: android.content.Context,
+    workspaceFile: java.io.File,
+    fileName: String,
+    s: com.bamboomosaic.llmchat.feature.chat.i18n.AppStrings,
+): String? = withContext(Dispatchers.IO) {
+    try {
+        if (workspaceFile.length() > EXTERNAL_OPEN_MAX_BYTES) return@withContext s.agentAttachmentTooLarge
+        val sharedDir = java.io.File(context.cacheDir, "shared").apply { mkdirs() }
+        val dst = java.io.File(sharedDir, fileName)
+        workspaceFile.copyTo(dst, overwrite = true)
+        val uri = androidx.core.content.FileProvider.getUriForFile(
+            context,
+            context.packageName + ".fileprovider",
+            dst,
+        )
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+        val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+            ?: "application/octet-stream"
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW)
+            .setDataAndType(uri, mime)
+            .addFlags(
+                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    android.content.Intent.FLAG_ACTIVITY_NEW_TASK,
+            )
+        context.startActivity(intent)
+        null
+    } catch (_: java.io.IOException) {
+        s.agentAttachmentOpenFailed
+    } catch (_: SecurityException) {
+        s.agentAttachmentOpenFailed
+    } catch (_: android.content.ActivityNotFoundException) {
+        // 系统无应用能处理该类型（IOException/SecurityException 之外的真实失败面），同文案兜底
+        s.agentAttachmentOpenFailed
+    }
+}
+
+/**
+ * 55 轮：附件图片采样解码——先 decodeBounds 量尺寸（不占像素内存），按最长边 ≤2048px
+ * 以 2 的幂计算 inSampleSize 再正式解码，防大图直接解码 OOM；解码失败（含非图片文件）
+ * 返回 null。
+ */
+private fun decodeSampledBitmap(file: java.io.File): android.graphics.Bitmap? {
+    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    android.graphics.BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    var w = bounds.outWidth
+    var h = bounds.outHeight
+    while (w > 2048 || h > 2048) {
+        w = w shr 1
+        h = h shr 1
+        sample = sample shl 1
+    }
+    val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+    return android.graphics.BitmapFactory.decodeFile(file.absolutePath, opts)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -162,6 +245,14 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     val agentStatusBar by viewModel.agentStatusBar.collectAsState()
     // 54 轮：任务面板展开态——挂 chatBody 层，展开时列表区加「点击任意处关闭」的透明拦截层
     var planPanelExpanded by remember { mutableStateOf(false) }
+    // 55 轮：文件变更面板展开态（chip② 点击展开）——与任务面板互斥（两处 clickable 里互相置 false）
+    var filesPanelExpanded by remember { mutableStateOf(false) }
+    // 55 轮修复：切会话重置面板展开态——两 var 是 remember 记忆态，跨会话残留会让新会话
+    // 首帧带着旧会话的展开面板；key = 当前会话 id（ChatViewModel.currentConversationId）
+    LaunchedEffect(currentId) {
+        planPanelExpanded = false
+        filesPanelExpanded = false
+    }
 
     // 34 轮：rememberSaveable——旋转/折叠屏展开重建 Activity 时正在输入的文字不再丢失
     var input by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
@@ -261,6 +352,44 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+
+    // 55 轮：智能体附件查看器状态（文件卡片 → 应用内 Dialog；File 由 VM 把工作区相对
+    // 路径解析而来）+ 三类操作入口（看图/看码/外部打开，解析失败统一 Toast）
+    var attachmentImageFile by remember { mutableStateOf<java.io.File?>(null) }
+    var attachmentCodeFile by remember { mutableStateOf<java.io.File?>(null) }
+    fun showAttachmentImage(path: String) {
+        scope.launch {
+            val f = viewModel.resolveAgentAttachmentFile(path)
+            if (f == null) {
+                android.widget.Toast.makeText(screenContext, s.agentAttachmentNotFound, android.widget.Toast.LENGTH_SHORT).show()
+            } else {
+                attachmentImageFile = f
+            }
+        }
+    }
+    fun showAttachmentCode(path: String) {
+        scope.launch {
+            val f = viewModel.resolveAgentAttachmentFile(path)
+            if (f == null) {
+                android.widget.Toast.makeText(screenContext, s.agentAttachmentNotFound, android.widget.Toast.LENGTH_SHORT).show()
+            } else {
+                attachmentCodeFile = f
+            }
+        }
+    }
+    fun openAttachmentExternally(path: String) {
+        scope.launch {
+            val f = viewModel.resolveAgentAttachmentFile(path)
+            val err = if (f == null) {
+                s.agentAttachmentNotFound
+            } else {
+                openFileExternally(screenContext, f, path.substringAfterLast('/'), s)
+            }
+            if (err != null) {
+                android.widget.Toast.makeText(screenContext, err, android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     // 流式生成时跟随到底部；用户手动往上翻看历史时不打扰。
     // 切换/打开会话后的第一次渲染先强制滚到最新。
@@ -792,30 +921,41 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                             else -> 0
                         },
                         onToggleTts = { viewModel.toggleTts(msg.dbId, msg.text) },
+                        // 55 轮：附件卡片操作（工作区相对路径 → 解析 File 后分发；仅智能体消息渲染）
+                        onViewAttachmentImage = { showAttachmentImage(it) },
+                        onViewAttachmentCode = { showAttachmentCode(it) },
+                        onOpenAttachmentExternally = { openAttachmentExternally(it) },
                     )
                     }
                 }
                 // 底部锚点：scrollToItem 只能把某项"顶部"对齐视口，而单条消息可能很长
                 // （思考内容 + 正文），所以额外放一个空项作为真正的末尾参照。
                 item(key = "bottom-anchor") {
-                    // 53 轮：状态栏悬浮时给列表底部留出 chips 高度，最新消息不被浮层遮住
+                    // 53 轮：状态栏悬浮时给列表底部留出 chips 高度，最新消息不被浮层遮住；
+                    // 55 轮：任一面板（任务/文件）展开时同样保留（面板叠在 chips 上方，
+                    // chips 可见性条件在面板收起时依旧成立——并集防条件切换抖动）
                     Spacer(
                         Modifier.height(
                             if (effectiveModeId == com.bamboomosaic.llmchat.core.domain.ModeConfig.AGENT &&
-                                agentStatusBar?.hasVisibleChip == true
+                                (agentStatusBar?.hasVisibleChip == true || planPanelExpanded || filesPanelExpanded)
                             ) 52.dp else 1.dp
                         ),
                     )
                 }
             }
 
-            // 54 轮：面板展开时给列表区加透明拦截层——点击任意处关闭任务面板（拦截层在
-            // LazyColumn 之上、面板之下；面板/chips 自身的点击不被拦截）
-            if (planPanelExpanded && agentStatusBar?.hasVisibleChip == true) {
+            // 54 轮：面板展开时给列表区加透明拦截层——点击任意处关闭展开的面板（55 轮起含
+            // 文件面板；拦截层在 LazyColumn 之上、面板之下；面板/chips 自身的点击不被拦截）
+            if ((planPanelExpanded || filesPanelExpanded) && agentStatusBar?.hasVisibleChip == true) {
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .pointerInput(Unit) { detectTapGestures { planPanelExpanded = false } },
+                        .pointerInput(Unit) {
+                            detectTapGestures {
+                                planPanelExpanded = false
+                                filesPanelExpanded = false
+                            }
+                        },
                 )
             }
 
@@ -833,8 +973,10 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                     if (data.hasVisibleChip) {
                         AgentStatusBarChips(
                             data = data,
-                            expanded = planPanelExpanded,
-                            onExpandedChange = { planPanelExpanded = it },
+                            planExpanded = planPanelExpanded,
+                            filesExpanded = filesPanelExpanded,
+                            onPlanExpandedChange = { planPanelExpanded = it },
+                            onFilesExpandedChange = { filesPanelExpanded = it },
                         )
                     }
                 }
@@ -1126,6 +1268,14 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                 androidx.compose.material3.TextButton(onClick = { showImportRestart = false }) { Text(s.cancel) }
             },
         )
+    }
+
+    // 55 轮：智能体附件查看器（文件卡片菜单触发；File 已由 VM 解析工作区相对路径而来）
+    attachmentImageFile?.let { file ->
+        AgentImageViewerDialog(file = file, onDismiss = { attachmentImageFile = null })
+    }
+    attachmentCodeFile?.let { file ->
+        AgentCodeViewerDialog(file = file, onDismiss = { attachmentCodeFile = null })
     }
 
     // 新建对话：模式选择弹窗
@@ -1533,6 +1683,12 @@ private fun MessageBubble(
     /** 0=空闲 1=合成中 2=播放中（仅本条消息的态）。 */
     ttsBusy: Int = 0,
     onToggleTts: () -> Unit = {},
+    /** 55 轮：附件操作（入参 = 工作区相对路径）——查看图片；null = 不渲染附件卡片。 */
+    onViewAttachmentImage: ((String) -> Unit)? = null,
+    /** 55 轮：附件操作（入参 = 工作区相对路径）——查看代码/文本。 */
+    onViewAttachmentCode: ((String) -> Unit)? = null,
+    /** 55 轮：附件操作（入参 = 工作区相对路径）——拷贝后交系统外部打开。 */
+    onOpenAttachmentExternally: ((String) -> Unit)? = null,
 ) {
     val s = LocalAppStrings.current
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
@@ -1732,6 +1888,34 @@ private fun MessageBubble(
                     } else {
                         // 生成结束后再按 Markdown 渲染（代码块自带语言标签 + 复制按钮）
                         MarkdownText(content = message.text)
+                    }
+
+                    // 55 轮：智能体最终输出附件——本次产出文件卡片列表（正文之后；
+                    // 渲染期从 toolCalls 派生不落库，历史消息自然回显；任一附件回调为 null
+                    // = 调用方不支持的渲染路径，直接不展示。remember key 必须含 isStreaming：
+                    // 流式期间门禁为 false 缓存了空列表，结束后 toolCalls 实例可能不变，
+                    // 只按 toolCalls 记键会吐出过期空列表导致附件永不出现）
+                    val attachmentPaths = remember(message.isStreaming, message.toolCalls) {
+                        if (!message.isStreaming &&
+                            message.toolCalls.any { it.success == true && it.name in AgentFileToolNames }
+                        ) {
+                            deriveAttachmentPaths(message.toolCalls)
+                        } else {
+                            emptyList()
+                        }
+                    }
+                    if (attachmentPaths.isNotEmpty() &&
+                        onViewAttachmentImage != null &&
+                        onViewAttachmentCode != null &&
+                        onOpenAttachmentExternally != null
+                    ) {
+                        Spacer(Modifier.height(8.dp))
+                        AgentAttachmentCards(
+                            paths = attachmentPaths,
+                            onViewImage = onViewAttachmentImage,
+                            onViewCode = onViewAttachmentCode,
+                            onOpenExternally = onOpenAttachmentExternally,
+                        )
                     }
 
                     // 联网搜索完成标记：缩小字号、降低透明度，固定在消息末尾
@@ -1950,17 +2134,25 @@ private fun AgentToolCallCard(call: com.bamboomosaic.llmchat.core.domain.ToolCal
  * 54 轮：chip 行可点击（有任务计划时）——展开/收起 [AgentPlanPanel] 大悬浮窗（仍在消息
  * 列表上层的浮层，非居中弹窗），逐项查看任务与完成状态；点击屏幕其他位置收起
  * （收起拦截层由调用方挂载在列表区，展开态提升至 chatBody 层经参数传入）。
+ * 55 轮：chip② 同样可点击（filesChanged>0 时）展开/收起 [AgentFilePanel] 逐文件面板；
+ * 两面板互斥——chip①/chip② 两处 clickable 里互相置 false。
  */
 @Composable
 private fun AgentStatusBarChips(
     data: AgentStatusBarData,
-    expanded: Boolean,
-    onExpandedChange: (Boolean) -> Unit,
+    planExpanded: Boolean,
+    filesExpanded: Boolean,
+    onPlanExpandedChange: (Boolean) -> Unit,
+    onFilesExpandedChange: (Boolean) -> Unit,
 ) {
     val s = LocalAppStrings.current
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        if (expanded && data.planTasks.isNotEmpty()) {
+        if (planExpanded && data.planTasks.isNotEmpty()) {
             AgentPlanPanel(data)
+            Spacer(Modifier.height(6.dp))
+        }
+        if (filesExpanded && data.fileChanges.isNotEmpty()) {
+            AgentFilePanel(data)
             Spacer(Modifier.height(6.dp))
         }
         Row(
@@ -1974,7 +2166,8 @@ private fun AgentStatusBarChips(
             if (data.dot != StatusBarDot.IDLE || data.planTotal > 0) {
                 Row(
                     // 54 轮：点击展开任务面板——clickable 放在 clip 之后，涟漪限制在胶囊内；
-                    // 玻璃档（半透明/毛玻璃）背景半透明 + 无投影
+                    // 玻璃档（半透明/毛玻璃）背景半透明 + 无投影。
+                    // 55 轮：展开任务面板的同时强制收起文件面板（两面板互斥）
                     modifier = Modifier
                         .shadow(
                             elevation = if (LocalGlassLevel.current >= 1) 0.dp else 3.dp,
@@ -1990,7 +2183,10 @@ private fun AgentStatusBarChips(
                             },
                         )
                         .border(width = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant, shape = RoundedCornerShape(50))
-                        .clickable(enabled = data.planTotal > 0) { onExpandedChange(!expanded) }
+                        .clickable(enabled = data.planTotal > 0) {
+                            onFilesExpandedChange(false)
+                            onPlanExpandedChange(!planExpanded)
+                        }
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -2025,7 +2221,9 @@ private fun AgentStatusBarChips(
                     )
                 }
             }
-            // chip ②：文件变更摘要（filesChanged>0 才渲染；+/数字绿、−/数字红，取自完整文案内的 token 定位）
+            // chip ②：文件变更摘要（filesChanged>0 才渲染；+/数字绿、−/数字红，取自完整文案内的
+            // token 定位）。55 轮：可点击展开逐文件面板（AgentFilePanel），写法同 chip①——
+            // clickable 放在 clip 之后，涟漪限制在胶囊内；展开时强制收起任务面板（互斥）
             if (data.filesChanged > 0) {
                 Spacer(Modifier.width(6.dp))
                 val filesText = s.statusBarFilesChanged(data.filesChanged, data.linesAdded, data.linesRemoved)
@@ -2067,6 +2265,10 @@ private fun AgentStatusBarChips(
                             },
                         )
                         .border(width = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant, shape = RoundedCornerShape(50))
+                        .clickable(enabled = data.filesChanged > 0) {
+                            onPlanExpandedChange(false)
+                            onFilesExpandedChange(!filesExpanded)
+                        }
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -2195,6 +2397,337 @@ private fun AgentPlanPanel(data: AgentStatusBarData) {
                 }
             }
             Spacer(Modifier.height(6.dp))
+        }
+    }
+}
+
+/**
+ * 55 轮：文件变更面板大悬浮窗——chip② 点击展开的浮层（与 [AgentPlanPanel] 同款风格，
+ * 非居中弹窗），浮在消息列表上层。逐文件列出：8dp 圆点（模块无 material-icons 扩展
+ * 依赖，grep 全模块无 Icons. 用法，圆点为 outline 色占位）+ 文件名 + 相对路径次级文本
+ * （与文件名相同——即工作区根级文件——时只显示文件名）+ 该文件 +新增 −移除
+ * （+绿 0xFF43A047 / −红 error，染色与 chips 同口径）。头部「文件变更 · N 个文件变更
+ * +A −B」。高度上限 300dp，超长列表内部滚动；点击面板外任意处收起（拦截层沿用
+ * planPanelExpanded 机制，见调用方）。
+ */
+@Composable
+private fun AgentFilePanel(data: AgentStatusBarData) {
+    val s = LocalAppStrings.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth(0.94f)
+            .shadow(
+                elevation = if (LocalGlassLevel.current >= 1) 0.dp else 6.dp,
+                shape = RoundedCornerShape(16.dp),
+                clip = false,
+            )
+            .clip(RoundedCornerShape(16.dp))
+            // 玻璃档适配与任务面板同款：面板面积大、文字密——透明度比小 chips（0.82）更高
+            // （0.92），防底下消息透字干扰阅读
+            .background(
+                if (LocalGlassLevel.current >= 1) {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                },
+            )
+            .border(width = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant, shape = RoundedCornerShape(16.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .heightIn(max = 300.dp)
+            .verticalScroll(rememberScrollState()),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = s.statusBarFilesTitle,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = s.statusBarFilesChanged(data.filesChanged, data.linesAdded, data.linesRemoved),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        data.fileChanges.forEach { stat ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .background(MaterialTheme.colorScheme.outline, RoundedCornerShape(50)),
+                )
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    val name = stat.path.substringAfterLast('/')
+                    Text(
+                        text = name,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (stat.path != name) {
+                        Text(
+                            text = stat.path,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                // +A −B：+绿 −红拆 Text（与 chips 同色口径；−用 U+2212 与完整文案一致）
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "+${stat.added}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = androidx.compose.ui.graphics.Color(0xFF43A047),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = "−${stat.removed}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+    }
+}
+
+/**
+ * 55 轮：智能体附件卡片列表——本次产出的工作区文件竖排卡片（渲染期从 toolCalls 派生，
+ * 不落库），与消息同宽，高度上限 220dp 超长内部滚动（同 AgentPlanPanel 的
+ * heightIn + verticalScroll 写法）；外层 clip 圆角防溢出。每行 Surface（圆角 12dp +
+ * surfaceVariant 底，玻璃档适配照抄 AgentPlanPanel 的 LocalGlassLevel 分支，透明度 0.82）
+ * 内含文件名（bodySmall）+ 相对路径次级文本（与文件名相同即根级文件时省略）+ 类型标签
+ * （labelSmall onSurfaceVariant：图片/代码）；行点击弹 DropdownMenu（锚定该行）——
+ * 图片类给「查看图片/使用外部打开」，其他给「查看代码/使用外部打开」。
+ */
+@Composable
+private fun AgentAttachmentCards(
+    paths: List<String>,
+    onViewImage: (String) -> Unit,
+    onViewCode: (String) -> Unit,
+    onOpenExternally: (String) -> Unit,
+) {
+    val s = LocalAppStrings.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .heightIn(max = 220.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        paths.forEach { path ->
+            val isImage = isImageAttachmentPath(path)
+            var menuExpanded by remember(path) { mutableStateOf(false) }
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (LocalGlassLevel.current >= 1) {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.82f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { menuExpanded = true },
+            ) {
+                Box {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            val name = path.substringAfterLast('/')
+                            Text(
+                                text = name,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            if (path != name) {
+                                Text(
+                                    text = path,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (isImage) s.agentAttachmentTypeImage else s.agentAttachmentTypeCode,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                        containerColor = glassSurfaceColor(),
+                        shadowElevation = if (LocalGlassLevel.current >= 1) 0.dp else 8.dp,
+                    ) {
+                        GlassPopupEffect()
+                        DropdownMenuItem(
+                            text = { Text(if (isImage) s.agentAttachmentViewImage else s.agentAttachmentViewCode) },
+                            onClick = {
+                                menuExpanded = false
+                                if (isImage) onViewImage(path) else onViewCode(path)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(s.agentAttachmentOpenExternal) },
+                            onClick = {
+                                menuExpanded = false
+                                onOpenExternally(path)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 55 轮：附件图片查看弹窗——黑底（Color.Black）Dialog，[decodeSampledBitmap] 在 IO 线程
+ * 采样解码（最长边 ≤2048px）后 ContentScale.Fit 铺满展示；顶部右上角关闭按钮（模块无
+ * material-icons 扩展依赖，沿用文本「✕」惯例）；解码失败/非图片文件居中显示错误文案。
+ * 文件由调用方经 ChatViewModel.resolveAgentAttachmentFile 解析为 File 后传入。
+ */
+@Composable
+private fun AgentImageViewerDialog(file: java.io.File, onDismiss: () -> Unit) {
+    val s = LocalAppStrings.current
+    var decodeFailed by remember(file.path) { mutableStateOf(false) }
+    val bitmap by produceState<android.graphics.Bitmap?>(null, file.path) {
+        val bmp = withContext(Dispatchers.IO) { runCatching { decodeSampledBitmap(file) }.getOrNull() }
+        if (bmp == null) decodeFailed = true
+        value = bmp
+    }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(androidx.compose.ui.graphics.Color.Black),
+        ) {
+            val bmp = bitmap
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = file.name,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else if (decodeFailed) {
+                // 解码中（decodeFailed=false 且 bitmap=null）显示纯黑不闪错误文案
+                Text(
+                    text = s.agentAttachmentLoadFailed,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = androidx.compose.ui.graphics.Color.White,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+            }
+            // 关闭：右上角悬浮（黑底上白字）
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.align(Alignment.TopEnd),
+            ) {
+                Text(
+                    text = "✕",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = androidx.compose.ui.graphics.Color.White,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 55 轮：附件代码/文本查看弹窗——surfaceVariant 圆角 16 卡片（padding 后高度上限 480dp，
+ * 短内容随内容收缩），标题行 = 文件名 + 关闭「✕」，分隔线后等宽字体（bodySmall）正文
+ * 内部滚动；内容 IO 线程读取，超 100_000 字符截断并在尾部附提示行；读取失败显示错误文案。
+ * 文件由调用方解析为 File 传入。
+ * 55 轮修复：不再 readText() 全量载入（大文件 OOM 风险），改 8k 缓冲有界读取——
+ * 累计到 100_000 字符即停，此后内容永不进内存；截断提示改为单参数文案。
+ */
+@Composable
+private fun AgentCodeViewerDialog(file: java.io.File, onDismiss: () -> Unit) {
+    val s = LocalAppStrings.current
+    // 读取结果二元组（正文 / 是否截断）；null = 读取中
+    var result by remember(file.path) { mutableStateOf<Pair<String, Boolean>?>(null) }
+    var readFailed by remember(file.path) { mutableStateOf(false) }
+    LaunchedEffect(file.path) {
+        readFailed = false
+        val r = withContext(Dispatchers.IO) {
+            runCatching {
+                val buffer = StringBuilder()
+                var capped = false
+                java.io.InputStreamReader(java.io.FileInputStream(file).buffered()).use { r ->
+                    val buf = CharArray(8192)
+                    while (true) {
+                        val n = r.read(buf)
+                        if (n < 0) break
+                        if (buffer.length + n > CODE_PREVIEW_MAX_CHARS) {
+                            buffer.append(buf, 0, CODE_PREVIEW_MAX_CHARS - buffer.length)
+                            capped = true
+                            break
+                        }
+                        buffer.append(buf, 0, n)
+                    }
+                }
+                Pair(buffer.toString(), capped)
+            }.getOrNull()
+        }
+        if (r == null) readFailed = true else result = r
+    }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp))
+                .padding(16.dp)
+                .heightIn(max = 480.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = file.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onDismiss, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                    Text("✕", style = MaterialTheme.typography.titleMedium)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            HorizontalDivider()
+            Spacer(Modifier.height(8.dp))
+            val r = result
+            if (r == null) {
+                if (readFailed) {
+                    Text(
+                        text = s.agentAttachmentLoadFailed,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            } else {
+                val (content, truncated) = r
+                Text(
+                    text = if (truncated) {
+                        // 55 轮修复：有界读取拿不到完整字符数，截断提示只带上限单参数
+                        content + "\n\n" + s.agentAttachmentTruncated(CODE_PREVIEW_MAX_CHARS)
+                    } else {
+                        content
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                )
+            }
         }
     }
 }

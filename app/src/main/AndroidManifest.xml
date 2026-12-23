@@ -49,6 +49,19 @@
             android:name="androidx.work.impl.WorkManagerInitializer"
             android:value="androidx.startup"
             tools:node="remove" />
+
+        <!-- 55 轮：智能体附件「使用外部打开」——工作区文件拷贝到 cacheDir/shared/ 后
+             经 FileProvider 取只读 content:// URI 交 ACTION_VIEW（路径声明见 res/xml/file_paths.xml；
+             authorities 与 ChatScreen.openFileExternally 逐字一致） -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 
 </manifest>
