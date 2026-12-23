@@ -25,9 +25,9 @@ android {
         applicationId = "com.bamboomosaic.llmchat"
         minSdk = 24
         targetSdk = 35
-        // 56 轮：1.1.1-prerelease.4——API 思考强度（模型菜单五档/每配置记忆）+ 模式思考方式与强度（注入提示词+覆盖档位）
-        versionCode = 58
-        versionName = "1.1.1-prerelease.4"
+        // 57 轮：1.1.1-rc.1——发布候选（prerelease.1~.4 全部内容 + 双路检测通过）
+        versionCode = 59
+        versionName = "1.1.1-rc.1"
     }
 
     compileOptions {

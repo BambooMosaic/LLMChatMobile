@@ -144,8 +144,8 @@ class SettingsStore(
                 ?: "deepseek",
             ttsVoiceQwen = prefs[ttsVoiceQwenKey]?.takeIf { it.isNotBlank() } ?: "Cherry",
             ttsVoiceGlm = prefs[ttsVoiceGlmKey]?.takeIf { it.isNotBlank() } ?: "tongtong",
-            // 37 轮：Agent 试点（默认关；迭代轮次钳制 1~100）
-            agentEnabled = prefs[agentEnabledKey] ?: false,
+            // 37 轮：Agent 试点（56 轮起默认开——未设置过的用户直接可用；显式关过的用户保持关；迭代轮次钳制 1~100）
+            agentEnabled = prefs[agentEnabledKey] ?: true,
             agentMaxIterations = (prefs[agentMaxIterationsKey] ?: 100).coerceIn(1, 100),
         )
     }

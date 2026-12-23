@@ -9,8 +9,8 @@
 - 子 Agent 规格里的行号可能有偏移——按内容定位而非盲跟行号（多次实测）。
 - 模拟器 e2e 也派子 Agent 做（费上下文）：规格里写清 adb 命令、坐标技巧、截图路径。
 
-## 当前版本线（稳定 1.1.0 + 预发布 1.1.1-prerelease.4，56 轮）
-- **移动端**：稳定通道 **1.1.0（vc54，Latest）**；预发布 **1.1.1-prerelease.4（vc58）** = 56 轮思考强度/思考注入 + 55 轮文件面板/附件 + 54 轮面板展开 + 53 轮状态栏/计划工具 + 52 轮修复随线
+## 当前版本线（稳定 1.1.0 + 预发布 1.1.1-rc.1，57 轮）
+- **移动端**：稳定通道 **1.1.0（vc54，Latest）**；预发布 **1.1.1-rc.1（vc59，1.1.1 发布候选，双路检测通过）** = 57 轮动画/预设双语义 + 56 轮思考强度/预设注入 + 55 轮文件面板/附件 + 54 轮面板展开 + 53 轮状态栏/计划工具 + 52 轮修复随线
 - **桌面端**：Desktop beta0.1.0 已发布 prerelease（tag desktop-beta0.1.0，首个桌面 GH release）；beta0.2 待对齐移动端 1.1 末版
 - 手机 f5673eee（22021211RC / munch）已装 1.1.1-prerelease.4（vc58）；模拟器 e2e 全矩阵通过（GLM glm-5.3-flash）
 
@@ -171,6 +171,21 @@
   开关（档位诚实降级为 enabled）/ 通义 enable_thinking+thinking_budget / 自定义不发；
   单测 143（+2 payload 断言：off→disabled、low→reasoning_effort）；56 轮由双 agent 并行实现
   （core 四模块 / feature 五文件），主会话逐 diff 复核
+
+- 57 轮（12-24，**1.1.1-rc.1 已发布**，vc59）：**状态栏双面板展开/折叠动画**（AnimatedVisibility
+  expandVertically+fadeIn / shrinkVertically+fadeOut）+ **思考预设双语义收编**（ThinkingPresets
+  .isSharedId/lineFor——共享 id 走模板、其他非空文本=模式专属预设原文原样注入；SaveAgentModeTool
+  thinking_preset 收编自定义文本不再失败；promptFor/defFor/thinkingPresetFor 三处同口径透传）+
+  **内置模式预设可选**（用户覆盖存储 mode_thinking_preset_overrides_json 单键 Map + SettingsRepository
+  三方法 + promptFor 加 presetOverrides 参数；「模式预设」空覆盖=回落 ModeDef 内置默认——UI 文案
+  「跟随默认」已按用户指示改名「模式预设」）+ **思考强度子菜单锚点回归**（嵌套 Popup/窗口坐标
+  两版均因锚点飞出废弃，最终=模型菜单收起、子菜单与模型菜单共用模型按钮锚点 offset 右移按钮
+  右缘——位置由 Material3 保证）+ **双路检测**（静态无 P0/P1：迁移 v16/payload 等价性/预设路由/
+  双语义/Compose 状态/七大回归面全净；平板横屏+竖屏手机双模拟器 e2e 全 PASS：GLM 关闭档实测
+  思考流从分钟级压至一行、任务 13~20 秒完整交付、窄屏适配全项不溢出、重启无残留）；
+  检测备案 5 项 P2（横幅过时路径/向导 1.0 文案/深度思考 chip 被 effort 接管无提示/cacheDir
+  shared 累积/zhTW 字元措辞）随后续收编；57 轮由顺序子 agent 链实现（core 预设注册 → feature
+  UI/清理 → 内置可选+右弹修复 → 双语义收编 → 双路检测），主会话逐 diff 复核
 
 ## 发布约定
 - 移动端：tag=裸版本号；资产 LLMChat_<版本>_android_release.apk

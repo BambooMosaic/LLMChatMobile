@@ -152,9 +152,9 @@ data class AppSettings(
     val ttsVoiceQwen: String = "Cherry",
     /** 29 轮：智谱 GLM TTS 音色（预置 tongtong/chuichui…）。 */
     val ttsVoiceGlm: String = "tongtong",
-    // ===== 37 轮（Agent 试点）=====
-    /** Agent 功能总开关（默认关——试点功能，打开后输入栏才出现 Agent 开关）。 */
-    val agentEnabled: Boolean = false,
+    // ===== 37 轮（Agent 试点）56 轮：agent 已是核心功能，总开关默认开（老用户显式关过的仍为关）=====
+    /** Agent 功能总开关（默认开；显式关闭过的用户保持关闭。关闭时输入栏不出现 Agent 开关）。 */
+    val agentEnabled: Boolean = true,
     /** Agent 单次任务最大迭代轮次（1~100，默认 100）。 */
     val agentMaxIterations: Int = 100,
 ) {
