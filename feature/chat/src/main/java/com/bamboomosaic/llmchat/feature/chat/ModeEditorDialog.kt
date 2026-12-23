@@ -340,7 +340,6 @@ fun ModeEditorDialog(
 
     // ===== 37 轮：智能体面板（模式说明 + 工作区选择）=====
     // 注意：保持竖向紧凑——模式弹窗窗口高度有限（~554dp），内容超高会被裁剪且滚动不可靠
-    var agentWsDropdown by remember { mutableStateOf(false) }
     // ===== 47 轮：智能体模式选择下拉状态 =====
     var agentModeDropdown by remember { mutableStateOf(false) }
     // 模式选择行锁定：与补充提示词同口径（已开始对话不可改）
@@ -564,7 +563,14 @@ fun ModeEditorDialog(
             com.bamboomosaic.llmchat.core.agent.skill.ThinkingPresets.STANDARD to s.presetStandard,
             com.bamboomosaic.llmchat.core.agent.skill.ThinkingPresets.DEEP_PLAN to s.presetDeepPlan,
         )
-        val presetSelLabel = thinkingPresetLabel(thinkingPresetSel, s)
+        // 56 轮修复：内置模式选「模式预设」= 清除覆盖回退内置默认——显示值与实际生效值同步
+    // （否则触发行显示「模式预设」而实际按内置默认注入，重开弹窗才自愈）
+    val presetSelDisplay = if (presetModeIsBuiltin && thinkingPresetSel == com.bamboomosaic.llmchat.core.agent.skill.ThinkingPresets.NONE) {
+        builtinDefaultPreset
+    } else {
+        thinkingPresetSel
+    }
+    val presetSelLabel = thinkingPresetLabel(presetSelDisplay, s)
         androidx.compose.foundation.layout.BoxWithConstraints {
             val menuWidth = maxWidth
             Surface(
@@ -603,7 +609,7 @@ fun ModeEditorDialog(
                         text = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 RadioButton(
-                                    selected = thinkingPresetSel == value,
+                                    selected = presetSelDisplay == value,
                                     onClick = {
                                         thinkingPresetSel = value
                                         onSetUserModePreset(agentMode, value)
@@ -614,7 +620,7 @@ fun ModeEditorDialog(
                                     ),
                                 )
                                 Text(
-                                    text = if (thinkingPresetSel == value) "✓ " + label else label,
+                                    text = if (presetSelDisplay == value) "✓ " + label else label,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = if (thinkingPresetSel == value) {
                                         MaterialTheme.colorScheme.primary
