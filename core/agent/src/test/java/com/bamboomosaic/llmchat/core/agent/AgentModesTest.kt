@@ -1,6 +1,7 @@
 package com.bamboomosaic.llmchat.core.agent
 
 import com.bamboomosaic.llmchat.core.agent.skill.AgentModes
+import com.bamboomosaic.llmchat.core.agent.skill.ThinkingPresets
 import com.bamboomosaic.llmchat.core.domain.UserAgentMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -209,5 +210,134 @@ class AgentModesTest {
         assertEquals("", AgentModes.workStyleLineFor(AgentModes.MAX, modes))
         // 预算同理不被劫持
         assertEquals(20_000_000L, AgentModes.budgetFor(AgentModes.MAX, modes))
+    }
+
+    // ==================== 56 轮：思考预设 ====================
+
+    @Test
+    fun thinkingPresetRegistryBasics() {
+        // 注册表：三个具名预设；NONE 是「未选择」空值不入可选列表
+        assertEquals(listOf("short_direct", "standard", "deep_plan"), ThinkingPresets.ALL)
+        assertTrue(ThinkingPresets.isValid("short_direct"))
+        assertTrue(ThinkingPresets.isValid("standard"))
+        assertTrue(ThinkingPresets.isValid("deep_plan"))
+        assertFalse("NONE 不是可选预设", ThinkingPresets.isValid(ThinkingPresets.NONE))
+        assertFalse(ThinkingPresets.isValid("extreme"))
+        // 注入文本：NONE / 未知 → 空串；三个合法值均非空（硬编码 id 防漂移）
+        assertEquals("", ThinkingPresets.promptFor(ThinkingPresets.NONE))
+        assertEquals("", ThinkingPresets.promptFor("extreme"))
+        for (id in ThinkingPresets.ALL) {
+            assertTrue("预设 $id 注入文本不应为空", ThinkingPresets.promptFor(id).isNotBlank())
+        }
+        // 57 轮：双语义——isSharedId 与 isValid 同口径；lineFor 空白→""、共享 id→模板、其他非空→专属原文
+        assertTrue(ThinkingPresets.isSharedId("standard"))
+        assertFalse("非共享 id 不是非法值，而是专属预设原文", ThinkingPresets.isSharedId("extreme"))
+        assertFalse(ThinkingPresets.isSharedId(ThinkingPresets.NONE))
+        assertEquals("", ThinkingPresets.lineFor(""))
+        assertEquals("", ThinkingPresets.lineFor("   "))
+        assertEquals(
+            "共享 id 走模板",
+            ThinkingPresets.promptFor(ThinkingPresets.DEEP_PLAN),
+            ThinkingPresets.lineFor(ThinkingPresets.DEEP_PLAN),
+        )
+        assertEquals(
+            "非共享 id 非空文本 trim 后原样返回（裸正文，前缀由 AgentModes 统一拼）",
+            "每次只做一步",
+            ThinkingPresets.lineFor("  每次只做一步  "),
+        )
+    }
+
+    @Test
+    fun builtInModesMapToExpectedThinkingPresets() {
+        // 内置预设映射（提案值，内置预设可调）：standard 不注入；dev/file/econ 简短直接；max 深度规划
+        assertEquals(ThinkingPresets.NONE, AgentModes.thinkingPresetFor(AgentModes.STANDARD, emptyList()))
+        assertEquals(ThinkingPresets.SHORT_DIRECT, AgentModes.thinkingPresetFor(AgentModes.DEV, emptyList()))
+        assertEquals(ThinkingPresets.SHORT_DIRECT, AgentModes.thinkingPresetFor(AgentModes.FILE, emptyList()))
+        assertEquals(ThinkingPresets.DEEP_PLAN, AgentModes.thinkingPresetFor(AgentModes.MAX, emptyList()))
+        assertEquals(ThinkingPresets.SHORT_DIRECT, AgentModes.thinkingPresetFor(AgentModes.ECON, emptyList()))
+        // 未知 id / 空串 → NONE（不注入）
+        assertEquals(ThinkingPresets.NONE, AgentModes.thinkingPresetFor("nope", emptyList()))
+        assertEquals(ThinkingPresets.NONE, AgentModes.thinkingPresetFor("", emptyList()))
+    }
+
+    @Test
+    fun promptForInjectsPresetLineForBuiltIns() {
+        // max → [思考预设] 深度规划语义；standard → 无注入行（保持空提示词）
+        val maxPrompt = AgentModes.promptFor(AgentModes.MAX, emptyList())
+        assertTrue("max 应含 [思考预设] 注入行：$maxPrompt", maxPrompt.contains("\n\n[思考预设] "))
+        assertTrue("max 应含深度规划语义：$maxPrompt", maxPrompt.contains("完整方案设计"))
+        assertEquals("", AgentModes.promptFor(AgentModes.STANDARD, emptyList()))
+        // dev/file/econ → 简短直接语义（注入行拼在原有提示词之后）
+        val devPrompt = AgentModes.promptFor(AgentModes.DEV, emptyList())
+        assertTrue(devPrompt.contains("[思考预设]"))
+        assertTrue("dev 应含简短直接语义：$devPrompt", devPrompt.contains("立即发起工具调用"))
+        val econPrompt = AgentModes.promptFor(AgentModes.ECON, emptyList())
+        assertTrue(econPrompt.contains("[思考预设]"))
+        // 内置提示词正文不被预设行破坏（原有关键词仍在）
+        assertTrue(devPrompt.contains("run_code"))
+        assertTrue(econPrompt.contains("ask_user"))
+    }
+
+    @Test
+    fun userModeThinkingPresetInjectsSharedTemplateAndCustomText() {
+        // 共享 id → 注入共享模板（deep_plan → 深度规划语义）
+        val deep = UserAgentMode(id = "deep-1", name = "深想", prompt = "主体指令", thinkingPreset = "deep_plan")
+        val prompt = AgentModes.promptFor("user:deep-1", listOf(deep))
+        assertTrue("注入行应拼在用户模式提示词之后：$prompt", prompt.startsWith("主体指令"))
+        assertTrue("用户模式应并入 [思考预设] 行：$prompt", prompt.contains("\n\n[思考预设] "))
+        assertTrue(prompt.contains("完整方案设计"))
+        // 去前缀裸 id 同语义
+        assertTrue(AgentModes.promptFor("deep-1", listOf(deep)).contains("[思考预设]"))
+        // thinkingPresetFor 原样返回共享 id
+        assertEquals("deep_plan", AgentModes.thinkingPresetFor("user:deep-1", listOf(deep)))
+        // 57 轮双语义：非共享 id 的非空文本 = 模式专属预设原文，原样注入（不再回退 NONE）
+        val custom = UserAgentMode(id = "custom-1", name = "定制", prompt = "主体指令", thinkingPreset = "每次只做一步，做完必须复述结论")
+        val customPrompt = AgentModes.promptFor("user:custom-1", listOf(custom))
+        assertTrue("专属原文注入行应拼在提示词之后：$customPrompt", customPrompt.startsWith("主体指令"))
+        assertTrue(
+            "专属原文应原样注入：$customPrompt",
+            customPrompt.contains("\n\n[思考预设] 每次只做一步，做完必须复述结论"),
+        )
+        assertFalse("专属文本不得混入共享模板语义：$customPrompt", customPrompt.contains("完整方案设计"))
+        assertEquals(
+            "专属文本 thinkingPresetFor 原样返回",
+            "每次只做一步，做完必须复述结论",
+            AgentModes.thinkingPresetFor("user:custom-1", listOf(custom)),
+        )
+        // 空白仍归一 NONE（不注入）
+        val blank = UserAgentMode(id = "blank-1", name = "空白", prompt = "主体指令", thinkingPreset = "   ")
+        assertEquals("空白预设不注入", "主体指令", AgentModes.promptFor("user:blank-1", listOf(blank)))
+        assertEquals(ThinkingPresets.NONE, AgentModes.thinkingPresetFor("user:blank-1", listOf(blank)))
+    }
+
+    @Test
+    fun userModeCustomPresetAndSharedTemplateStayDistinct() {
+        // 57 轮：共享 id 与专属文本互不串——各模式只注入自己的语义
+        val shared = UserAgentMode(id = "s1", name = "共享派", prompt = "主体", thinkingPreset = ThinkingPresets.SHORT_DIRECT)
+        val custom = UserAgentMode(id = "c1", name = "私房派", prompt = "主体", thinkingPreset = "先复述任务再动手")
+        val modes = listOf(shared, custom)
+        val sharedPrompt = AgentModes.promptFor("user:s1", modes)
+        val customPrompt = AgentModes.promptFor("user:c1", modes)
+        assertTrue("共享 id 出模板语义：$sharedPrompt", sharedPrompt.contains("立即发起工具调用"))
+        assertFalse("共享 id 不得出现别的模式的专属原文：$sharedPrompt", sharedPrompt.contains("先复述任务再动手"))
+        assertTrue("专属文本原样注入：$customPrompt", customPrompt.contains("\n\n[思考预设] 先复述任务再动手"))
+        assertFalse("专属文本不得混入共享模板：$customPrompt", customPrompt.contains("立即发起工具调用"))
+    }
+
+    @Test
+    fun builtInPresetOverrideAcceptsSharedIdAndCustomText() {
+        // 57 轮：内置模式覆盖表（presetOverrides）同样双语义——共享 id 出对应模板
+        val viaShared = AgentModes.promptFor(AgentModes.DEV, emptyList(), presetOverrides = mapOf(AgentModes.DEV to "deep_plan"))
+        assertTrue("覆盖共享 id 应出深度规划模板：$viaShared", viaShared.contains("完整方案设计"))
+        // 非共享 id 非空文本 = 专属预设原文，原样注入（不再回退 NONE），内置提示词正文不受影响
+        val viaCustom = AgentModes.promptFor(
+            AgentModes.DEV,
+            emptyList(),
+            presetOverrides = mapOf(AgentModes.DEV to "一次只改一个文件，改完立刻验证"),
+        )
+        assertTrue("覆盖自定义文本应原样注入：$viaCustom", viaCustom.contains("\n\n[思考预设] 一次只改一个文件，改完立刻验证"))
+        assertTrue(viaCustom.contains("run_code"))
+        // 空白覆盖 = 不注入
+        assertEquals("", AgentModes.promptFor(AgentModes.STANDARD, emptyList(), presetOverrides = mapOf(AgentModes.STANDARD to "  ")))
     }
 }

@@ -736,6 +736,14 @@ class ChatViewModel @Inject constructor(
         settingsRepository.observeUserAgentModes()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    /**
+     * 56 轮修复：内置模式思考预设的用户覆盖表（modeId → presetId；无覆盖的 id 不在 map 里）。
+     * 模式弹窗思考预设下拉的当前值数据源（内置模式 = 覆盖优先，无覆盖回退内置默认）。
+     */
+    val modeThinkingPresetOverrides: StateFlow<Map<String, String>> =
+        settingsRepository.observeModeThinkingPresetOverrides()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
     /** 选择智能体模式：绑定当前会话 + 设为全局默认（照抄 selectWorkspace 双写口径）。 */
     fun setAgentMode(modeId: String) {
         viewModelScope.launch {
@@ -744,32 +752,29 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    // ===== 56 轮：思考方式 / 思考强度（会话级 + 全局双写；发送时注入）=====
+    // ===== 56 轮：模式思考预设（用户自定义模式写 UserAgentMode.thinkingPreset 本体；注入由 core AgentModes 完成）=====
 
     /**
-     * 56 轮：当前会话生效的思考方式提示（会话键非空优先，否则全局默认；空 = 不注入）。
-     * 仓库读函数已内置「会话优先回退全局」解析，切会话/改设置随流自动重算。
+     * 56 轮：设置智能体模式的思考预设（"" = 跟随默认不注入）。模式弹窗智能体面板
+     * 「思考预设」选择即时落库。
+     * 56 轮修复：内置模式也可选——按 AgentModes.isBuiltIn 路由分流：
+     * - 内置 id → 写覆盖存储 setModeThinkingPresetOverride（空串 = 清除覆盖回退内置默认）；
+     * - 用户自定义模式 → 照旧写 UserAgentMode.thinkingPreset 本体（整表覆写口径），
+     *   列表中找不到该 id 静默返回。
+     * modeId 兼容裸 UUID 与 "user:<uuid>" 两种形式（内置 id 直接精确匹配）。
      */
-    val agentThinkingStyle: StateFlow<String> = _currentConversationId
-        .flatMapLatest { settingsRepository.observeAgentThinkingStyle(it) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
-
-    /**
-     * 56 轮：当前会话生效的思考强度档位（会话键非空优先，否则全局默认；空 = 跟随默认）。
-     * 发送时优先于 API 配置的 thinkingEffort（见 startAgentRun 组装链）。
-     */
-    val agentThinkingEffort: StateFlow<String> = _currentConversationId
-        .flatMapLatest { settingsRepository.observeAgentThinkingEffort(it) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
-
-    /**
-     * 56 轮：设置思考方式/强度——仓库写函数一次调用双写「全局默认 + 会话级覆盖」（"" = 清除/跟随默认）。
-     * 模式弹窗智能体面板确认时调用；内置/自定义模式一律可设（存设置键，非 UserAgentMode 本体）。
-     */
-    fun setAgentThinking(style: String, effort: String) {
+    fun setUserModePreset(modeId: String, presetId: String) {
         viewModelScope.launch {
-            settingsRepository.setAgentThinkingStyle(style, _currentConversationId.value)
-            settingsRepository.setAgentThinkingEffort(effort, _currentConversationId.value)
+            if (com.bamboomosaic.llmchat.core.agent.skill.AgentModes.isBuiltIn(modeId)) {
+                settingsRepository.setModeThinkingPresetOverride(modeId, presetId)
+                return@launch
+            }
+            val modes = settingsRepository.observeUserAgentModes().first()
+            val target = modes.firstOrNull { it.id == modeId || "user:${it.id}" == modeId }
+                ?: return@launch
+            settingsRepository.setUserAgentModes(
+                modes.map { if (it.id == target.id) it.copy(thinkingPreset = presetId) else it },
+            )
         }
     }
 
@@ -799,14 +804,6 @@ class ChatViewModel @Inject constructor(
         val userModes = runCatching { settingsRepository.observeUserAgentModes().first() }.getOrDefault(emptyList())
         return if (userModes.any { "user:${it.id}" == resolved }) resolved else "standard"
     }
-
-    /** 56 轮：一次性解析思考方式提示（仓库读函数已做会话优先回退全局；空 = 不注入；后台发送直接读流保证新鲜）。 */
-    private suspend fun resolveAgentThinkingStyle(conversationId: String): String =
-        runCatching { settingsRepository.observeAgentThinkingStyle(conversationId).first() }.getOrDefault("")
-
-    /** 56 轮：一次性解析思考强度档位（同上；空 = 跟随 API 配置默认）。 */
-    private suspend fun resolveAgentThinkingEffort(conversationId: String): String =
-        runCatching { settingsRepository.observeAgentThinkingEffort(conversationId).first() }.getOrDefault("")
 
     /**
      * 模式弹窗/选择弹窗的工作区 UI 快照（列表 + 当前选中）。
@@ -1974,6 +1971,8 @@ class ChatViewModel @Inject constructor(
                 // 47 轮：智能体模式（会话绑定 > 全局默认 > standard）→ 模式提示词 + 轮次档位调整
                 val agentModeId = resolveAgentModeId(conversationId)
                 val userModes = settingsRepository.observeUserAgentModes().first()
+                // 56 轮修复：内置模式思考预设的用户覆盖（发送时挂起读当前值，不依赖 UI 订阅的 StateFlow）
+                val modePresetOverrides = settingsRepository.modeThinkingPresetOverrides()
                 // 同序双列表：skillNames = 各技能 label（界面语言），skillPrompts = 各 skill.systemPrompt；
                 // 跳过空白提示词的技能（内置 default 无提示词，不注入）
                 val namedSkills = skills.filter { it.systemPrompt.isNotBlank() }
@@ -1997,16 +1996,8 @@ class ChatViewModel @Inject constructor(
                 val modeWorkStyle = com.bamboomosaic.llmchat.core.agent.skill.AgentModes.workStyleLineFor(
                     agentModeId, userModes,
                 )
-                // 56 轮：思考方式提示行（会话/全局设置非空才注入；拼接在模式提示词与工作节奏行之后）
-                val thinkingStyle = resolveAgentThinkingStyle(conversationId)
-                val thinkingStyleLine = if (thinkingStyle.isNotBlank()) {
-                    "\n\n[思考偏好] " + thinkingStyle.trim()
-                } else {
-                    ""
-                }
-                // 56 轮：思考强度解析（模式/会话设置优先于 API 配置；null = 引擎跟随服务端默认）
-                val agentThinkingEffortResolved = resolveAgentThinkingEffort(conversationId)
-                    .takeIf { it.isNotBlank() } ?: cfg?.thinkingEffort
+                // 56 轮：模式思考预设的提示行已由 core AgentModes.promptFor 并入模式提示词返回（feature 不再自行拼接）；
+                // 思考强度只透传当前 API 配置档位（模式级思考改由 core preset 注入，null = 引擎跟随服务端默认）
                 val mergedAllowed: Set<String>? = when {
                     modeAllowed != null && allowedTools != null -> modeAllowed intersect allowedTools
                     modeAllowed != null -> modeAllowed
@@ -2053,12 +2044,13 @@ class ChatViewModel @Inject constructor(
                         allowedTools = mergedAllowed,
                         // 47 轮：智能体模式提示词（内置模式或用户 DIY 模式，空串 = 标准）；
                         // 50 轮：拼接模式工作节奏提示行（one_shot/incremental；空串无影响）；
-                        // 56 轮：拼接思考偏好提示行（非空才注入）
+                        // 56 轮：思考预设提示行已由 core promptFor 内部并入；
+                        // 56 轮修复：内置模式预设走用户覆盖表（modePresetOverrides，无覆盖回退内置默认）
                         agentModePrompt = com.bamboomosaic.llmchat.core.agent.skill.AgentModes.promptFor(
-                            agentModeId, userModes,
-                        ) + modeWorkStyle + thinkingStyleLine,
-                        // 56 轮：思考强度（会话/模式设置 > API 配置；null = 跟随默认）
-                        thinkingEffort = agentThinkingEffortResolved,
+                            agentModeId, userModes, modePresetOverrides,
+                        ) + modeWorkStyle,
+                        // 56 轮：思考强度直传当前 API 配置档位（null = 跟随服务端默认）
+                        thinkingEffort = cfg?.thinkingEffort,
                         // 50 轮：模式级 read_file 结果回传上限（null = 引擎默认 10 万）
                         readResultCap = modeReadCap,
                         // 45 轮：SSH 主机表（exec_ssh 别名查表；读出即明文）

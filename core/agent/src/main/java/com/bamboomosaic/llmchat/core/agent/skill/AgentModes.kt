@@ -10,6 +10,13 @@ import com.bamboomosaic.llmchat.core.domain.UserAgentMode
  * 50 轮：模式升级为「提示词 + 预算 + 系统级限制三件套」（allowedTools / readFileMaxChars /
  * workStyle），内部改为数据驱动（[ModeDef]），内置与用户模式统一走 [defFor] 解析。
  * 「standard」为空提示词的默认均衡行为，不附加任何指令。
+ * 56 轮：新增思考预设（[ThinkingPresets]）——思考方式+强度合体的命名模板，作为模式规则存储
+ * （ModeDef.thinkingPreset / UserAgentMode.thinkingPreset），由 [promptFor] 并入注入行；
+ * 56 轮修复起内置模式的预设也可被用户覆盖（[promptFor] 的 presetOverrides 参数，
+ * 覆盖表存 SettingsRepository，VM 组装时传入），用户模式仍只由模式字段决定。
+ * 57 轮：思考预设升级为**双语义**——共享预设只有 3 个（short_direct / standard / deep_plan），
+ * 模式的预设值若是其他非空文本，视为该模式的**专属预设原文**原样注入 `[思考预设]` 段
+ * （[ThinkingPresets.lineFor]；模式私有，不能影响其他模式）；空白 / 省略 = 跟随默认（不注入）。
  */
 object AgentModes {
 
@@ -28,7 +35,9 @@ object AgentModes {
     /**
      * 50 轮：模式定义（内置模式用常量，用户模式解析时临时构造）。
      * [allowedTools] 系统级工具白名单（null=不限制）；[readFileMaxChars] read_file 结果回传上限
-     * （null=引擎默认）；[workStyle] 工作节奏偏好（""=不附加）。内置五模式三者全空——按约定预设留空。
+     * （null=引擎默认）；[workStyle] 工作节奏偏好（""=不附加）。
+     * 56 轮：[thinkingPreset] 思考预设 id（ThinkingPresets；""=不注入）——内置五模式按语义各配预设
+     * （提案值，内置预设可调）；allowedTools/readFileMaxChars/workStyle 内置仍全空。
      */
     private data class ModeDef(
         val id: String,
@@ -37,9 +46,16 @@ object AgentModes {
         val allowedTools: Set<String>? = null,
         val readFileMaxChars: Int? = null,
         val workStyle: String = "",
+        val thinkingPreset: String = "",
     )
 
-    private val STANDARD_DEF = ModeDef(id = STANDARD, prompt = "", budget = DEFAULT_BUDGET)
+    private val STANDARD_DEF = ModeDef(
+        id = STANDARD,
+        prompt = "",
+        budget = DEFAULT_BUDGET,
+        // 56 轮：内置预设映射（standard 不注入 / dev·file·econ 简短直接 / max 深度规划；内置预设可调）
+        thinkingPreset = ThinkingPresets.NONE,
+    )
 
     private val DEV_DEF = ModeDef(
         id = DEV,
@@ -49,6 +65,7 @@ object AgentModes {
             "改完必须用 run_code 验证（非 JavaScript 语言先翻译成等价 JS 验证算法），" +
             "根据运行输出修正直到验证通过；交付时说明验证方式与运行结果。",
         budget = DEFAULT_BUDGET,
+        thinkingPreset = ThinkingPresets.SHORT_DIRECT,
     )
 
     private val FILE_DEF = ModeDef(
@@ -58,6 +75,7 @@ object AgentModes {
             "图表可先写 SVG 再用 svg_to_png 转 PNG）；落盘前先列出文档结构大纲，再按结构逐文件写入；" +
             "全部写完后必须用 list_files + read_file 抽查关键文件，确认内容正确完整后再交付。",
         budget = DEFAULT_BUDGET,
+        thinkingPreset = ThinkingPresets.SHORT_DIRECT,
     )
 
     private val MAX_DEF = ModeDef(
@@ -67,6 +85,8 @@ object AgentModes {
             "交叉验证产物（写出的文件必须读回检查）；不遗漏边界情况与异常处理；" +
             "可以充分利用更多轮次与工具调用把任务做到位。",
         budget = 20_000_000L,
+        // 56 轮：最大轮次配深度规划（内置预设可调）
+        thinkingPreset = ThinkingPresets.DEEP_PLAN,
     )
 
     private val ECON_DEF = ModeDef(
@@ -75,6 +95,8 @@ object AgentModes {
             "动手前先规划最少步骤，能一步完成绝不拆成两步；避免重复读取同一文件（首次读取记牢内容）；" +
             "压缩思考篇幅，直接执行；遇到无把握的关键决策用一次 ask_user 问清，而不是多次试错浪费轮次。",
         budget = 1_000_000L,
+        // 56 轮：节能配简短直接（内置预设可调）
+        thinkingPreset = ThinkingPresets.SHORT_DIRECT,
     )
 
     private val BUILT_IN_DEFS = listOf(STANDARD_DEF, DEV_DEF, FILE_DEF, MAX_DEF, ECON_DEF)
@@ -86,7 +108,9 @@ object AgentModes {
 
     /**
      * 50 轮：统一解析器——内置 id 返回对应 def；user:<uuid>（或去前缀裸 id）在 [userModes]
-     * 中命中则临时构造 def（prompt/budget 照搬，allowedTools/readFileMaxChars/workStyle 取模式自带值）；
+     * 中命中则临时构造 def（prompt/budget 照搬，allowedTools/readFileMaxChars/workStyle 取模式自带值，
+     * 57 轮起 thinkingPreset 同样取模式自带值——空白归一 NONE，非共享 id 的非空文本 =
+     * 模式专属预设原文原样透传，不再 isValid 回退）；
      * 未知 / 未匹配 → null。内置 id 优先，不被用户模式同名劫持（与既有语义一致）。
      */
     private fun defFor(modeId: String, userModes: List<UserAgentMode>): ModeDef? {
@@ -101,15 +125,34 @@ object AgentModes {
             allowedTools = mode.allowedTools?.takeIf { it.isNotEmpty() }?.toSet(),
             readFileMaxChars = mode.readFileMaxChars?.takeIf { it in MIN_READ_CAP..MAX_READ_CAP },
             workStyle = mode.workStyle.takeIf { it == WORK_STYLE_ONE_SHOT || it == WORK_STYLE_INCREMENTAL } ?: "",
+            // 57 轮：双语义——空白归一 NONE；共享 id 原样；其他非空文本 = 专属预设原文透传
+            thinkingPreset = mode.thinkingPreset.trim().ifEmpty { ThinkingPresets.NONE },
         )
     }
 
     /**
      * 按模式 id 取附加提示词：内置 id 返回对应文案（standard 为空串）；
      * user:<uuid> 在 [userModes] 中匹配（去掉前缀的 id 或完整 id 均可）；未知 / 未匹配 → 空串。
+     * 56 轮：末尾并入思考预设注入行（与 workStyleLine 同款拼接；NONE / 空白不拼行）。
+     * 56 轮修复：内置模式的预设也可被用户覆盖——[presetOverrides]（modeId → presetId，来自
+     * SettingsRepository 覆盖存储）命中内置 id 时优先取覆盖值，未命中 / 默认空 map 时回退内置预设表。
+     * 57 轮：双语义——覆盖值与模式字段值均交 [ThinkingPresets.lineFor]（不再 isValid 回退）：
+     * 共享 id 出对应模板；其他非空文本 = 该模式专属预设原文，原样注入 `[思考预设]` 段；
+     * 空白 / NONE 不注入。不传 presetOverrides 的既有调用行为与此前一致。
      */
-    fun promptFor(modeId: String, userModes: List<UserAgentMode>): String =
-        defFor(modeId, userModes)?.prompt ?: ""
+    fun promptFor(
+        modeId: String,
+        userModes: List<UserAgentMode>,
+        presetOverrides: Map<String, String> = emptyMap(),
+    ): String {
+        val def = defFor(modeId, userModes) ?: return ""
+        // 57 轮：不再 isValid 回退——覆盖值与模式字段值原样交 lineFor 双语义处理
+        val preset = when {
+            isBuiltIn(modeId) && presetOverrides.containsKey(modeId) -> presetOverrides.getValue(modeId)
+            else -> def.thinkingPreset
+        }
+        return def.prompt + thinkingPresetLine(preset)
+    }
 
     /**
      * 按模式调整迭代轮次：max → base×2（发挥上限）；econ → max(3, base/2)（省轮次但保底 3 轮）；
@@ -177,4 +220,27 @@ object AgentModes {
             "\n\n[工作偏好] 小步推进：每轮只做少量操作（1~2 个工具调用）并简短汇报进展，通过多轮迭代完成整个任务。"
         else -> ""
     }
+
+    // ===== 56 轮：思考预设（思考方式+强度合体，规则只挂在模式上）=====
+
+    /**
+     * 按模式取思考预设值（共享预设 id 之一，或该模式的专属预设原文；空白/NONE）。
+     * 内置 id 走内置预设映射（提案值，内置预设可调）；user:<uuid> 取模式自带 thinkingPreset
+     * （57 轮双语义：空白已在 [defFor] 归一 NONE，非共享 id 的非空文本 = 专属预设原文原样返回）；
+     * 未知 / 未匹配 → NONE。
+     * 与 [promptFor] 同语义：去前缀裸 id 可匹配；内置 id 优先，不被用户模式同名劫持。
+     */
+    fun thinkingPresetFor(modeId: String, userModes: List<UserAgentMode>): String =
+        defFor(modeId, userModes)?.thinkingPreset ?: ThinkingPresets.NONE
+
+    /**
+     * 预设注入行（拼在模式提示词末尾）：非空正文 → `"\n\n[思考预设] " + 正文`；空白 → ""。
+     * 57 轮：正文由 [ThinkingPresets.lineFor] 双语义生成——共享 id 出模板、其他非空文本为
+     * 该模式专属预设原文（原样，仅 trim）。
+     */
+    private fun thinkingPresetLine(preset: String): String =
+        ThinkingPresets.lineFor(preset)
+            .takeIf { it.isNotBlank() }
+            ?.let { "\n\n[思考预设] $it" }
+            ?: ""
 }

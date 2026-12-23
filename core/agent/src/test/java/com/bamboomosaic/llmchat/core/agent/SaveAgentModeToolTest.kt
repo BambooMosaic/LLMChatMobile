@@ -55,6 +55,19 @@ class SaveAgentModeToolTest {
             userModes.value = modes.toList()
         }
 
+        // 56 轮修复：内置模式思考预设覆盖（内存表；本工具不触达，与真实存储语义一致防编译缺成员）
+        val presetOverrides = MutableStateFlow<Map<String, String>>(emptyMap())
+
+        override suspend fun setModeThinkingPresetOverride(modeId: String, presetId: String) {
+            presetOverrides.value =
+                if (presetId.isBlank()) presetOverrides.value - modeId
+                else presetOverrides.value + (modeId to presetId)
+        }
+
+        override suspend fun modeThinkingPresetOverrides(): Map<String, String> = presetOverrides.value
+
+        override fun observeModeThinkingPresetOverrides(): Flow<Map<String, String>> = presetOverrides
+
         // 以下成员本工具不触达，保持 TODO 便于及时发现意外调用
         override fun observeSettings(): Flow<AppSettings> = TODO()
         override fun observeCurrentConfigId(): Flow<Long> = TODO()
@@ -112,11 +125,7 @@ class SaveAgentModeToolTest {
         override fun observeAgentModeFor(conversationId: String): Flow<String?> = TODO()
         override suspend fun setAgentMode(modeId: String) = TODO()
         override suspend fun setAgentModeFor(conversationId: String, modeId: String) = TODO()
-        // 56 轮：API 思考强度（本工具不触达，保持 TODO 便于及时发现意外调用）
-        override fun observeAgentThinkingStyle(conversationId: String?): Flow<String> = TODO()
-        override suspend fun setAgentThinkingStyle(value: String, conversationId: String?) = TODO()
-        override fun observeAgentThinkingEffort(conversationId: String?): Flow<String> = TODO()
-        override suspend fun setAgentThinkingEffort(value: String, conversationId: String?) = TODO()
+        // 56 轮：上轮的 4 个思考双写方法桩已随接口方法删除而移除（思考预设收敛进 UserAgentMode.thinkingPreset）
         override suspend fun setDraft(conversationId: String, text: String) = TODO()
         override suspend fun getDraft(conversationId: String): String = TODO()
         override fun observeMajorVersionChanged(): Flow<Boolean> = TODO()
@@ -340,13 +349,14 @@ class SaveAgentModeToolTest {
 
     // ==================== 50 轮：allowed_tools / read_file_max_chars / work_style ====================
 
-    /** 50 轮：带三新参数的 args（不传的参数不写入 JSON，验证「可选省略」路径）。 */
+    /** 50 轮：带新参数的 args（不传的参数不写入 JSON，验证「可选省略」路径）。 */
     private fun argsWithExtras(
         name: String,
         prompt: String = "提示词",
         allowedTools: String? = null,
         readFileMaxChars: Int? = null,
         workStyle: String? = null,
+        thinkingPreset: String? = null,
     ): String {
         val fields = LinkedHashMap<String, kotlinx.serialization.json.JsonElement>()
         fields["name"] = JsonPrimitive(name)
@@ -354,6 +364,7 @@ class SaveAgentModeToolTest {
         if (allowedTools != null) fields["allowed_tools"] = JsonPrimitive(allowedTools)
         if (readFileMaxChars != null) fields["read_file_max_chars"] = JsonPrimitive(readFileMaxChars)
         if (workStyle != null) fields["work_style"] = JsonPrimitive(workStyle)
+        if (thinkingPreset != null) fields["thinking_preset"] = JsonPrimitive(thinkingPreset)
         return kotlinx.serialization.json.JsonObject(fields).toString()
     }
 
@@ -457,5 +468,73 @@ class SaveAgentModeToolTest {
         // 未传 → 空串
         assertTrue(tool(repo).execute(argsWithExtras("没传节奏"), ToolContext(null, "s1")).success)
         assertEquals("", repo.userModes.value.single { it.name == "没传节奏" }.workStyle)
+    }
+
+    // ==================== 56 轮：thinking_preset（思考预设） ====================
+
+    @Test
+    fun thinkingPresetValidValuesPersistToMode() = runBlocking {
+        val repo = FakeSettingsRepository()
+        assertTrue(
+            tool(repo).execute(argsWithExtras("极简派", thinkingPreset = "short_direct"), ToolContext(null, "s1")).success,
+        )
+        assertTrue(
+            tool(repo).execute(argsWithExtras("均衡派", thinkingPreset = "standard"), ToolContext(null, "s1")).success,
+        )
+        assertTrue(
+            tool(repo).execute(argsWithExtras("深谋派", thinkingPreset = "deep_plan"), ToolContext(null, "s1")).success,
+        )
+        assertEquals("short_direct", repo.userModes.value.single { it.name == "极简派" }.thinkingPreset)
+        assertEquals("standard", repo.userModes.value.single { it.name == "均衡派" }.thinkingPreset)
+        assertEquals("deep_plan", repo.userModes.value.single { it.name == "深谋派" }.thinkingPreset)
+    }
+
+    @Test
+    fun thinkingPresetCustomTextAcceptedAsModePrivatePreset() = runBlocking {
+        val repo = FakeSettingsRepository()
+        val tool = tool(repo)
+        val ctx = ToolContext(null, "s1")
+        // 57 轮双语义：非共享 id 的非空文本不再失败——trim 后收下，成为该模式专属预设原文
+        val custom = "先想清楚再动手，动手后每一步都报告依据"
+        val created = tool.execute(argsWithExtras("私房模式", thinkingPreset = custom), ctx)
+        assertTrue(created.output, created.success)
+        assertEquals(custom, repo.userModes.value.single { it.name == "私房模式" }.thinkingPreset)
+        // upsert 更新：同名再存换成另一段专属文本 → 覆盖成功
+        val updated = tool.execute(argsWithExtras("私房模式", prompt = "改提示词", thinkingPreset = "三思而后行"), ctx)
+        assertTrue(updated.output, updated.success)
+        assertTrue(updated.output, updated.output.contains("已更新已有模式"))
+        assertEquals("三思而后行", repo.userModes.value.single { it.name == "私房模式" }.thinkingPreset)
+        // 其他模式互不影响：另建一个共享 id 模式，两模式预设各自保留
+        assertTrue(tool.execute(argsWithExtras("共享派", thinkingPreset = "deep_plan"), ctx).success)
+        assertEquals("deep_plan", repo.userModes.value.single { it.name == "共享派" }.thinkingPreset)
+        assertEquals("三思而后行", repo.userModes.value.single { it.name == "私房模式" }.thinkingPreset)
+    }
+
+    @Test
+    fun thinkingPresetOmittedOrEmptyMeansNone() = runBlocking {
+        val repo = FakeSettingsRepository()
+        // 未传 → 新建默认 NONE（""，不注入）
+        assertTrue(tool(repo).execute(argsWithExtras("没传预设"), ToolContext(null, "s1")).success)
+        assertEquals("", repo.userModes.value.single { it.name == "没传预设" }.thinkingPreset)
+        // 显式传空串 → 清除为 NONE
+        assertTrue(tool(repo).execute(argsWithExtras("清预设", thinkingPreset = " "), ToolContext(null, "s1")).success)
+        assertEquals("", repo.userModes.value.single { it.name == "清预设" }.thinkingPreset)
+    }
+
+    @Test
+    fun thinkingPresetUpsertKeepsOriginalWhenOmittedAndAppliesProvided() = runBlocking {
+        val repo = FakeSettingsRepository()
+        val tool = tool(repo)
+        val ctx = ToolContext(null, "s1")
+        assertTrue(tool.execute(argsWithExtras("研究助手", thinkingPreset = "deep_plan"), ctx).success)
+        // 重试场景：更新未传 thinking_preset → 沿用原值（重试安全），id 不变
+        assertTrue(tool.execute(argsWithExtras("研究助手", prompt = "新提示词"), ctx).success)
+        assertEquals("未传预设应保留原值", "deep_plan", repo.userModes.value.single().thinkingPreset)
+        // 更新显式传新值 → 覆盖
+        assertTrue(tool.execute(argsWithExtras("研究助手", prompt = "又改", thinkingPreset = "short_direct"), ctx).success)
+        assertEquals("short_direct", repo.userModes.value.single().thinkingPreset)
+        // 更新显式传空串 → 清除为 NONE
+        assertTrue(tool.execute(argsWithExtras("研究助手", prompt = "再改", thinkingPreset = ""), ctx).success)
+        assertEquals("", repo.userModes.value.single().thinkingPreset)
     }
 }

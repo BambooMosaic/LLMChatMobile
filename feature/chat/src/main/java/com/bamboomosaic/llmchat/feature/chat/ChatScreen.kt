@@ -237,9 +237,8 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     // 47 轮：智能体模式（当前会话生效 id）+ 用户自定义模式列表（模式弹窗选择器 / 设置页模式管理）
     val agentMode by viewModel.agentMode.collectAsState()
     val userAgentModes by viewModel.userAgentModes.collectAsState()
-    // 56 轮：思考方式/强度当前生效值（模式弹窗初值回显）
-    val agentThinkingStyle by viewModel.agentThinkingStyle.collectAsState()
-    val agentThinkingEffort by viewModel.agentThinkingEffort.collectAsState()
+    // 56 轮修复：内置模式思考预设覆盖表（模式弹窗思考预设下拉当前值的数据源）
+    val modePresetOverrides by viewModel.modeThinkingPresetOverrides.collectAsState()
     // 45 轮：智能体 ask_user 待回答提问（coordinator 挂起时写入；combine 保证仅当前会话显示）
     val pendingAgentQuestion by viewModel.pendingAgentQuestion.collectAsState()
     // 48 轮 BUG-1：发送 / 重新生成 / 编辑重发后的滚底信号（tick 递增触发一次强制滚底）
@@ -673,6 +672,8 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
         )
     }
     val chatBody: @Composable (Boolean) -> Unit = { permanentDrawer ->
+        // 57 轮：思考强度子菜单回归 ChatInputBar（与模型菜单共用模型按钮锚点，右侧偏移），
+        // 不再需要本层的坐标状态与独立 Popup（56 轮两版方案的锚点飞出问题随之消失）
         // 必须自己绘制背景：否则内容区透明会露出窗口背景（浅色主题下是白色）
         // imePadding：Android 15 强制 edge-to-edge 后窗口不再 resize，不加会被键盘挡住输入栏/发送按钮
         // 21 轮：支持自定义背景图（缩放居中 + 可读性遮罩），未设置时用默认纯色
@@ -845,7 +846,13 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
 
             // 53 轮：消息列表包进 Box——运行状态栏作为悬浮层浮在列表底部（不占布局流，
             // 消息从 chips 底下滚过），避免出现「压缩列表 → 半行字被裁」的观感
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            // 56 轮修复：实测本 Box 窗口位置/高度——思考强度子菜单 Popup 锚在本 Box，
+            // offset 由思考强度项的窗口坐标换算（减 Box 窗口位置），y 防溢出按 Box 高度钳制
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
@@ -951,6 +958,8 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
 
             // 54 轮：面板展开时给列表区加透明拦截层——点击任意处关闭展开的面板（55 轮起含
             // 文件面板；拦截层在 LazyColumn 之上、面板之下；面板/chips 自身的点击不被拦截）
+            // 56 轮修复：拦截层点击顺手收起思考强度子菜单（任务面板与 effort 面板同开时，
+            // 面板外点击一并归位，不留悬空子菜单）
             if ((planPanelExpanded || filesPanelExpanded) && agentStatusBar?.hasVisibleChip == true) {
                 Box(
                     Modifier
@@ -986,6 +995,8 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                     }
                 }
             }
+
+            // 56 轮修复：思考强度独立右弹子菜单——模型菜单保持不动，点「思考强度」项收起菜单并
             }
 
             // 28 轮：网络 / 429 自动重试状态横幅
@@ -1305,19 +1316,14 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             initialTemperature = newChatMemory.temperature,
             initialTopP = newChatMemory.topP,
             createMode = true,
-            // 37 轮：智能体标签页（工作区选择/新建）
-            agentWorkspaces = workspaceSelection.workspaces,
-            agentWorkspace = workspaceSelection.selected,
-            onPickAgentWorkspace = viewModel::selectWorkspace,
-            onCreateAgentWorkspace = { viewModel.createAndSelectWorkspace("") },
-            // 47 轮：智能体模式选择器（绑定当前会话 + 设为全局默认）
+            // 56 轮：工作区选择已移除（超级菜单提供）；智能体模式选择器（绑定当前会话 + 设为全局默认）
             agentMode = agentMode,
             userAgentModes = userAgentModes,
             onSetAgentMode = viewModel::setAgentMode,
-            // 56 轮：思考方式/强度（会话级+全局双写，确认时提交）
-            initialThinkingStyle = agentThinkingStyle,
-            initialThinkingEffort = agentThinkingEffort,
-            onSetAgentThinking = viewModel::setAgentThinking,
+            // 56 轮：思考预设（选中即时落库；VM 按 isBuiltIn 路由：内置写覆盖存储、用户模式写字段）
+            onSetUserModePreset = viewModel::setUserModePreset,
+            // 56 轮修复：内置模式思考预设覆盖表（内置下拉当前值 = 覆盖优先，无覆盖回退内置默认）
+            presetOverrides = modePresetOverrides,
             // 40 轮：技能超级菜单（多选 + 导入 + 删除）
             agentSkillsAll = skillSelection.all,
             agentSelectedIds = skillSelection.selectedIds,
@@ -1368,18 +1374,15 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             // 37 轮：智能体标签页（会话已是智能体模式时直接落在该标签）
             initialAgentTab = effectiveModeId == com.bamboomosaic.llmchat.core.domain.ModeConfig.AGENT,
             agentPromptEditable = !isGenerating && messages.none { m -> (m.role == MessageRole.ASSISTANT || m.role == MessageRole.USER) && m.dbId > 0 },
-            agentWorkspaces = workspaceSelection.workspaces,
-            agentWorkspace = workspaceSelection.selected,
-            onPickAgentWorkspace = viewModel::selectWorkspace,
-            onCreateAgentWorkspace = { viewModel.createAndSelectWorkspace("") },
+            // 56 轮：工作区选择已移除（超级菜单提供）
             // 47 轮：智能体模式选择器（已开始对话由弹窗内锁定）
             agentMode = agentMode,
             userAgentModes = userAgentModes,
             onSetAgentMode = viewModel::setAgentMode,
-            // 56 轮：思考方式/强度（会话级+全局双写，确认时提交）
-            initialThinkingStyle = agentThinkingStyle,
-            initialThinkingEffort = agentThinkingEffort,
-            onSetAgentThinking = viewModel::setAgentThinking,
+            // 56 轮：思考预设（选中即时落库；VM 按 isBuiltIn 路由：内置写覆盖存储、用户模式写字段）
+            onSetUserModePreset = viewModel::setUserModePreset,
+            // 56 轮修复：内置模式思考预设覆盖表（内置下拉当前值 = 覆盖优先，无覆盖回退内置默认）
+            presetOverrides = modePresetOverrides,
             // 40 轮：技能超级菜单（多选 + 导入 + 删除）
             agentSkillsAll = skillSelection.all,
             agentSelectedIds = skillSelection.selectedIds,
@@ -2167,13 +2170,26 @@ private fun AgentStatusBarChips(
 ) {
     val s = LocalAppStrings.current
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        if (planExpanded && data.planTasks.isNotEmpty()) {
-            AgentPlanPanel(data)
-            Spacer(Modifier.height(6.dp))
+        // 57 轮：面板展开/折叠动画（expandVertically+fadeIn / shrinkVertically+fadeOut）
+        androidx.compose.animation.AnimatedVisibility(
+            visible = planExpanded && data.planTasks.isNotEmpty(),
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically(),
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                AgentPlanPanel(data)
+                Spacer(Modifier.height(6.dp))
+            }
         }
-        if (filesExpanded && data.fileChanges.isNotEmpty()) {
-            AgentFilePanel(data)
-            Spacer(Modifier.height(6.dp))
+        androidx.compose.animation.AnimatedVisibility(
+            visible = filesExpanded && data.fileChanges.isNotEmpty(),
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically(),
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                AgentFilePanel(data)
+                Spacer(Modifier.height(6.dp))
+            }
         }
         Row(
             modifier = Modifier

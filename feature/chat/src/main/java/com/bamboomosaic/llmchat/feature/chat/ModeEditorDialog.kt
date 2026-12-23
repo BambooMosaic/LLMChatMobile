@@ -80,14 +80,7 @@ fun ModeEditorDialog(
     initialAgentTab: Boolean = false,
     /** 41 轮：智能体标签补充提示词是否可编辑（已对话的会话不可改）。 */
     agentPromptEditable: Boolean = true,
-    /** 现有工作区名列表（智能体面板选择用）。 */
-    agentWorkspaces: List<String> = emptyList(),
-    /** 当前选中的工作区名。 */
-    agentWorkspace: String? = null,
-    /** 选择工作区（绑定当前会话 + 设为全局默认）。 */
-    onPickAgentWorkspace: (String) -> Unit = {},
-    /** 新建工作区（自动命名「工作区N」并选中）。 */
-    onCreateAgentWorkspace: () -> Unit = {},
+    // 56 轮：工作区选择参数已移除——超级菜单（工具栏）提供同款功能，模式编辑器不再保留双入口
     // ===== 47 轮：智能体模式选择器 =====
     /** 当前生效的智能体模式 id（内置 standard/dev/file/max/econ，或 user:<uuid>）。 */
     agentMode: String = "standard",
@@ -95,13 +88,14 @@ fun ModeEditorDialog(
     userAgentModes: List<com.bamboomosaic.llmchat.core.domain.UserAgentMode> = emptyList(),
     /** 选择智能体模式（绑定当前会话 + 设为全局默认）。 */
     onSetAgentMode: (String) -> Unit = {},
-    // ===== 56 轮：思考方式 / 思考强度（会话级 + 全局双写，确认时提交）=====
-    /** 当前生效的思考方式提示初值（空 = 不注入）。 */
-    initialThinkingStyle: String = "",
-    /** 当前生效的思考强度档位初值（"" = 跟随默认；"off"/"low"/"medium"/"high"）。 */
-    initialThinkingEffort: String = "",
-    /** 提交思考方式/强度（VM 双写会话级 + 全局设置；非 UserAgentMode 本体）。 */
-    onSetAgentThinking: (style: String, effort: String) -> Unit = { _, _ -> },
+    // ===== 56 轮：思考预设（选中即时落库）=====
+    /**
+     * 设置思考预设（VM 按 AgentModes.isBuiltIn 路由：内置 id 写覆盖存储、
+     * 用户自定义模式写 UserAgentMode.thinkingPreset 本体）。
+     */
+    onSetUserModePreset: (modeId: String, presetId: String) -> Unit = { _, _ -> },
+    /** 56 轮修复：内置模式思考预设的用户覆盖表（modeId → presetId；无覆盖的 id 不在 map 里）。 */
+    presetOverrides: Map<String, String> = emptyMap(),
     // ===== 40 轮：技能二级菜单（勾选即时持久化：绑会话 + 全局默认）=====
     /** 全部可选技能（内置 + 导入合并条目，label/description 已按界面语言取好）。 */
     agentSkillsAll: List<ChatViewModel.SkillEntry> = emptyList(),
@@ -126,10 +120,40 @@ fun ModeEditorDialog(
     var dropdownOpen by remember { mutableStateOf(false) }
     // 37 轮：顶部 对话 / 智能体 标签——智能体是独立模式（modeId=agent），不走对话模式列表
     var agentTab by remember { mutableStateOf(initialAgentTab) }
-    // ===== 56 轮：思考方式 / 思考强度（智能体面板字段；确认时经 onSetAgentThinking 提交）=====
-    var thinkingStyle by remember { mutableStateOf(initialThinkingStyle) }
-    var thinkingEffortSel by remember { mutableStateOf(initialThinkingEffort) }
-    var thinkingEffortDropdown by remember { mutableStateOf(false) }
+    // ===== 56 轮：思考预设（智能体面板字段；跟随当前生效模式，选中即时经 onSetUserModePreset 落库）=====
+    // 56 轮修复：内置模式也可选——当前值解析分流：
+    // - 内置模式 = presetOverrides 覆盖优先，无覆盖回退内置默认映射（下方 builtinDefaultPreset；
+    //   与 core AgentModes.ModeDef.thinkingPreset 的对照表，改 core 内置预设时必须同步改这里）；
+    // - 用户模式 = 其 thinkingPreset 字段（57 轮双语义：空白归一「跟随默认」；非共享 id 的
+    //   非空文本 = 模式专属预设原文，原样保留为当前值并与 core defFor 同口径）。
+    // remember key = agentMode + presetOverrides + userAgentModes——弹窗内切换模式 / 覆盖表
+    // 落库回流时选择器自动重算为新模式的当前预设。
+    val presetTargetMode = userAgentModes.firstOrNull {
+        "user:${it.id}" == agentMode || it.id == agentMode
+    }
+    val presetModeIsBuiltin = com.bamboomosaic.llmchat.core.agent.skill.AgentModes.isBuiltIn(agentMode)
+    // 内置默认映射（feature 侧对照，与 core AgentModes 同步：standard 不注入 / dev·file·econ 简短直接 / max 深度规划）
+    val builtinDefaultPreset = when (agentMode) {
+        com.bamboomosaic.llmchat.core.agent.skill.AgentModes.MAX ->
+            com.bamboomosaic.llmchat.core.agent.skill.ThinkingPresets.DEEP_PLAN
+        com.bamboomosaic.llmchat.core.agent.skill.AgentModes.DEV,
+        com.bamboomosaic.llmchat.core.agent.skill.AgentModes.FILE,
+        com.bamboomosaic.llmchat.core.agent.skill.AgentModes.ECON,
+        -> com.bamboomosaic.llmchat.core.agent.skill.ThinkingPresets.SHORT_DIRECT
+        else -> com.bamboomosaic.llmchat.core.agent.skill.ThinkingPresets.NONE
+    }
+    val presetInitial = if (presetModeIsBuiltin) {
+        presetOverrides[agentMode] ?: builtinDefaultPreset
+    } else {
+        // 57 轮：非共享 id 的非空文本 = 模式专属预设，原样保留为当前值（空白归一「跟随默认」）
+        presetTargetMode?.thinkingPreset?.trim()?.ifEmpty {
+            com.bamboomosaic.llmchat.core.agent.skill.ThinkingPresets.NONE
+        } ?: com.bamboomosaic.llmchat.core.agent.skill.ThinkingPresets.NONE
+    }
+    var thinkingPresetSel by remember(agentMode, presetOverrides, userAgentModes) {
+        mutableStateOf(presetInitial)
+    }
+    var presetDropdown by remember { mutableStateOf(false) }
     // 42 轮：技能子页面开关（设置窗口二级导航风格——技能行点进去，← 返回）
     var agentSkillPage by remember { mutableStateOf(false) }
     // 45 轮（snapshot.8）：定时任务排程弹窗状态（入口在智能体面板「定时任务」行）
@@ -441,68 +465,7 @@ fun ModeEditorDialog(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(10.dp))
-        androidx.compose.foundation.layout.BoxWithConstraints {
-            val menuWidth = maxWidth
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { agentWsDropdown = !agentWsDropdown },
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = s.agentWorkspaceLabel + "：" + (agentWorkspace ?: s.agentWorkspaceNone),
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = if (agentWsDropdown) "▾" else "▸",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            androidx.compose.material3.DropdownMenu(
-                expanded = agentWsDropdown,
-                onDismissRequest = { agentWsDropdown = false },
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.width(menuWidth),
-            ) {
-                agentWorkspaces.forEach { ws ->
-                    androidx.compose.material3.DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = (if (ws == agentWorkspace) "✓ " else "") + ws,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        },
-                        onClick = {
-                            onPickAgentWorkspace(ws)
-                            agentWsDropdown = false
-                        },
-                    )
-                }
-                androidx.compose.material3.DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = "+ " + s.agentWorkspaceNew,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    },
-                    onClick = {
-                        onCreateAgentWorkspace()
-                        agentWsDropdown = false
-                    },
-                )
-            }
-        }
+        // 56 轮：工作区选择已从模式编辑器移除——超级菜单（工具栏）里有同款工作区选择，避免双入口
         // ===== 40→42 轮：技能行改为设置窗口 MenuRow 样式入口（文字 + 尾部箭头 ›，点行进入技能子页面）=====
         // 摘要：无选中=「未启用」；1 个=技能名；多个=首个技能名 + 「等 N 项」
         val selectedEntries = agentSelectedIds.mapNotNull { id ->
@@ -590,26 +553,18 @@ fun ModeEditorDialog(
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
-        // ===== 56 轮：思考方式（多行输入，确认时经 onSetAgentThinking 提交；内置/自定义模式一律可设）=====
+        // ===== 56 轮：思考预设下拉（照智能体模式选择下拉的触发框+RadioButton 写法；"" = 跟随默认不注入）=====
+        // 56 轮修复：菜单项全部可点（内置模式覆盖写覆盖存储、用户模式写 thinkingPreset 字段，
+        // 均经 onSetUserModePreset(agentMode, presetId)，VM 已按 isBuiltIn 路由）；
+        // 「内置预设不可调」的置灰与提示行已随之移除（modePresetBuiltinHint 字符串 key 保留不删）
         Spacer(Modifier.height(10.dp))
-        OutlinedTextField(
-            value = thinkingStyle,
-            onValueChange = { thinkingStyle = it },
-            label = { Text(s.modeThinkingStyleLabel) },
-            placeholder = { Text(s.modeThinkingStyleHint) },
-            minLines = 2,
-            modifier = Modifier.fillMaxWidth(),
+        val presetOptions: List<Pair<String, String>> = listOf(
+            com.bamboomosaic.llmchat.core.agent.skill.ThinkingPresets.NONE to s.presetFollowDefault,
+            com.bamboomosaic.llmchat.core.agent.skill.ThinkingPresets.SHORT_DIRECT to s.presetShortDirect,
+            com.bamboomosaic.llmchat.core.agent.skill.ThinkingPresets.STANDARD to s.presetStandard,
+            com.bamboomosaic.llmchat.core.agent.skill.ThinkingPresets.DEEP_PLAN to s.presetDeepPlan,
         )
-        // ===== 56 轮：思考强度五档下拉（照智能体模式选择下拉的触发框+RadioButton 写法；"" = 跟随默认）=====
-        Spacer(Modifier.height(10.dp))
-        val effortOptions: List<Pair<String, String>> = listOf(
-            "" to s.effortDefault,
-            "off" to s.effortOff,
-            "low" to s.effortLow,
-            "medium" to s.effortMedium,
-            "high" to s.effortHigh,
-        )
-        val effortSelLabel = effortOptions.firstOrNull { it.first == thinkingEffortSel }?.second ?: s.effortDefault
+        val presetSelLabel = thinkingPresetLabel(thinkingPresetSel, s)
         androidx.compose.foundation.layout.BoxWithConstraints {
             val menuWidth = maxWidth
             Surface(
@@ -617,55 +572,62 @@ fun ModeEditorDialog(
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { thinkingEffortDropdown = !thinkingEffortDropdown },
+                    .clickable { presetDropdown = !presetDropdown },
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = s.modeThinkingEffortLabel + "：" + effortSelLabel,
+                        text = s.modeThinkingPresetLabel + "：" + presetSelLabel,
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = if (thinkingEffortDropdown) "▾" else "▸",
+                        text = if (presetDropdown) "▾" else "▸",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
             androidx.compose.material3.DropdownMenu(
-                expanded = thinkingEffortDropdown,
-                onDismissRequest = { thinkingEffortDropdown = false },
+                expanded = presetDropdown,
+                onDismissRequest = { presetDropdown = false },
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.width(menuWidth),
             ) {
-                effortOptions.forEach { (value, label) ->
+                presetOptions.forEach { (value, label) ->
                     androidx.compose.material3.DropdownMenuItem(
                         text = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 RadioButton(
-                                    selected = thinkingEffortSel == value,
+                                    selected = thinkingPresetSel == value,
                                     onClick = {
-                                        thinkingEffortSel = value
-                                        thinkingEffortDropdown = false
+                                        thinkingPresetSel = value
+                                        onSetUserModePreset(agentMode, value)
+                                        presetDropdown = false
                                     },
                                     colors = RadioButtonDefaults.colors(
                                         selectedColor = MaterialTheme.colorScheme.primary,
                                     ),
                                 )
                                 Text(
-                                    text = label,
+                                    text = if (thinkingPresetSel == value) "✓ " + label else label,
                                     style = MaterialTheme.typography.bodyMedium,
+                                    color = if (thinkingPresetSel == value) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
                                 )
                             }
                         },
                         onClick = {
-                            thinkingEffortSel = value
-                            thinkingEffortDropdown = false
+                            thinkingPresetSel = value
+                            onSetUserModePreset(agentMode, value)
+                            presetDropdown = false
                         },
                     )
                 }
@@ -1112,8 +1074,6 @@ fun ModeEditorDialog(
                         // 37 轮：智能体标签页确认 = 创建/切换到智能体模式（modeId=agent）
                         // 42 轮：agentModeLocked 兜底，已开始对话的智能体会话绝不提交非 AGENT 的 modeId
                         if (agentTab || agentModeLocked) {
-                            // 56 轮：思考方式/强度随确认提交（会话级 + 全局双写；智能体面板编辑，内置/自定义模式一律可设）
-                            onSetAgentThinking(thinkingStyle.trim(), thinkingEffortSel)
                             onConfirm(
                                 ModeConfig.AGENT,
                                 freePrompt.trim().takeIf { it.isNotBlank() },
@@ -1480,4 +1440,28 @@ private fun parseSavingPrompt(text: String): Pair<Int, String>? {
     val chars = Regex("\\d+").find(text.substringBefore("个字符"))?.value?.toIntOrNull() ?: return null
     val extra = text.substringAfter("用户补充：", "").trim()
     return chars to extra
+}
+
+/**
+ * 56 轮：思考预设值 → 触发行界面文案（NONE/空串回落「跟随默认」）。
+ * 57 轮双语义：共享 id 显示共享名（现有映射）；非共享 id 的非空文本 = 模式专属预设——
+ * 显示「专属 · 前 12 字」摘要（超长截断加省略号）。下拉菜单项不变（跟随默认 + 三共享），
+ * 当前值为专属文本时四项均不选中（含「跟随默认」），仅触发行显示专属摘要。
+ */
+private fun thinkingPresetLabel(
+    presetId: String,
+    s: com.bamboomosaic.llmchat.feature.chat.i18n.AppStrings,
+): String = when {
+    presetId == com.bamboomosaic.llmchat.core.agent.skill.ThinkingPresets.SHORT_DIRECT -> s.presetShortDirect
+    presetId == com.bamboomosaic.llmchat.core.agent.skill.ThinkingPresets.STANDARD -> s.presetStandard
+    presetId == com.bamboomosaic.llmchat.core.agent.skill.ThinkingPresets.DEEP_PLAN -> s.presetDeepPlan
+    presetId.isNotBlank() -> presetPrivateSummary(presetId, s)
+    else -> s.presetFollowDefault
+}
+
+/** 57 轮：模式专属预设的触发行摘要（「专属 · 」+ 前 12 字，超长截断加省略号）。 */
+private fun presetPrivateSummary(text: String, s: com.bamboomosaic.llmchat.feature.chat.i18n.AppStrings): String {
+    val trimmed = text.trim()
+    val prefix = s.presetPrivatePrefix
+    return if (trimmed.length > 12) "$prefix${trimmed.take(12)}…" else "$prefix$trimmed"
 }

@@ -15,9 +15,9 @@ data class UserAgentMode(
     val readFileMaxChars: Int? = null,
     /** 提示词级工作节奏偏好：""=不附加 / "one_shot"=一次性做完 / "incremental"=小步多轮。 */
     val workStyle: String = "",
-    // 56 轮：思考方式与思考强度；旧数据 JSON 缺字段走默认（不注入 / 跟随 ApiConfig）
-    /** 56 轮：思考方式——用户自由文本，由引擎拼接进智能体模式指令；空串 = 不注入。 */
-    val thinkingStyle: String = "",
-    /** 56 轮：思考强度覆盖（off/low/medium/high）；空串 = 跟随 ApiConfig.thinkingEffort。 */
-    val thinkingEffort: String = "",
+    // 56 轮：思考预设（思考方式+强度合体的命名模板，id 见 core/agent ThinkingPresets 注册表）；
+    // 上轮的思考方式自由文本 / 思考强度档位两字段已废弃删除——旧 JSON 字段由
+    // SettingsStore 的 ignoreUnknownKeys 静默忽略；本字段旧数据缺省走默认（不注入）
+    /** 56 轮：思考预设 id；"" = 跟随默认不注入，值 = ThinkingPresets 合法 id（非法值消费侧按 NONE 处理）。 */
+    val thinkingPreset: String = "",
 )

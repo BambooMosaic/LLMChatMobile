@@ -330,19 +330,19 @@ interface SettingsRepository {
     /** 覆盖保存用户 DIY 智能体模式列表。 */
     suspend fun setUserAgentModes(modes: List<UserAgentMode>)
 
-    // ===== 56 轮：API 思考强度（全局默认 + 会话级覆盖，双键命名照抄智能体模式）=====
-    /** 思考方式文本（注入智能体模式指令）：会话级非空优先，否则全局默认；
-     *  conversationId 为 null/空白时只读全局。空串 = 不注入。 */
-    fun observeAgentThinkingStyle(conversationId: String?): kotlinx.coroutines.flow.Flow<String>
+    // ===== 56 轮修复：内置模式思考预设的用户覆盖（内置预设原本由 core ModeDef 定死不可选）=====
+    /** 56 轮修复：内置模式思考预设的用户覆盖（modeId → presetId，覆盖存储空串=清除回退内置默认）。 */
+    suspend fun setModeThinkingPresetOverride(modeId: String, presetId: String)
 
-    /** 双写思考方式文本：全局默认 + 会话级覆盖（conversationId 为 null/空白 = 只写全局；空白值 = 清除会话键）。 */
-    suspend fun setAgentThinkingStyle(value: String, conversationId: String?)
+    /** 56 轮修复：内置模式思考预设覆盖表（无覆盖的 id 不在 map 里）。 */
+    suspend fun modeThinkingPresetOverrides(): Map<String, String>
 
-    /** API 思考强度（off/low/medium/high；空串 = 跟随 ApiConfig.thinkingEffort）：会话级非空优先，否则全局默认。 */
-    fun observeAgentThinkingEffort(conversationId: String?): kotlinx.coroutines.flow.Flow<String>
+    /** 56 轮修复：内置模式思考预设覆盖表流（ChatViewModel StateFlow 数据源；无覆盖的 id 不在 map 里）。 */
+    fun observeModeThinkingPresetOverrides(): kotlinx.coroutines.flow.Flow<Map<String, String>>
 
-    /** 双写 API 思考强度：全局默认 + 会话级覆盖（conversationId 为 null/空白 = 只写全局；空白值 = 清除会话键）。 */
-    suspend fun setAgentThinkingEffort(value: String, conversationId: String?)
+    // 56 轮：上轮的思考方式/思考强度 4 个双写方法已随「思考预设」制废弃删除——
+    // 思考偏好收敛为模式规则（UserAgentMode.thinkingPreset / 内置模式 ThinkingPresets），
+    // 不再有全局/会话级独立键
 
     /** 28 轮：会话草稿（空串清除）。 */
     suspend fun setDraft(conversationId: String, text: String)

@@ -48,13 +48,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import com.bamboomosaic.llmchat.core.domain.ApiConfig
 import com.bamboomosaic.llmchat.feature.chat.i18n.LocalAppStrings
@@ -91,6 +94,8 @@ fun ChatInputBar(
     thinkingEffort: String? = null,
     /** 选择思考强度档位（null = 跟随默认；写回当前 ApiConfig）。 */
     onSelectThinkingEffort: (String?) -> Unit = {},
+    // ===== 57 轮：思考强度子菜单回归本栏——与模型菜单共用模型按钮锚点（offset 右移到按钮右缘），
+    // 展开态由本栏内部持有，不再上报坐标给宿主（前两版 Popup/窗口坐标方案均因锚点飞出废弃）
     modeName: String? = null,
     modeLocked: Boolean = false,
     onOpenModeEditor: () -> Unit = {},
@@ -112,7 +117,7 @@ fun ChatInputBar(
     val scope = rememberCoroutineScope()
     var readError by remember { mutableStateOf<String?>(null) }
     var modelMenuExpanded by remember { mutableStateOf(false) }
-    // 56 轮：思考强度二级子菜单展开态（锚点在模型菜单内的「思考强度」项）
+    // 57 轮：思考强度子菜单展开态（与模型菜单共用模型按钮锚点；展开时模型菜单收起）
     var effortMenuExpanded by remember { mutableStateOf(false) }
     var uploadMenuExpanded by remember { mutableStateOf(false) }
     var visionHint by remember { mutableStateOf(false) }
@@ -344,11 +349,17 @@ fun ChatInputBar(
                         .padding(horizontal = 8.dp, vertical = 0.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // 1. 模型按钮（最左）
+                    // 1. 模型按钮（最左）；57 轮起思考强度子菜单与模型菜单共用本 Box 锚点
                     Box {
+                        val density = LocalDensity.current
+                        var modelButtonWidthDp by remember { mutableStateOf(0.dp) }
                         TextButton(
                             onClick = { modelMenuExpanded = true },
-                            modifier = Modifier.height(24.dp),
+                            modifier = Modifier
+                                .height(24.dp)
+                                .onGloballyPositioned {
+                                    modelButtonWidthDp = with(density) { it.size.width.toDp() }
+                                },
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                         ) {
                             Text(
@@ -403,63 +414,30 @@ fun ChatInputBar(
                                     },
                                 )
                             }
-                            // ===== 56 轮：思考强度子菜单（API 级设置，任何模式可见；嵌套 DropdownMenu）=====
-                            Box {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = s.agentThinkingEffortMenu + " · " +
-                                                effortLabelOf(thinkingEffort, s),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                        )
-                                    },
-                                    trailingIcon = {
-                                        Text(
-                                            text = if (effortMenuExpanded) "▾" else "▸",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    },
-                                    onClick = { effortMenuExpanded = true },
-                                )
-                                DropdownMenu(
-                                    expanded = effortMenuExpanded,
-                                    onDismissRequest = { effortMenuExpanded = false },
-                                    shape = RoundedCornerShape(16.dp),
-                                    containerColor = glassSurfaceColor(),
-                                    shadowElevation = if (LocalGlassLevel.current >= 1) 0.dp else 8.dp,
-                                    modifier = Modifier.widthIn(max = LocalConfiguration.current.screenWidthDp.dp / 2),
-                                ) {
-                                    GlassPopupEffect()
-                                    // 五档：null = 跟随默认；当前档位项前缀「✓」
-                                    listOf(
-                                        null to s.effortDefault,
-                                        "off" to s.effortOff,
-                                        "low" to s.effortLow,
-                                        "medium" to s.effortMedium,
-                                        "high" to s.effortHigh,
-                                    ).forEach { (value, label) ->
-                                        DropdownMenuItem(
-                                            text = {
-                                                Text(
-                                                    text = (if (thinkingEffort == value) "✓ " else "") + label,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = if (thinkingEffort == value) {
-                                                        MaterialTheme.colorScheme.primary
-                                                    } else {
-                                                        MaterialTheme.colorScheme.onSurface
-                                                    },
-                                                )
-                                            },
-                                            onClick = {
-                                                effortMenuExpanded = false
-                                                modelMenuExpanded = false
-                                                onSelectThinkingEffort(value)
-                                            },
-                                        )
-                                    }
-                                }
-                            }
+                            // ===== 56 轮：思考强度（API 级设置，任何模式可见）=====
+                            // 56/57 轮修复：点击收起模型菜单、在模型按钮右侧展开本档位菜单——
+                            // 子菜单与模型菜单共用同一锚点（模型按钮 Box），位置由 Material3 保证，
+                            // 不再做任何窗口坐标换算（前两版嵌套 Popup/窗口坐标方案均因锚点飞出废弃）
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = s.agentThinkingEffortMenu + " · " +
+                                            effortLabelOf(thinkingEffort, s),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                },
+                                trailingIcon = {
+                                    Text(
+                                        text = if (effortMenuExpanded) "▾" else "▸",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                },
+                                onClick = {
+                                    modelMenuExpanded = false
+                                    effortMenuExpanded = true
+                                },
+                            )
                             // 底部固定：跳转设置页 API 配置
                             DropdownMenuItem(
                                 text = {
@@ -474,6 +452,42 @@ fun ChatInputBar(
                                     onOpenApiSettings()
                                 },
                             )
+                        }
+                        // 57 轮：思考强度子菜单——与模型菜单共用模型按钮锚点，offset 右移到按钮右缘，
+                        // 视觉为模型菜单右侧的二级菜单；展开时模型菜单已收起（见「思考强度」项 onClick）
+                        DropdownMenu(
+                            expanded = effortMenuExpanded,
+                            onDismissRequest = { effortMenuExpanded = false },
+                            offset = DpOffset(modelButtonWidthDp + 8.dp, 0.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            containerColor = glassSurfaceColor(),
+                            shadowElevation = if (LocalGlassLevel.current >= 1) 0.dp else 8.dp,
+                        ) {
+                            GlassPopupEffect()
+                            listOf(
+                                "off" to s.effortOff,
+                                "low" to s.effortLow,
+                                "medium" to s.effortMedium,
+                                "high" to s.effortHigh,
+                            ).forEach { (value, label) ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = (if (thinkingEffort == value) "✓ " else "") + label,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = if (thinkingEffort == value) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                        )
+                                    },
+                                    onClick = {
+                                        effortMenuExpanded = false
+                                        onSelectThinkingEffort(value)
+                                    },
+                                )
+                            }
                         }
                     }
 

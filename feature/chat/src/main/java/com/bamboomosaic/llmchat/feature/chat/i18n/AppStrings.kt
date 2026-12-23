@@ -547,7 +547,7 @@ interface AppStrings {
     /** 删除自定义模式回执 toast。 */
     val userAgentModeDeleted: String
 
-    // ===== 56 轮：思考强度 / 思考方式 =====
+    // ===== 56 轮：思考强度 / 思考预设 =====
     /** 模型菜单底部「思考强度」子菜单入口（后缀拼当前档位值）。 */
     val agentThinkingEffortMenu: String
     /** 思考强度五档：跟随默认（null）/ 关闭 / 低 / 中 / 高。 */
@@ -556,11 +556,17 @@ interface AppStrings {
     val effortLow: String
     val effortMedium: String
     val effortHigh: String
-    /** 模式编辑器智能体面板「思考方式」输入框标签与占位提示。 */
-    val modeThinkingStyleLabel: String
-    val modeThinkingStyleHint: String
-    /** 模式编辑器智能体面板「思考强度」下拉行标签。 */
-    val modeThinkingEffortLabel: String
+    /** 模式编辑器智能体面板「思考预设」下拉行标签。 */
+    val modeThinkingPresetLabel: String
+    /** 四个预设名：跟随默认（"" 不注入）/ 简短直接 / 标准平衡 / 深度规划（id 映射见 ThinkingPresets）。 */
+    val presetFollowDefault: String
+    val presetShortDirect: String
+    val presetStandard: String
+    val presetDeepPlan: String
+    /** 57 轮：模式专属预设触发行前缀（「专属 · 」+ 摘要）。 */
+    val presetPrivatePrefix: String
+    /** 内置模式预设由模式定义（不可改）提示。 */
+    val modePresetBuiltinHint: String
 
     // ===== 48 轮：技能管理 / 模式管理三级页（智能体设置内，删除 + 导出）=====
     /** 「技能管理」入口与三级页标题。 */
@@ -1021,17 +1027,20 @@ private val ZhCN = object : AppStrings {
     override val agentModeLockedHint = "已开始对话，模式不可更改"
     override val userAgentModeDeleted = "已删除自定义模式"
 
-    // ===== 56 轮：思考强度 / 思考方式 =====
+    // ===== 56 轮：思考强度 / 思考预设 =====
     override val agentThinkingEffortMenu = "思考强度"
     override val effortDefault = "跟随默认"
     override val effortOff = "关闭"
     override val effortLow = "低"
     override val effortMedium = "中"
     override val effortHigh = "高"
-    override val modeThinkingStyleLabel = "思考方式"
-    override val modeThinkingStyleHint =
-        "注入给模型的思考偏好提示，如：简短思考直接行动，不要在思考里写完整代码"
-    override val modeThinkingEffortLabel = "思考强度"
+    override val modeThinkingPresetLabel = "思考预设"
+    override val presetFollowDefault = "模式预设"
+    override val presetShortDirect = "简短直接"
+    override val presetStandard = "标准平衡"
+    override val presetDeepPlan = "深度规划"
+    override val presetPrivatePrefix = "专属 · "
+    override val modePresetBuiltinHint = "内置模式的思考预设由模式定义"
 
     // ===== 48 轮：技能管理 / 模式管理三级页 =====
     override val skillManageTitle = "技能管理"
@@ -1466,17 +1475,20 @@ private val ZhTW = object : AppStrings {
     override val agentModeLockedHint = "已開始對話，模式不可更改"
     override val userAgentModeDeleted = "已刪除自訂模式"
 
-    // ===== 56 輪：思考強度 / 思考方式 =====
+    // ===== 56 輪：思考強度 / 思考預設 =====
     override val agentThinkingEffortMenu = "思考強度"
     override val effortDefault = "跟隨預設"
     override val effortOff = "關閉"
     override val effortLow = "低"
     override val effortMedium = "中"
     override val effortHigh = "高"
-    override val modeThinkingStyleLabel = "思考方式"
-    override val modeThinkingStyleHint =
-        "注入給模型的思考偏好提示，如：簡短思考直接行動，不要在思考裡寫完整程式碼"
-    override val modeThinkingEffortLabel = "思考強度"
+    override val modeThinkingPresetLabel = "思考預設"
+    override val presetFollowDefault = "模式預設"
+    override val presetShortDirect = "簡短直接"
+    override val presetStandard = "標準平衡"
+    override val presetDeepPlan = "深度規劃"
+    override val presetPrivatePrefix = "專屬 · "
+    override val modePresetBuiltinHint = "內建模式的思考預設由模式定義"
 
     // ===== 48 輪：技能管理 / 模式管理三級頁 =====
     override val skillManageTitle = "技能管理"
@@ -1913,17 +1925,20 @@ private val EnUS = object : AppStrings {
     override val agentModeLockedHint = "Mode cannot be changed after conversation starts"
     override val userAgentModeDeleted = "Custom mode deleted"
 
-    // ===== Round 56: thinking effort / thinking style =====
+    // ===== Round 56: thinking effort / thinking preset =====
     override val agentThinkingEffortMenu = "Thinking effort"
     override val effortDefault = "Follow default"
     override val effortOff = "Off"
     override val effortLow = "Low"
     override val effortMedium = "Medium"
     override val effortHigh = "High"
-    override val modeThinkingStyleLabel = "Thinking style"
-    override val modeThinkingStyleHint =
-        "Prompt hint for how the model should reason, e.g. keep reasoning short and act directly"
-    override val modeThinkingEffortLabel = "Thinking effort"
+    override val modeThinkingPresetLabel = "Thinking preset"
+    override val presetFollowDefault = "Mode preset"
+    override val presetShortDirect = "Short & direct"
+    override val presetStandard = "Balanced"
+    override val presetDeepPlan = "Deep planning"
+    override val presetPrivatePrefix = "Private · "
+    override val modePresetBuiltinHint = "Built-in modes have fixed thinking presets"
 
     // ===== Round 48: skill / mode management sub-pages =====
     override val skillManageTitle = "Skill management"

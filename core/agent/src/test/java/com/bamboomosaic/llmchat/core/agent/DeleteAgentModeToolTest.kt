@@ -35,6 +35,19 @@ class DeleteAgentModeToolTest {
             userModes.value = modes.toList()
         }
 
+        // 56 轮修复：内置模式思考预设覆盖（内存表；本工具不触达，与真实存储语义一致防编译缺成员）
+        val presetOverrides = MutableStateFlow<Map<String, String>>(emptyMap())
+
+        override suspend fun setModeThinkingPresetOverride(modeId: String, presetId: String) {
+            presetOverrides.value =
+                if (presetId.isBlank()) presetOverrides.value - modeId
+                else presetOverrides.value + (modeId to presetId)
+        }
+
+        override suspend fun modeThinkingPresetOverrides(): Map<String, String> = presetOverrides.value
+
+        override fun observeModeThinkingPresetOverrides(): Flow<Map<String, String>> = presetOverrides
+
         // 以下成员本工具不触达，保持 TODO 便于及时发现意外调用
         override fun observeSettings(): Flow<AppSettings> = TODO()
         override fun observeCurrentConfigId(): Flow<Long> = TODO()
@@ -92,11 +105,7 @@ class DeleteAgentModeToolTest {
         override fun observeAgentModeFor(conversationId: String): Flow<String?> = TODO()
         override suspend fun setAgentMode(modeId: String) = TODO()
         override suspend fun setAgentModeFor(conversationId: String, modeId: String) = TODO()
-        // 56 轮：API 思考强度（本工具不触达，保持 TODO 便于及时发现意外调用）
-        override fun observeAgentThinkingStyle(conversationId: String?): Flow<String> = TODO()
-        override suspend fun setAgentThinkingStyle(value: String, conversationId: String?) = TODO()
-        override fun observeAgentThinkingEffort(conversationId: String?): Flow<String> = TODO()
-        override suspend fun setAgentThinkingEffort(value: String, conversationId: String?) = TODO()
+        // 56 轮：上轮的 4 个思考双写方法桩已随接口方法删除而移除（思考预设收敛进 UserAgentMode.thinkingPreset）
         override suspend fun setDraft(conversationId: String, text: String) = TODO()
         override suspend fun getDraft(conversationId: String): String = TODO()
         override fun observeMajorVersionChanged(): Flow<Boolean> = TODO()

@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 
 /**
@@ -96,12 +98,10 @@ class SettingsStore(
     private val agentModeConvPrefix = "agent_mode_conv_"
     // 47 轮：用户 DIY 智能体模式列表（JSON 数组；name/prompt 非敏感，随备份导出，同技能多选级别）
     private val agentModesUserKey = stringPreferencesKey("agent_modes_user_json")
-    // 56 轮：API 思考强度——思考方式文本与思考强度档位，全局默认 + 会话级覆盖双键
-    // （agent_thinking_*_conv_<id>，命名模式照抄 agent_mode_conv）
-    private val agentThinkingStyleKey = stringPreferencesKey("agent_thinking_style")
-    private val agentThinkingStyleConvPrefix = "agent_thinking_style_conv_"
-    private val agentThinkingEffortKey = stringPreferencesKey("agent_thinking_effort")
-    private val agentThinkingEffortConvPrefix = "agent_thinking_effort_conv_"
+    // 56 轮：上轮的思考方式 / 思考强度全局+会话级 4 个键已随「思考预设」制废弃删除——
+    // 思考偏好收敛为模式规则（UserAgentMode.thinkingPreset），残留键留在 DataStore 中无人读写，无副作用
+    // 56 轮修复：内置模式思考预设的用户覆盖表（单 JSON map 键：modeId → presetId，空串=清除回退内置默认）
+    private val modePresetOverridesKey = stringPreferencesKey("mode_thinking_preset_overrides_json")
 
     override fun observeSettings(): Flow<AppSettings> = dataStore.data.map { prefs ->
         val language = AppLanguage.fromTag(prefs[languageKey])
@@ -531,9 +531,9 @@ class SettingsStore(
         val allowedTools: List<String>? = null,
         val readFileMaxChars: Int? = null,
         val workStyle: String = "",
-        // 56 轮：思考方式文本 + 思考强度档位（空串 = 跟随 ApiConfig）；默认值保证旧 JSON 缺字段兼容
-        val thinkingStyle: String = "",
-        val thinkingEffort: String = "",
+        // 56 轮：思考预设 id（"" = 不注入）；默认值保证旧 JSON 缺字段兼容。
+        // 上轮的思考方式/强度两旧 JSON 字段由 ignoreUnknownKeys 静默忽略
+        val thinkingPreset: String = "",
     )
 
     private val userAgentModesJson = Json { ignoreUnknownKeys = true }
@@ -555,8 +555,7 @@ class SettingsStore(
                     allowedTools = it.allowedTools,
                     readFileMaxChars = it.readFileMaxChars,
                     workStyle = it.workStyle,
-                    thinkingStyle = it.thinkingStyle,
-                    thinkingEffort = it.thinkingEffort,
+                    thinkingPreset = it.thinkingPreset,
                 )
             }
             ?: emptyList()
@@ -576,49 +575,43 @@ class SettingsStore(
                         allowedTools = it.allowedTools,
                         readFileMaxChars = it.readFileMaxChars,
                         workStyle = it.workStyle,
-                        thinkingStyle = it.thinkingStyle,
-                        thinkingEffort = it.thinkingEffort,
+                        thinkingPreset = it.thinkingPreset,
                     )
                 },
             )
         }
     }
 
-    // ===== 56 轮：API 思考强度（全局默认 + 会话级覆盖，键拼接照抄 agent_mode_conv）=====
+    // 56 轮：上轮的思考方式/思考强度 4 个双写实现已随「思考预设」制删除（接口方法同步移除），
+    // 思考偏好收敛为模式规则（UserAgentMode.thinkingPreset / 内置模式 ThinkingPresets）
 
-    /** 会话级覆盖读：会话键非空优先，否则回退全局默认；conversationId 为 null/空白 = 只看全局。 */
-    override fun observeAgentThinkingStyle(conversationId: String?): Flow<String> =
-        dataStore.data.map { prefs ->
-            val session = conversationId?.takeIf { it.isNotBlank() }
-                ?.let { prefs[stringPreferencesKey(agentThinkingStyleConvPrefix + it)] }
-            session?.takeIf { it.isNotBlank() } ?: prefs[agentThinkingStyleKey].orEmpty()
-        }
+    // ===== 56 轮修复：内置模式思考预设的用户覆盖（单 JSON map 键，照 ssh_hosts_json 读写惯例）=====
 
-    /** 双写：全局默认 + 会话级覆盖（conversationId 为 null/空白 = 只写全局；空白值 = 清除会话键）。 */
-    override suspend fun setAgentThinkingStyle(value: String, conversationId: String?) {
-        dataStore.edit { prefs ->
-            prefs[agentThinkingStyleKey] = value
-            if (conversationId.isNullOrBlank()) return@edit
-            val key = stringPreferencesKey(agentThinkingStyleConvPrefix + conversationId)
-            if (value.isBlank()) prefs.remove(key) else prefs[key] = value
-        }
+    /** 覆盖表序列化器（Map<String, String>；preset id 均为小写蛇形，无嵌套结构）。 */
+    private val modePresetOverridesJson = MapSerializer(String.serializer(), String.serializer())
+
+    /** 空键或 JSON 损坏 → emptyMap()（不抛异常，观察流保持安全）。 */
+    override fun observeModeThinkingPresetOverrides(): Flow<Map<String, String>> = dataStore.data.map { prefs ->
+        prefs[modePresetOverridesKey]
+            ?.let { stored ->
+                runCatching { Json.decodeFromString(modePresetOverridesJson, stored) }.getOrNull()
+            }
+            ?: emptyMap()
     }
 
-    /** 会话级覆盖读：会话键非空优先，否则回退全局默认；空串 = 跟随 ApiConfig.thinkingEffort。 */
-    override fun observeAgentThinkingEffort(conversationId: String?): Flow<String> =
-        dataStore.data.map { prefs ->
-            val session = conversationId?.takeIf { it.isNotBlank() }
-                ?.let { prefs[stringPreferencesKey(agentThinkingEffortConvPrefix + it)] }
-            session?.takeIf { it.isNotBlank() } ?: prefs[agentThinkingEffortKey].orEmpty()
-        }
+    override suspend fun modeThinkingPresetOverrides(): Map<String, String> =
+        observeModeThinkingPresetOverrides().first()
 
-    /** 双写：全局默认 + 会话级覆盖（conversationId 为 null/空白 = 只写全局；空白值 = 清除会话键）。 */
-    override suspend fun setAgentThinkingEffort(value: String, conversationId: String?) {
+    /** presetId 空串 = 移除覆盖（回退内置默认）；读改写整表后回写（照 setUserAgentModes 整表覆写口径）。 */
+    override suspend fun setModeThinkingPresetOverride(modeId: String, presetId: String) {
         dataStore.edit { prefs ->
-            prefs[agentThinkingEffortKey] = value
-            if (conversationId.isNullOrBlank()) return@edit
-            val key = stringPreferencesKey(agentThinkingEffortConvPrefix + conversationId)
-            if (value.isBlank()) prefs.remove(key) else prefs[key] = value
+            val current = prefs[modePresetOverridesKey]
+                ?.let { stored ->
+                    runCatching { Json.decodeFromString(modePresetOverridesJson, stored) }.getOrNull()
+                }
+                ?: emptyMap()
+            val next = if (presetId.isBlank()) current - modeId else current + (modeId to presetId)
+            prefs[modePresetOverridesKey] = Json.encodeToString(modePresetOverridesJson, next)
         }
     }
 

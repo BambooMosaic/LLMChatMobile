@@ -28,6 +28,12 @@ import java.util.UUID
  * 50 轮（修复）：同名模式从「新建+后缀 _2/_3」改为**幂等更新（upsert）**——按 name 精确匹配
  * （trim 后相等）找到现有模式即原地覆盖（id 保持不变；token_budget 等可选参数未传时沿用原值，
  * 重试安全的重复调用不再堆积副本），未找到才走新建。返回消息区分创建/更新供模型自查。
+ * 56 轮：新增可选参数 thinking_preset（思考预设：short_direct/standard/deep_plan）——
+ * 显式传空串 = 清除为 NONE；未传 = 更新沿用原值、新建 NONE
+ * （沿用 50 轮可选参数重试安全约定）。上轮 UI 自由文本方案未给本工具加过参数，本轮首次接入。
+ * 57 轮：thinking_preset 升级双语义——接受共享 id **或任意自定义文本**（成为该模式专属预设
+ * 原文，trim 后收下，不再非法值失败；只写正在保存的模式，天然不影响其他模式）；
+ * 空串仍 = 清除为 NONE、未传仍 = 更新沿用原值。
  */
 class SaveAgentModeTool(
     private val settingsRepository: SettingsRepository,
@@ -39,10 +45,11 @@ class SaveAgentModeTool(
     override val description =
         "创建一个自定义智能体模式（同名模式已存在时为幂等更新，不会产生 _2/_3 副本；删除用 delete_agent_mode）。" +
             "创建后立即出现在模式选择菜单，用户可一键切换。当用户明确表示「把这套工作方式保存为一个模式」" +
-            "「我想自定义一个智能体模式」或描述了一套以后要反复套用的固定工作方式时使用。"
+            "「我想自定义一个智能体模式」或描述了一套以后要反复套用的固定工作方式时使用。" +
+            "可用 thinking_preset 参数一并指定该模式的思考预设（思考方式与深度的整体基调）。"
 
     override val parametersJson =
-        """{"type":"object","properties":{"name":{"type":"string","description":"模式名（≤24字，如 周报助手）"},"prompt":{"type":"string","description":"模式提示词（追加在智能体系统说明之后，≤20000字）"},"token_budget":{"type":"integer","description":"该模式的 Token 预算（可选，范围 200000~50000000，默认 5000000）。大任务多的模式设大一些，节能类设小一些。同名模式已存在时为更新其预算；未传则保留原预算"},"allowed_tools":{"type":"string","description":"可选：逗号分隔的工具白名单（限制该模式可用的工具，必须从这些真实工具名中选：web_search, web_read, browser_read, search_files, run_code, create_file, write_file, edit_file, read_file, list_files, delete_file, download_file, exec_ssh, exec_termux, create_docx, create_xlsx, svg_to_png, ask_user, save_skill, save_agent_mode, delete_agent_mode；省略=不限制，同名更新时未传则保留原白名单）"},"read_file_max_chars":{"type":"integer","description":"可选：该模式下 read_file 结果的字符上限（5000~100000，默认 100000）。同名更新时未传则保留原值"},"work_style":{"type":"string","enum":["","one_shot","incremental"],"description":"可选：整体工作偏好。one_shot=尽量一次性完成（单轮多工具并行）；incremental=小步多轮（每轮少量操作+简短汇报）；非法值忽略（按不约束处理）"}},"required":["name","prompt"]}"""
+        """{"type":"object","properties":{"name":{"type":"string","description":"模式名（≤24字，如 周报助手）"},"prompt":{"type":"string","description":"模式提示词（追加在智能体系统说明之后，≤20000字）"},"token_budget":{"type":"integer","description":"该模式的 Token 预算（可选，范围 200000~50000000，默认 5000000）。大任务多的模式设大一些，节能类设小一些。同名模式已存在时为更新其预算；未传则保留原预算"},"allowed_tools":{"type":"string","description":"可选：逗号分隔的工具白名单（限制该模式可用的工具，必须从这些真实工具名中选：web_search, web_read, browser_read, search_files, run_code, create_file, write_file, edit_file, read_file, list_files, delete_file, download_file, exec_ssh, exec_termux, create_docx, create_xlsx, svg_to_png, ask_user, save_skill, save_agent_mode, delete_agent_mode；省略=不限制，同名更新时未传则保留原白名单）"},"read_file_max_chars":{"type":"integer","description":"可选：该模式下 read_file 结果的字符上限（5000~100000，默认 100000）。同名更新时未传则保留原值"},"work_style":{"type":"string","enum":["","one_shot","incremental"],"description":"可选：整体工作偏好。one_shot=尽量一次性完成（单轮多工具并行）；incremental=小步多轮（每轮少量操作+简短汇报）；非法值忽略（按不约束处理）"},"thinking_preset":{"type":"string","description":"可选：思考预设——共享 id（short_direct=简短直接 / standard=标准平衡 / deep_plan=深度规划）或本模式专属预设文本（任意非共享 id 的非空文本，将原样作为该模式自己的思考注入，不影响其他模式）；省略=更新沿用原值、新建=跟随默认（不注入思考偏好）；传空串=清除为跟随默认"}},"required":["name","prompt"]}"""
 
     override suspend fun execute(argsJson: String, context: ToolContext): ToolExecutionResult = try {
         doExecute(argsJson)
@@ -81,6 +88,12 @@ class SaveAgentModeTool(
             it == AgentModes.WORK_STYLE_ONE_SHOT || it == AgentModes.WORK_STYLE_INCREMENTAL
         } ?: ""
 
+        // 57 轮：thinking_preset 双语义——共享 id 或任意自定义文本均收下（trim 后由 scalar 完成），
+        // 成为该模式专属预设原文；显式传空串 = 清除为 NONE；未传 = 更新路径沿用原值、新建路径 NONE
+        // （重试安全，同 50 轮可选参数约定）。只写正在保存的模式，天然不影响其他模式。
+        val thinkingPresetRequested = obj.containsKey("thinking_preset")
+        val thinkingPresetArg = obj.scalar("thinking_preset")
+
         // 50 轮（修复）：按 name 精确匹配（trim 后相等）——命中即原地更新（id/name 保持不变），
         // 未命中才新建（UUID id）；不再「同名新建+后缀」（真机 e2e 实测重试会堆积 _2/_3 副本）
         val target = existing.firstOrNull { it.name.trim() == name }
@@ -91,6 +104,8 @@ class SaveAgentModeTool(
                 allowedTools = if (allowedToolsRequested) allowedToolsResolved?.toList() else target.allowedTools,
                 readFileMaxChars = readFileMaxCharsArg ?: target.readFileMaxChars,
                 workStyle = if (workStyleRequested) workStyleArg else target.workStyle,
+                // 57 轮：未传沿用原值；传空串 → NONE（清除）；传非空（共享 id 或专属文本）→ 覆盖
+                thinkingPreset = if (thinkingPresetRequested) thinkingPresetArg else target.thinkingPreset,
             )
             existing.map { if (it.id == target.id) updated else it }
         } else {
@@ -102,6 +117,8 @@ class SaveAgentModeTool(
                 allowedTools = allowedToolsResolved?.toList(),
                 readFileMaxChars = readFileMaxCharsArg,
                 workStyle = workStyleArg,
+                // 57 轮：未传 / 传空串 → NONE（""）；非空即写入（共享 id 或本模式专属预设文本）
+                thinkingPreset = thinkingPresetArg,
             )
         }
         runCatching { settingsRepository.setUserAgentModes(next) }
