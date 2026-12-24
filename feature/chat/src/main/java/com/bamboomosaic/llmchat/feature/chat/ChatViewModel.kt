@@ -240,6 +240,8 @@ class ChatViewModel @Inject constructor(
     private val agentCoordinator: AgentRunCoordinator,
     // 45 轮：定时智能体任务调度器（一次性 WorkManager 任务）
     private val agentScheduleManager: AgentScheduleManager,
+    // 58 轮：有头浏览器控制器（应用级单例；agent browser_read 桥 + 附件试运行载体）
+    private val headedBrowserController: HeadedBrowserController,
 ) : ViewModel() {
 
     /** 新建对话的初始标题（发送首条消息后被占位标题逻辑替换）。 */
@@ -688,6 +690,61 @@ class ChatViewModel @Inject constructor(
         if (!file.path.startsWith(base.path + java.io.File.separator)) return@withContext null
         if (!file.exists() || !file.isFile) return@withContext null
         file
+    }
+
+    // ===== 58 轮：有头浏览器（状态栏浏览器 chip + 全屏浮层 + 附件试运行）=====
+
+    /** 有头浏览器 UI 状态（chip 活跃数 = sessionActive，浮层显隐 = visible）。 */
+    val headedBrowserState: StateFlow<HeadedBrowserUiState> = headedBrowserController.state
+
+    /** 状态栏浏览器 chip 点击：展示浮层（会话不存在则等首次装载；存在则保留当前页）。 */
+    fun showHeadedBrowser() = headedBrowserController.show()
+
+    /** 浮层「收回」：Dialog 消失，WebView 会话保留（chip 仍计 1）。 */
+    fun hideHeadedBrowser() = headedBrowserController.hide()
+
+    /** 浮层「✕」：彻底销毁 WebView 与会话状态。 */
+    fun closeHeadedBrowser() = headedBrowserController.close()
+
+    /**
+     * 58 轮：取有头浏览器 WebView——**仅供 HeadedBrowserDialog 的 AndroidView factory
+     * 在组合期（主线程）调用**，转发控制器同名单线程方法；其余路径禁止直接触碰 WebView。
+     */
+    fun acquireHeadedBrowserWebView(): android.webkit.WebView = headedBrowserController.acquireWebView()
+
+    /**
+     * 58 轮：附件「在浏览器中打开」（试运行）——解析工作区文件 → 读文本 →
+     * LoadHtml 装载到有头浏览器并自动弹出浮层。SVG 无 HTML 壳直接按 text/html
+     * 装载渲染不出，统一包一层最小 HTML 壳内联展示；html/htm 原样装载。
+     * 上限 1MB（同 BrowserTool MAX_HTML_BYTES 口径，超大文件拖垮渲染进程）。
+     * 返回 null = 成功；非 null = 已本地化的错误文案（调用方 Toast）。
+     */
+    suspend fun openAttachmentInHeadedBrowser(relativePath: String): String? {
+        val strings = com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.value.language)
+        val file = resolveAgentAttachmentFile(relativePath)
+            ?: return strings.agentAttachmentNotFound
+        if (file.length() > HEADED_BROWSER_MAX_HTML_BYTES) {
+            return strings.browserFileTooLarge
+        }
+        val raw = withContext(Dispatchers.IO) {
+            runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
+        } ?: return strings.browserLoadFailed
+        val ext = relativePath.substringAfterLast('/', "").substringAfterLast('.', "").lowercase()
+        val html = if (ext == "svg") {
+            // SVG 包最小 HTML 壳内联（SVG 文档按 text/html 装载不渲染；HTML5 内联 svg 无需 xmlns 也能画）
+            buildString {
+                append("<!DOCTYPE html><html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
+                append("<style>html,body{margin:0;padding:0;background:#fff}svg{max-width:100%;height:auto}</style></head><body>")
+                append(raw)
+                append("</body></html>")
+            }
+        } else {
+            raw
+        }
+        val result = headedBrowserController.operate(
+            com.bamboomosaic.llmchat.core.agent.HeadedBrowserOp.LoadHtml(html = html, waitMs = 600),
+        )
+        return if (result.success) null else strings.browserLoadFailed
     }
 
     /** 工作区选择弹窗：选中即绑定当前会话并设为全局默认。 */
@@ -2061,6 +2118,10 @@ class ChatViewModel @Inject constructor(
                         },
                         // 45 轮：ask_user 工具回调 → coordinator 挂起中枢（UI 提问卡片回答后继续）
                         onAskUser = { prompt, options -> agentCoordinator.askUser(conversationId, prompt, options) },
+                        // 58 轮：有头浏览器——设置开关（core 引擎按需声明 browser_read 有头路由）
+                        // + 控制器桥（core 引擎填充 ToolContext.headedBrowser，operate 挂起至页面完成）
+                        headedBrowserEnabled = currentSettings.headedBrowserEnabled,
+                        headedBrowserBridge = headedBrowserController::operate,
                     ),
                     stoppedNote = agentStoppedNote(currentSettings),
                     emptyResponseErrorText = emptyResponseHint(currentSettings),
@@ -3148,6 +3209,11 @@ class ChatViewModel @Inject constructor(
         viewModelScope.launch { settingsRepository.setAgentEnabled(enabled) }
     }
 
+    /** 56/58 轮：有头浏览器开关（开启后 agent 的 browser_read 路由到可见 WebView 实时执行）。 */
+    fun setHeadedBrowserEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setHeadedBrowserEnabled(enabled) }
+    }
+
     fun setAgentMaxIterations(value: Int) {
         viewModelScope.launch { settingsRepository.setAgentMaxIterations(value) }
     }
@@ -4196,5 +4262,8 @@ class ChatViewModel @Inject constructor(
         const val DEEPSEEK_TTS_CLIP = 4200
         const val QWEN_TTS_CLIP = 600
         const val GLM_TTS_CLIP = 1024
+
+        /** 58 轮：附件试运行的文件大小上限（1MB，同 core BrowserTool MAX_HTML_BYTES 口径）。 */
+        const val HEADED_BROWSER_MAX_HTML_BYTES = 1_000_000L
     }
 }

@@ -157,6 +157,8 @@ data class AppSettings(
     val agentEnabled: Boolean = true,
     /** Agent 单次任务最大迭代轮次（1~100，默认 100）。 */
     val agentMaxIterations: Int = 100,
+    /** 58 轮：有头浏览器开关（默认关——开启后 agent 的 browser_read 路由到可见 WebView 实时执行）。 */
+    val headedBrowserEnabled: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_MODEL = "deepseek-flash"
@@ -259,6 +261,13 @@ interface SettingsRepository {
 
     /** Agent 单次任务最大迭代轮次（1~100）。 */
     suspend fun setAgentMaxIterations(value: Int)
+
+    /**
+     * 58 轮：有头浏览器开关（browser_read 路由到可见 WebView 实时执行）。
+     * 接口层给默认空实现——真实现只在 SettingsStore；兼容 core/agent 测试 Fake
+     * （逐方法显式枚举，新增抽象成员会破坏其编译，此处刻意不设为 abstract）。
+     */
+    suspend fun setHeadedBrowserEnabled(enabled: Boolean) { /* no-op 默认，见 KDoc */ }
 
     // ===== 37 轮：智能体工作区 =====
     /** 全局默认工作区名（空 = 尚未创建，首次使用智能体时自动建「工作区1」）。 */

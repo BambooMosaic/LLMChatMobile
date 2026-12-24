@@ -83,6 +83,8 @@ class SettingsStore(
     // 37 轮：Agent 试点——总开关 + 最大迭代轮次
     private val agentEnabledKey = booleanPreferencesKey("agent_enabled")
     private val agentMaxIterationsKey = intPreferencesKey("agent_max_iterations")
+    // 58 轮：有头浏览器——agent 的 browser_read 路由到可见 WebView 实时执行
+    private val headedBrowserEnabledKey = booleanPreferencesKey("headed_browser_enabled")
     // 37 轮：智能体工作区——全局默认 + 会话级绑定（agent_ws_conv_<id>，不新增数据库迁移）
     private val agentWorkspaceKey = stringPreferencesKey("agent_workspace")
     // 40 轮：智能体工作区存储位置（"private" = 应用私有 / "public" = 设备存储根 /workspace）
@@ -147,6 +149,8 @@ class SettingsStore(
             // 37 轮：Agent 试点（56 轮起默认开——未设置过的用户直接可用；显式关过的用户保持关；迭代轮次钳制 1~100）
             agentEnabled = prefs[agentEnabledKey] ?: true,
             agentMaxIterations = (prefs[agentMaxIterationsKey] ?: 100).coerceIn(1, 100),
+            // 58 轮：有头浏览器开关（默认关——开启后 browser_read 路由到可见 WebView）
+            headedBrowserEnabled = prefs[headedBrowserEnabledKey] ?: false,
         )
     }
 
@@ -339,6 +343,11 @@ class SettingsStore(
     /** Agent 单次任务最大迭代轮次（1~100）。 */
     override suspend fun setAgentMaxIterations(value: Int) {
         dataStore.edit { it[agentMaxIterationsKey] = value.coerceIn(1, 100) }
+    }
+
+    /** 58 轮：有头浏览器开关（browser_read 路由到可见 WebView 实时执行）。 */
+    override suspend fun setHeadedBrowserEnabled(enabled: Boolean) {
+        dataStore.edit { it[headedBrowserEnabledKey] = enabled }
     }
 
     // ===== 37 轮：智能体工作区 =====

@@ -8,10 +8,12 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.bamboomosaic.llmchat.core.agent.AgentTool
+import com.bamboomosaic.llmchat.core.agent.HeadedBrowserOp
 import com.bamboomosaic.llmchat.core.agent.ToolContext
 import com.bamboomosaic.llmchat.core.agent.ToolExecutionResult
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -57,8 +59,10 @@ class BrowserTool @Inject constructor(
     override val parametersJson =
         """{"type":"object","properties":{"url":{"type":"string","description":"要打开的网页地址，http(s):// 开头（与 path 二选一）"},"path":{"type":"string","description":"可选：工作区内 HTML 文件相对路径（与 url 二选一，都传以 path 优先），渲染本地 HTML 做自检，如 about.html"},"wait_ms":{"type":"string","description":"可选：页面加载完成后的额外等待毫秒数（SPA 异步渲染场景），100~8000，默认 1500"}}}"""
 
-    /** 主线程调度器：WebView 的创建 / loadUrl / evaluateJavascript 全部经它落在主线程。 */
-    private val mainHandler = Handler(Looper.getMainLooper())
+    /** 主线程调度器：WebView 的创建 / loadUrl / evaluateJavascript 全部经它落在主线程。
+     *  58 轮：改为 lazy 初始化（首次无头渲染时才创建 Handler）——构造器不再触碰 android.os.Handler/Looper，
+     *  JVM 单测得以直接实例化本工具跑有头路由；Android 运行时行为不变（访问点全部在渲染流程内）。 */
+    private val mainHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
 
     /** 复用的无头 WebView（只在主线程触碰；懒创建，跨多次调用复用；渲染进程崩溃后重建）。 */
     private var webView: WebView? = null
@@ -96,6 +100,52 @@ class BrowserTool @Inject constructor(
                 ?.coerceIn(WAIT_MS_MIN, WAIT_MS_MAX) ?: DEFAULT_WAIT_MS
         } catch (e: Exception) {
             return ToolExecutionResult(false, "参数解析失败：${e.message}")
+        }
+
+        // 58 轮：有头模式路由——headedBrowser 桥非空时（feature 层已注入可见 WebView 控制器），
+        // browser_read 把操作转发给回调执行（用户在应用内实时看到导航/输入/渲染过程），本工具的
+        // 无头实例完全不参与（不创建/不触碰共享 webView）；可见 WebView 控制器自带操作队列，
+        // 无需下方 Mutex 串行化。headedBrowser == null 时不进入本块，走下方原有无头路径（行为不变）。
+        context.headedBrowser?.let { headed ->
+            val op = if (pathArg != null) {
+                // path 模式：文件校验/读取与无头分支同口径（resolveInWorkspace + 目录/1MB 上限 + UTF-8 读取）
+                val (file, err) = resolveInWorkspace(context, pathArg)
+                if (err != null) return ToolExecutionResult(false, err)
+                if (!file.exists()) return ToolExecutionResult(false, "工作区文件不存在：$pathArg")
+                if (file.isDirectory) return ToolExecutionResult(false, "path 指向的是目录而非 HTML 文件：$pathArg")
+                if (file.length() > MAX_HTML_BYTES) {
+                    return ToolExecutionResult(false, "HTML 文件过大（超过 1MB 上限），无法渲染：$pathArg")
+                }
+                val html = try {
+                    file.readText(Charsets.UTF_8)
+                } catch (e: Exception) {
+                    return ToolExecutionResult(false, "读取工作区文件失败：${e.message ?: e.javaClass.simpleName}")
+                }
+                HeadedBrowserOp.LoadHtml(html, waitMs)
+            } else {
+                // url 模式：http(s):// 前缀校验与无头分支同口径
+                val target = urlArg
+                    ?: return ToolExecutionResult(false, "url 与 path 二选一，至少传一个（url 为 http(s):// 网址，path 为工作区内 HTML 相对路径）")
+                if (!target.startsWith("http://") && !target.startsWith("https://")) {
+                    return ToolExecutionResult(false, "url 必须以 http:// 或 https:// 开头：$target")
+                }
+                HeadedBrowserOp.Navigate(target, waitMs)
+            }
+            // 回调是挂起点（操作可能排队等可见 WebView）：取消必须向上传播（同 ToolRegistry 约定，
+            // 不得吞成失败结果），其余异常转失败结果——execute 保证不抛异常
+            val result = try {
+                headed(op)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                return ToolExecutionResult(false, "有头浏览器操作异常：${e.message ?: e.javaClass.simpleName}")
+            }
+            return if (result.success) {
+                // 来源标注区分有头/无头：标题加「有头浏览器 · 」前缀；来源与截断口径同无头（buildOutput 8000 上限）
+                buildOutput("有头浏览器 · ${result.title}", result.text, pathArg?.let { "工作区文件 $it" })
+            } else {
+                ToolExecutionResult(false, result.error ?: "有头浏览器操作失败")
+            }
         }
 
         // 50 轮 FIX-1：参数解析不碰共享状态，留在锁外；从文件校验/读取到 return 的整个主体

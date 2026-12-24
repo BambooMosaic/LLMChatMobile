@@ -55,6 +55,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Surface
@@ -87,6 +88,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -136,6 +138,13 @@ private val IMAGE_ATTACHMENT_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp", "g
 /** 55 轮：按扩展名判定附件是否图片类（取 `/` 后最后一段的 `.` 后缀，小写比对）。 */
 private fun isImageAttachmentPath(path: String): Boolean =
     path.substringAfterLast('/').substringAfterLast('.', "").lowercase() in IMAGE_ATTACHMENT_EXTENSIONS
+
+/** 58 轮：网页类附件扩展名（命中时长按菜单显示「在浏览器中打开」，LoadHtml 试运行）。 */
+private val WEB_ATTACHMENT_EXTENSIONS = setOf("html", "htm", "svg", "xhtml")
+
+/** 58 轮：按扩展名判定附件是否网页类（口径同 [isImageAttachmentPath]）。 */
+private fun isWebAttachmentPath(path: String): Boolean =
+    path.substringAfterLast('/').substringAfterLast('.', "").lowercase() in WEB_ATTACHMENT_EXTENSIONS
 
 /**
  * 55 轮：智能体附件「使用外部打开」——工作区文件拷贝到 cacheDir/shared/（目录先建，
@@ -245,6 +254,8 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     val scrollToBottomTick by viewModel.scrollToBottomTick.collectAsState()
     // 53 轮：智能体运行状态栏（运行中 live 快照 → 会话内结束摘要 → 历史消息重建；null = 无可展示内容）
     val agentStatusBar by viewModel.agentStatusBar.collectAsState()
+    // 58 轮：有头浏览器控制器状态（浏览器 chip 计数 + 全屏浮层渲染都由它驱动）
+    val headedBrowserState by viewModel.headedBrowserState.collectAsState()
     // 54 轮：任务面板展开态——挂 chatBody 层，展开时列表区加「点击任意处关闭」的透明拦截层
     var planPanelExpanded by remember { mutableStateOf(false) }
     // 55 轮：文件变更面板展开态（chip② 点击展开）——与任务面板互斥（两处 clickable 里互相置 false）
@@ -387,6 +398,16 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             } else {
                 openFileExternally(screenContext, f, path.substringAfterLast('/'), s)
             }
+            if (err != null) {
+                android.widget.Toast.makeText(screenContext, err, android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    // 58 轮：附件「在浏览器中打开」（试运行）——VM 读工作区文件 LoadHtml 到有头浏览器
+    // 并自动弹出浮层；失败 Toast（错误文案由 VM 按当前语言拼好返回）
+    fun showAttachmentInBrowser(path: String) {
+        scope.launch {
+            val err = viewModel.openAttachmentInHeadedBrowser(path)
             if (err != null) {
                 android.widget.Toast.makeText(screenContext, err, android.widget.Toast.LENGTH_SHORT).show()
             }
@@ -935,6 +956,8 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                         onViewAttachmentImage = { showAttachmentImage(it) },
                         onViewAttachmentCode = { showAttachmentCode(it) },
                         onOpenAttachmentExternally = { openAttachmentExternally(it) },
+                        // 58 轮：网页类附件在有头浏览器试运行
+                        onOpenAttachmentInBrowser = { showAttachmentInBrowser(it) },
                         // 56 轮：图片内联直出的文件解析
                         resolveAttachmentFile = { viewModel.resolveAgentAttachmentFile(it) },
                     )
@@ -942,18 +965,20 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                 }
                 // 底部锚点：scrollToItem 只能把某项"顶部"对齐视口，而单条消息可能很长
                 // （思考内容 + 正文），所以额外放一个空项作为真正的末尾参照。
-                item(key = "bottom-anchor") {
-                    // 53 轮：状态栏悬浮时给列表底部留出 chips 高度，最新消息不被浮层遮住；
-                    // 55 轮：任一面板（任务/文件）展开时同样保留（面板叠在 chips 上方，
-                    // chips 可见性条件在面板收起时依旧成立——并集防条件切换抖动）
-                    Spacer(
-                        Modifier.height(
-                            if (effectiveModeId == com.bamboomosaic.llmchat.core.domain.ModeConfig.AGENT &&
-                                (agentStatusBar?.hasVisibleChip == true || planPanelExpanded || filesPanelExpanded)
-                            ) 52.dp else 1.dp
-                        ),
-                    )
-                }
+                    item(key = "bottom-anchor") {
+                        // 53 轮：状态栏悬浮时给列表底部留出 chips 高度，最新消息不被浮层遮住；
+                        // 55 轮：任一面板（任务/文件）展开时同样保留（面板叠在 chips 上方，
+                        // chips 可见性条件在面板收起时依旧成立——并集防条件切换抖动）
+                        // 58 轮：浏览器 chip 只由会话活跃度驱动（无 agentStatusBar 也能出现），并入并集
+                        Spacer(
+                            Modifier.height(
+                                if (effectiveModeId == com.bamboomosaic.llmchat.core.domain.ModeConfig.AGENT &&
+                                    (agentStatusBar?.hasVisibleChip == true || planPanelExpanded || filesPanelExpanded ||
+                                        headedBrowserState.sessionActive)
+                                ) 52.dp else 1.dp
+                            ),
+                        )
+                    }
             }
 
             // 54 轮：面板展开时给列表区加透明拦截层——点击任意处关闭展开的面板（55 轮起含
@@ -976,23 +1001,34 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             // 53 轮：状态栏悬浮层——底部居中三枚独立悬浮小窗，浮在消息列表上层
             // （文字从 chips 底下滚过；不占布局流、不压缩列表、不产生半行裁切）。
             // 显式全限定顶层函数：Box 内会被外层 ColumnScope 的同名扩展遮蔽导致解析错误
+            // 58 轮：新增第④枚浏览器 chip（由有头浏览器会话驱动，与 agentStatusBar 独立计数）——
+            // 可见性条件并集放宽，agentStatusBar 为 null/无 chip 时浏览器 chip 独立浮现
             androidx.compose.animation.AnimatedVisibility(
                 visible = effectiveModeId == com.bamboomosaic.llmchat.core.domain.ModeConfig.AGENT &&
-                    agentStatusBar?.hasVisibleChip == true,
+                    (agentStatusBar?.hasVisibleChip == true || headedBrowserState.sessionActive),
                 enter = fadeIn() + expandVertically(),
                 exit = fadeOut() + shrinkVertically(),
                 modifier = Modifier.align(Alignment.BottomCenter),
             ) {
-                agentStatusBar?.let { data ->
-                    if (data.hasVisibleChip) {
-                        AgentStatusBarChips(
-                            data = data,
-                            planExpanded = planPanelExpanded,
-                            filesExpanded = filesPanelExpanded,
-                            onPlanExpandedChange = { planPanelExpanded = it },
-                            onFilesExpandedChange = { filesPanelExpanded = it },
-                        )
-                    }
+                if (agentStatusBar?.hasVisibleChip == true || headedBrowserState.sessionActive) {
+                    AgentStatusBarChips(
+                        // 58 轮：仅浏览器会话活跃时给 IDLE 全零兜底 data（chip①②③按各自条件隐藏）
+                        data = agentStatusBar ?: AgentStatusBarData(
+                            dot = StatusBarDot.IDLE,
+                            planDone = 0,
+                            planTotal = 0,
+                            filesChanged = 0,
+                            linesAdded = 0,
+                            linesRemoved = 0,
+                            waitingAnswer = false,
+                        ),
+                        planExpanded = planPanelExpanded,
+                        filesExpanded = filesPanelExpanded,
+                        onPlanExpandedChange = { planPanelExpanded = it },
+                        onFilesExpandedChange = { filesPanelExpanded = it },
+                        browsersActive = if (headedBrowserState.sessionActive) 1 else 0,
+                        onBrowserChipClick = { viewModel.showHeadedBrowser() },
+                    )
                 }
             }
 
@@ -1186,6 +1222,8 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             // 37 轮：Agent 试点设置
             onSetAgentEnabled = viewModel::setAgentEnabled,
             onSetAgentMaxIterations = viewModel::setAgentMaxIterations,
+            // 58 轮：有头浏览器开关（agent 的 browser_read 路由到可见 WebView 实时执行）
+            onSetHeadedBrowserEnabled = viewModel::setHeadedBrowserEnabled,
             // 40 轮：工作区存储位置
             workspaceLocation = workspaceLocation,
             publicStorageGranted = publicStorageGranted,
@@ -1295,6 +1333,18 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     }
     attachmentCodeFile?.let { file ->
         AgentCodeViewerDialog(file = file, onDismiss = { attachmentCodeFile = null })
+    }
+
+    // 58 轮：有头浏览器全屏浮层（visible 时渲染；「收回」= hide 浮层消失但 WebView 会话
+    // 保留在控制器里，chip/重开恢复显示；「✕」= close 彻底销毁。返回键走 onDismissRequest
+    // = 收回，浏览器会话不因误触返回键而丢失）
+    if (headedBrowserState.visible) {
+        HeadedBrowserDialog(
+            state = headedBrowserState,
+            onHide = { viewModel.hideHeadedBrowser() },
+            onClose = { viewModel.closeHeadedBrowser() },
+            webViewProvider = { viewModel.acquireHeadedBrowserWebView() },
+        )
     }
 
     // 新建对话：模式选择弹窗
@@ -1708,6 +1758,8 @@ private fun MessageBubble(
     onViewAttachmentCode: ((String) -> Unit)? = null,
     /** 55 轮：附件操作（入参 = 工作区相对路径）——拷贝后交系统外部打开。 */
     onOpenAttachmentExternally: ((String) -> Unit)? = null,
+    /** 58 轮：附件操作（入参 = 工作区相对路径）——网页类文件在有头浏览器试运行。 */
+    onOpenAttachmentInBrowser: ((String) -> Unit)? = null,
     /** 56 轮：工作区相对路径 → File 解析（图片内联直出用）；null = 不渲染附件卡片。 */
     resolveAttachmentFile: (suspend (String) -> java.io.File?)? = null,
 ) {
@@ -1938,6 +1990,8 @@ private fun MessageBubble(
                             onViewImage = onViewAttachmentImage,
                             onViewCode = onViewAttachmentCode,
                             onOpenExternally = onOpenAttachmentExternally,
+                            // 58 轮：网页类附件「在浏览器中打开」（null = 调用方不支持，菜单不显示该项）
+                            onOpenInBrowser = onOpenAttachmentInBrowser,
                         )
                     }
 
@@ -2159,6 +2213,10 @@ private fun AgentToolCallCard(call: com.bamboomosaic.llmchat.core.domain.ToolCal
  * （收起拦截层由调用方挂载在列表区，展开态提升至 chatBody 层经参数传入）。
  * 55 轮：chip② 同样可点击（filesChanged>0 时）展开/收起 [AgentFilePanel] 逐文件面板；
  * 两面板互斥——chip①/chip② 两处 clickable 里互相置 false。
+ * 58 轮：新增 chip④「🌐 浏览器 · N」（N = 活跃有头浏览器数，v1 恒 0/1）——由
+ * [browsersActive] 驱动、与 [data] 独立计数（浏览器会话非消息态，agentStatusBar 为 null
+ * 时也独立浮现，调用方已放宽外层可见性条件）；点击拉起有头浏览器浮层（不影响
+ * plan/files 两面板的展开态）。无头 browser_read 执行不计数（毫秒~秒级瞬态，v1 取舍）。
  */
 @Composable
 private fun AgentStatusBarChips(
@@ -2167,6 +2225,8 @@ private fun AgentStatusBarChips(
     filesExpanded: Boolean,
     onPlanExpandedChange: (Boolean) -> Unit,
     onFilesExpandedChange: (Boolean) -> Unit,
+    browsersActive: Int = 0,
+    onBrowserChipClick: () -> Unit = {},
 ) {
     val s = LocalAppStrings.current
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -2341,6 +2401,35 @@ private fun AgentStatusBarChips(
                 Spacer(Modifier.width(6.dp))
                 Text(text = s.statusBarWaitingAnswer, style = MaterialTheme.typography.labelSmall)
             }
+            }
+            // chip ④：有头浏览器（🌐 前缀 + 数量；N>0 才渲染；点击拉起浮层，会话不存在则等首次装载）
+            if (browsersActive > 0) {
+                Spacer(Modifier.width(6.dp))
+                Row(
+                    modifier = Modifier
+                        .shadow(
+                            elevation = if (LocalGlassLevel.current >= 1) 0.dp else 3.dp,
+                            shape = RoundedCornerShape(50),
+                            clip = false,
+                        )
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            if (LocalGlassLevel.current >= 1) {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.82f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                        )
+                        .border(width = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant, shape = RoundedCornerShape(50))
+                        .clickable(onClick = onBrowserChipClick)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "🌐 " + s.browserChipActive(browsersActive),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
             }
         }
     }
@@ -2536,6 +2625,8 @@ private fun AgentFilePanel(data: AgentStatusBarData) {
  * 内含文件名（bodySmall）+ 相对路径次级文本（与文件名相同即根级文件时省略）+ 类型标签
  * （labelSmall onSurfaceVariant：图片/代码）；行点击弹 DropdownMenu（锚定该行）——
  * 图片类给「查看图片/使用外部打开」，其他给「查看代码/使用外部打开」。
+ * 58 轮：网页类附件（html/htm/svg/xhtml，[isWebAttachmentPath]）菜单加「在浏览器中打开」
+ * ——工作区文件内容 LoadHtml 到有头浏览器试运行（[onOpenInBrowser] 为 null 时不显示该项）。
  */
 @Composable
 private fun AgentAttachmentCards(
@@ -2544,6 +2635,7 @@ private fun AgentAttachmentCards(
     onViewImage: (String) -> Unit,
     onViewCode: (String) -> Unit,
     onOpenExternally: (String) -> Unit,
+    onOpenInBrowser: ((String) -> Unit)? = null,
 ) {
     val s = LocalAppStrings.current
     Column(
@@ -2554,6 +2646,7 @@ private fun AgentAttachmentCards(
     ) {
         paths.forEach { path ->
             val isImage = isImageAttachmentPath(path)
+            val isWeb = isWebAttachmentPath(path)
             val name = path.substringAfterLast('/')
             val ext = name.substringAfterLast('.', "").uppercase()
             var menuExpanded by remember(path) { mutableStateOf(false) }
@@ -2656,6 +2749,16 @@ private fun AgentAttachmentCards(
                                     if (isImage) onViewImage(path) else onViewCode(path)
                                 },
                             )
+                            // 58 轮：网页类附件专享——LoadHtml 到有头浏览器试运行
+                            if (isWeb && onOpenInBrowser != null) {
+                                DropdownMenuItem(
+                                    text = { Text(s.attachmentOpenInBrowser) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onOpenInBrowser?.invoke(path)
+                                    },
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(s.agentAttachmentOpenExternal) },
                                 onClick = {
@@ -2811,6 +2914,100 @@ private fun AgentCodeViewerDialog(file: java.io.File, onDismiss: () -> Unit) {
                     modifier = Modifier
                         .weight(1f, fill = false)
                         .verticalScroll(rememberScrollState()),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 58 轮：有头浏览器全屏浮层——agent browser_read（有头路由）与附件「在浏览器中打开」
+ * 共用的可见 WebView 载体（项目首个 Compose AndroidView 用例）。照 AgentImageViewerDialog
+ * 的 usePlatformDefaultWidth=false 全屏模板：顶部条（标题 + url + 「收回」+「✕」）+
+ * AndroidView{ WebView }（[webViewProvider] 在 factory 里取控制器持有的实例——hide 收回后
+ * 浮层重开会重新 attach 同一 WebView，页面状态自然恢复）+ 底部装载进度条
+ * （loading/progress 由控制器 WebViewClient 回调驱动）。装载失败在顶栏下显示错误横幅
+ * （browserLoadFailed 主文案 + 控制器返回的详情小字）。「收回」只隐藏浮层（会话保留，
+ * WebView 离开视图树后 JS/导航仍继续执行）；「✕」彻底销毁；系统返回键 = 收回（防误触销毁）。
+ */
+@Composable
+private fun HeadedBrowserDialog(
+    state: HeadedBrowserUiState,
+    webViewProvider: () -> android.webkit.WebView,
+    onHide: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val s = LocalAppStrings.current
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onHide,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+        ) {
+            // 顶部条：标题/地址 + 收回 + 关闭
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = state.title.ifBlank { s.browserToolbarTitle },
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (state.url.isNotBlank()) {
+                        Text(
+                            text = state.url,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                TextButton(onClick = onHide) { Text(s.browserHide) }
+                TextButton(onClick = onClose, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                    Text("✕", style = MaterialTheme.typography.titleMedium)
+                }
+            }
+            // 装载失败横幅：主文案 + 控制器详情（非 null 才显示）
+            state.error?.let { err ->
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        Text(
+                            text = s.browserLoadFailed,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f),
+                        )
+                    }
+                }
+            }
+            // 可见 WebView（浮层重开时 factory 重新 attach 控制器里保留的同一实例）
+            AndroidView(
+                factory = { _ -> webViewProvider() },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            )
+            // 底部装载进度条（loading 时显示，onProgressChanged 驱动数值）
+            if (state.loading) {
+                LinearProgressIndicator(
+                    progress = { (state.progress.coerceIn(0, 100)) / 100f },
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }

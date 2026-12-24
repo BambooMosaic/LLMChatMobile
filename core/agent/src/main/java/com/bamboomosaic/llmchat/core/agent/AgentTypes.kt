@@ -11,6 +11,23 @@ data class SshHostCredential(
     val password: String,
 )
 
+/** 58 轮：有头浏览器操作（headedBrowser 回调非空时，browser_read 路由到可见 WebView 执行）。 */
+sealed interface HeadedBrowserOp {
+    /** 导航到 URL。 */
+    data class Navigate(val url: String, val waitMs: Long) : HeadedBrowserOp
+
+    /** 加载 HTML 文本（工作区 HTML 试运行；baseUrl 由 feature 层实现决定，null 用 about:blank 作为源）。 */
+    data class LoadHtml(val html: String, val waitMs: Long) : HeadedBrowserOp
+}
+
+/** 58 轮：有头浏览器操作结果（title/text 与无头提取同义）。 */
+data class HeadedBrowserResult(
+    val title: String,
+    val text: String,
+    val success: Boolean,
+    val error: String? = null,
+)
+
 /**
  * 37 轮：工具执行上下文——工作区根目录（文件工具的唯一可及范围，防越权）+
  * 会话 id（联网搜索等需要归属 token 用量的工具使用）。
@@ -24,6 +41,8 @@ data class ToolContext(
     val askUser: (suspend (prompt: String, options: List<String>) -> String)? = null,
     /** SSH 预置主机表（alias → 凭据），exec_ssh 按 alias 免传密码。 */
     val sshHosts: Map<String, SshHostCredential> = emptyMap(),
+    /** 58 轮：有头浏览器操作桥（feature 层持有的可见 WebView 控制器）；null = 无头模式。 */
+    val headedBrowser: (suspend (HeadedBrowserOp) -> HeadedBrowserResult)? = null,
 )
 
 /**
@@ -88,6 +107,10 @@ data class AgentRunParams(
     val agentModePrompt: String = "",
     /** 50 轮：模式级 read_file 结果回传上限（字符）；null = 引擎默认 100_000（上限不得高于默认）。 */
     val readResultCap: Int? = null,
+    /** 58 轮：有头浏览器开关（智能体设置「有头浏览器」）；true 且桥非空时 browser_read 走可见 WebView。 */
+    val headedBrowserEnabled: Boolean = false,
+    /** 58 轮：有头浏览器操作桥（feature 层经 VM 注入的可见 WebView 控制器）；null = 无头。 */
+    val headedBrowserBridge: (suspend (HeadedBrowserOp) -> HeadedBrowserResult)? = null,
 )
 
 /** 引擎事件流：VM 据此更新流式气泡/工具卡片/用量，Done/Failed 携带落库所需全部数据。 */

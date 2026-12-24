@@ -312,6 +312,9 @@ class AgentEngine @Inject constructor(
                         sessionId = params.sessionId,
                         askUser = params.onAskUser,
                         sshHosts = params.sshHosts,
+                        // 58 轮：有头浏览器桥——开关开启且 feature 层注入控制器时才有值；
+                        // null = 无头模式（browser_read 行为与既有版本完全一致）
+                        headedBrowser = params.headedBrowserEnabled.takeIf { it }?.let { params.headedBrowserBridge },
                     ),
                 )
                 // 49 轮：read_file 结果上限放宽到与读取上限一致（10 万字符），其余工具维持 6 千

@@ -48,6 +48,9 @@ class AgentEngineTest {
         assertEquals(100, params.maxIterations)
         assertEquals(5_000_000L, params.tokenBudget)
         assertEquals("", params.agentModePrompt)
+        // 58 轮：有头浏览器默认关闭（开关 false + 桥 null）→ ToolContext.headedBrowser 恒 null，走无头
+        assertFalse(params.headedBrowserEnabled)
+        assertNull(params.headedBrowserBridge)
     }
 
     @Test

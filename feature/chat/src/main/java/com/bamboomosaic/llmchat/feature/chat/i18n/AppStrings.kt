@@ -341,6 +341,10 @@ interface AppStrings {
     val agentSectionTitle: String
     val agentEnableLabel: String
     val agentEnableHint: String
+    /** 58 轮：有头浏览器开关标签（browser_read 路由到可见 WebView）。 */
+    val headedBrowserEnableLabel: String
+    /** 58 轮：有头浏览器开关说明。 */
+    val headedBrowserEnableHint: String
     val agentMaxIterationsLabel: String
     val agentMaxIterationsHint: String
     /** 工具卡片运行态：第 N 轮。 */
@@ -414,6 +418,19 @@ interface AppStrings {
     val agentAttachmentOpenFailed: String
     /** 附件操作：工作区相对路径解析失败（文件不存在/已删除/路径非法）。 */
     val agentAttachmentNotFound: String
+    // ===== 58 轮：有头浏览器（状态栏浏览器 chip + 全屏浮层 + 附件试运行）=====
+    /** 状态栏浏览器 chip：浏览器 · N（N = 活跃有头浏览器数，v1 恒 0/1）。 */
+    fun browserChipActive(count: Int): String
+    /** 有头浏览器浮层顶栏标题（页面标题为空时兜底显示）。 */
+    val browserToolbarTitle: String
+    /** 有头浏览器浮层「收回」按钮（浮层缩回 chip，WebView 会话保留）。 */
+    val browserHide: String
+    /** 附件菜单：在浏览器中打开（网页类附件 LoadHtml 到有头浏览器试运行）。 */
+    val attachmentOpenInBrowser: String
+    /** 有头浏览器装载失败的横幅主文案（详情由控制器透出）。 */
+    val browserLoadFailed: String
+    /** 附件试运行：文件超 1MB 拒绝装载。 */
+    val browserFileTooLarge: String
     // ===== 37 轮：模式弹窗双标签 + 智能体面板 / 工作区 =====
     /** 模式弹窗顶部标签。 */
     val agentTabChat: String
@@ -878,6 +895,8 @@ private val ZhCN = object : AppStrings {
     override val agentSectionTitle = "Agent 功能"
     override val agentEnableLabel = "启用 Agent"
     override val agentEnableHint = "开启后，模式弹窗出现「智能体」标签：AI 循环调用模型并使用工具（联网搜索、网页阅读、工作区文件读写）自动完成任务。需要模型支持 Function Calling（DeepSeek V3.2+、GLM、GPT 等均支持）。"
+    override val headedBrowserEnableLabel = "有头浏览器"
+    override val headedBrowserEnableHint = "开启后，智能体的 browser_read 在可见浏览器中执行：实时看到导航与输入过程，可直接试运行产出的页面。"
     override val agentMaxIterationsLabel = "单次任务最大迭代轮次"
     override val agentMaxIterationsHint = "每轮「调用模型 + 执行工具」算一轮，到达上限自动停止（防止循环消耗）"
     override fun agentRoundLabel(round: Int) = "第 $round 轮"
@@ -922,6 +941,13 @@ private val ZhCN = object : AppStrings {
     override val agentAttachmentTooLarge = "文件过大，无法外部打开"
     override val agentAttachmentOpenFailed = "外部打开失败"
     override val agentAttachmentNotFound = "文件不存在或已被删除"
+    // ===== 58 轮：有头浏览器 =====
+    override fun browserChipActive(count: Int) = "浏览器 · $count"
+    override val browserToolbarTitle = "浏览器"
+    override val browserHide = "收回"
+    override val attachmentOpenInBrowser = "在浏览器中打开"
+    override val browserLoadFailed = "页面加载失败"
+    override val browserFileTooLarge = "文件过大，无法在浏览器中打开"
     // ===== 37 轮：模式弹窗双标签 + 智能体面板 / 工作区 =====
     override val agentTabChat = "对话"
     override val agentTabAgent = "智能体"
@@ -1326,6 +1352,8 @@ private val ZhTW = object : AppStrings {
     override val agentSectionTitle = "Agent 功能"
     override val agentEnableLabel = "啟用 Agent"
     override val agentEnableHint = "開啟後，模式彈窗出現「智能體」標籤：AI 循環調用模型並使用工具（聯網搜尋、網頁閱讀、工作區檔案讀寫）自動完成任務。需要模型支援 Function Calling（DeepSeek V3.2+、GLM、GPT 等均支援）。"
+    override val headedBrowserEnableLabel = "有頭瀏覽器"
+    override val headedBrowserEnableHint = "開啟後，智能體的 browser_read 在可見瀏覽器中執行：即時看到導航與輸入過程，可直接試運行產出的頁面。"
     override val agentMaxIterationsLabel = "單次任務最大迭代輪次"
     override val agentMaxIterationsHint = "每輪「調用模型 + 執行工具」算一輪，到達上限自動停止（防止循環消耗）"
     override fun agentRoundLabel(round: Int) = "第 $round 輪"
@@ -1370,6 +1398,13 @@ private val ZhTW = object : AppStrings {
     override val agentAttachmentTooLarge = "檔案過大，無法外部開啟"
     override val agentAttachmentOpenFailed = "外部開啟失敗"
     override val agentAttachmentNotFound = "檔案不存在或已被刪除"
+    // ===== 58 輪：有頭瀏覽器 =====
+    override fun browserChipActive(count: Int) = "瀏覽器 · $count"
+    override val browserToolbarTitle = "瀏覽器"
+    override val browserHide = "收回"
+    override val attachmentOpenInBrowser = "在瀏覽器中開啟"
+    override val browserLoadFailed = "頁面載入失敗"
+    override val browserFileTooLarge = "檔案過大，無法在瀏覽器中開啟"
     // ===== 37 輪：模式彈窗雙標籤 + 智能體面板 / 工作區 =====
     override val agentTabChat = "對話"
     override val agentTabAgent = "智能體"
@@ -1774,6 +1809,8 @@ private val EnUS = object : AppStrings {
     override val agentSectionTitle = "Agent features"
     override val agentEnableLabel = "Enable Agent"
     override val agentEnableHint = "When enabled, an \"Agent\" tab appears in the mode dialog: the AI can call the model in a loop and use tools (web search, page reader, workspace file read/write) to finish tasks automatically. Requires a model with Function Calling (DeepSeek V3.2+, GLM, GPT, etc.)."
+    override val headedBrowserEnableLabel = "Headed browser"
+    override val headedBrowserEnableHint = "When enabled, the agent's browser_read runs in a visible browser: watch navigation and input live, and preview generated pages yourself."
     override val agentMaxIterationsLabel = "Max iterations per task"
     override val agentMaxIterationsHint = "One \"model call + tool execution\" counts as one iteration; the task stops automatically at the limit (loop protection)"
     override fun agentRoundLabel(round: Int) = "Round $round"
@@ -1818,6 +1855,13 @@ private val EnUS = object : AppStrings {
     override val agentAttachmentTooLarge = "File too large to open externally"
     override val agentAttachmentOpenFailed = "Failed to open externally"
     override val agentAttachmentNotFound = "File not found or deleted"
+    // ===== Round 58: headed browser =====
+    override fun browserChipActive(count: Int) = "Browser · $count"
+    override val browserToolbarTitle = "Browser"
+    override val browserHide = "Minimize"
+    override val attachmentOpenInBrowser = "Open in browser"
+    override val browserLoadFailed = "Page failed to load"
+    override val browserFileTooLarge = "File too large to open in browser"
     // ===== Round 37: mode dialog tabs + agent panel / workspace =====
     override val agentTabChat = "Chat"
     override val agentTabAgent = "Agent"

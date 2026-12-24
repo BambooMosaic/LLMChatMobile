@@ -35,6 +35,8 @@ internal fun AgentSettingsPage(
     settings: AppSettings,
     onSetAgentEnabled: (Boolean) -> Unit,
     onSetAgentMaxIterations: (Int) -> Unit,
+    /** 58 轮：有头浏览器开关（开启后 browser_read 路由到可见 WebView 实时执行）。 */
+    onSetHeadedBrowserEnabled: (Boolean) -> Unit = {},
     // ===== 40 轮：工作区存储位置 =====
     workspaceLocation: String,
     publicStorageGranted: Boolean,
@@ -67,6 +69,25 @@ internal fun AgentSettingsPage(
     }
     Text(
         text = s.agentEnableHint,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    // 58 轮：有头浏览器开关（开启后 agent 的 browser_read 路由到可见 WebView 实时执行）
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = s.headedBrowserEnableLabel,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Switch(checked = settings.headedBrowserEnabled, onCheckedChange = { onSetHeadedBrowserEnabled(it) })
+    }
+    Text(
+        text = s.headedBrowserEnableHint,
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
