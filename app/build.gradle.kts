@@ -25,9 +25,9 @@ android {
         applicationId = "com.bamboomosaic.llmchat"
         minSdk = 24
         targetSdk = 35
-        // 57 轮：1.1.1-rc.1——发布候选（prerelease.1~.4 全部内容 + 双路检测通过）
-        versionCode = 59
-        versionName = "1.1.1-rc.1"
+        // 57 轮：1.1.1 正式版（= rc.1 同代码，版本号切换；覆盖安装数据无损）
+        versionCode = 60
+        versionName = "1.1.1"
     }
 
     compileOptions {
