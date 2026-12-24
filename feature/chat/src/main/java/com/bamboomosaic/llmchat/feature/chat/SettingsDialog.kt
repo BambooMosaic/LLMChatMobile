@@ -119,6 +119,8 @@ fun SettingsDialog(
     /** 37 轮：Agent 试点设置。 */
     onSetAgentEnabled: (Boolean) -> Unit,
     onSetAgentMaxIterations: (Int) -> Unit,
+    /** 58 轮：有头浏览器开关（browser_read 路由到可见 WebView 实时执行）。 */
+    onSetHeadedBrowserEnabled: (Boolean) -> Unit = {},
     // ===== 40 轮：工作区存储位置 =====
     /** 当前工作区存储位置（"private" / "public"）。 */
     workspaceLocation: String,
@@ -258,6 +260,7 @@ fun SettingsDialog(
                 settings = settings,
                 onSetAgentEnabled = onSetAgentEnabled,
                 onSetAgentMaxIterations = onSetAgentMaxIterations,
+                onSetHeadedBrowserEnabled = onSetHeadedBrowserEnabled,
                 workspaceLocation = workspaceLocation,
                 publicStorageGranted = publicStorageGranted,
                 onSetWorkspaceLocationAndMigrate = onSetWorkspaceLocationAndMigrate,
