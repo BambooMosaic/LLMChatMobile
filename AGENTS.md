@@ -192,6 +192,24 @@
 
 
 - 58 轮（12-24，**未发版**——prerelease.4 资产停在 e86fccc、HEAD=99b16c6 领先待刷新，发版方式待用户定；Watt Toolkit 开启时直连推产生效）：**有头浏览器 v1**——browser_read 可见路由：ToolContext 加 headedBrowser 回调（askUser 同款桥）+ AgentRunParams.headedBrowserEnabled/Bridge（VM 组装：headedBrowserEnabled=settings.headedBrowserEnabled、Bridge=HeadedBrowserController::operate @Singleton Hilt）+ BrowserTool 有头路由（回调存在→可见 WebView 执行：path 读工作区文件 LoadHtml/url Navigate，无头路径逐字节不变；mainHandler 改 by lazy 供 JVM 测试）+ **HeadedBrowserController**（feature 新文件 @Singleton：全屏 Dialog usePlatformDefaultWidth=false + AndroidView 包 WebView【项目首个】；Mutex 串行 + Handler 主线程桥 + 25s 熔断 + evaluateJavascript 提取 title/innerText 双重编码兜底；hide=Dialog 收起 WebView 留存 / close=destroy；返回键=hide；静音注入沿用）+ **状态栏浏览器 chip④**「浏览器 · N」（N=有头打开数 v1 恒 0/1，无头瞬态不计数；点击 show 调出；AgentStatusBarChips 加 browsersActive 参数由 chatBody 层控制器状态并入）+ **附件试运行入口**（网页类附件 html/htm/svg/xhtml 长按菜单「在浏览器中打开」+ **单击卡片直接预览**（onOpenInBrowser nullable invoke）；svg 包最小 HTML 壳内联）+ **智能体设置页有头开关**（headed_browser_enabled key 默认 false，SettingsRepository set/字段/AppSettings 字段；开关 UI 在 AgentSettingsPage 启用 Agent 行下）+ **agent 总开关默认开**（AppSettings/SettingsStore 两处 false→true；显式关过者保持）+ **模式思考预设三档共享**（ThinkingPresets 注册表 NONE/SHORT_DIRECT/STANDARD/DEEP_PLAN + lineFor 双语义【共享 id 走模板、其他非空文本=模式专属原文】+ UserAgentMode.thinkingPreset + ModeDef 内置预配 standard=NONE/dev·file·econ=SHORT_DIRECT/max=DEEP_PLAN + save_agent_mode thinking_preset 参数【共享 id 或专属文本，原样注入只写本模式】+ promptFor 内置覆盖分支 presetOverrides[modeId] 空串删除回退内置默认）+ **模式编辑器工作区选择移除**（超级菜单提供）+ **双面板展开/折叠动画**（AnimatedVisibility expandVertically+fadeIn/shrinkVertically+fadeOut）+ **文案修复**（智能体设置页标题去「(实验)」三语、testNotice 改版本无关文案三语、向导关于页补动态版本行 packageManager、横幅路径改智能体设置三语）；单测 146（core:agent 146=AgentEngine 22+AgentModes 21+SaveAgentModeTool 23+PlanTools 14+BrowserTool 5+其余 61…；BrowserToolTest 5 含有头路由 3+无头回归 2；mainHandler 改 by lazy 供 JVM 测试 allocateInstance 绕构造器）；检测备案 5 项 P2（横幅过时路径已修/向导 1.0 文案已修/深度思考 chip 被 effort 接管无提示/cacheDir shared 累积/zhTW 字元措辞）；58 轮由双 agent 并行实现（core 路由 / feature 控制器与 UI），主会话逐 diff 复核 + 集成编译修缝（positionInWindow import/nullable invoke/ThinkingPresets 全限定）
+- 59 轮（12-26，未发版，随 1.1.2 线）：**预览多文件支持**——根因实锤（真机截图 + agent 自诊「裸
+  HTML」）：三条 HTML 装载路径（无头 browser_read path 模式/有头 LoadHtml/附件试运行）全用
+  loadDataWithBaseURL(null,…)，文档源=about:blank，css/js/图片相对引用无处解析；修复=LoadHtml
+  加 baseUrl（源文件自身 file:// URL 作 base，相对引用落回工作区真实文件）+ AgentTypes 顶层
+  新增 `localFileUrl(file)`（纯 JDK java.net.URI 编码空格/中文，Windows 分隔符归一；**authority
+  必须传空串而非 null——null 不产出 "//" 前缀会得到 file:/C:/… 非典型形式，单测实锤**；不用
+  android.net.Uri 因 BrowserTool 有头路由单测在 JVM 跑完整路径分支）+ 两条 WebView
+  （BrowserTool.ensureWebView/HeadedBrowserController.ensureWebView）显式 allowFileAccess=true
+  （targetSdk 30+ 默认 false，不开则 file:// 子资源全拦；XHR/fetch 级本地访问保持默认关闭不放大
+  攻击面）+ 有头地址栏显示源文件路径（baseUrl 非空时 url 字段=file:// 路径，不再恒 about:blank）+
+  browser_read 工具描述更新（告知模型多文件页面可完整渲染自检）；单测 148（BrowserToolTest +2：
+  LoadHtml 带 base 断言/localFileUrl 格式与 %20 编码）；平板 e2e 6/6 PASS（GLM 一次发送 45.4k
+  Token：三文件站 index+css+js、背景 #fff3cd 像素级精确、地址栏 file:///…/site/…、**JS 相对引用
+  <script src> 真实加载**——附件预览页按钮点击 h1 变文字的最强端到端证据；hide 后经 chip 调出
+  页面状态留存；✕ 关闭时 chromium 渲染进程终止日志=close destroy 预期路径非 bug）；59 轮主会话
+  直接实现（改动面小：core 两文件+feature 两文件），e2e 派子 agent（后台 Python PIL 轮询截图
+  自动捕获浮层出现瞬间）；GitHub 直连推又断（exit 35）→ Vortex 代理 127.0.0.1:7897 可用
+
 ## 发布约定
 - 移动端：tag=裸版本号；资产 LLMChat_<版本>_android_release.apk
   + LLMChat_<版本>_source.zip（git archive --prefix=LLMChatMobile-<tag>/ 后剔除 screenshots/，
