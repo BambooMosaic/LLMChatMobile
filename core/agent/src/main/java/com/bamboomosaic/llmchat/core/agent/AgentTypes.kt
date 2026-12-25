@@ -16,8 +16,23 @@ sealed interface HeadedBrowserOp {
     /** 导航到 URL。 */
     data class Navigate(val url: String, val waitMs: Long) : HeadedBrowserOp
 
-    /** 加载 HTML 文本（工作区 HTML 试运行；baseUrl 由 feature 层实现决定，null 用 about:blank 作为源）。 */
-    data class LoadHtml(val html: String, val waitMs: Long) : HeadedBrowserOp
+    /**
+     * 加载 HTML 文本（工作区 HTML 试运行）。baseUrl = 页面源地址（非 null 时相对引用
+     * css/js/图片按它解析到真实文件，多文件页面可完整渲染）；null 保持 about:blank 单文件语义。
+     */
+    data class LoadHtml(val html: String, val waitMs: Long, val baseUrl: String? = null) : HeadedBrowserOp
+}
+
+/**
+ * 59 轮：本地文件 → file:// URL（loadDataWithBaseURL 的 base，HTML 相对引用据此落到真实文件）。
+ * 纯 JDK 实现（java.net.URI 编码空格/中文，Windows 分隔符归一），JVM 单测可直接跑；
+ * 不用 android.net.Uri 是因为 BrowserTool 有头路由单测在 JVM 上执行完整路径分支。
+ */
+fun localFileUrl(file: java.io.File): String {
+    val path = "/" + file.absolutePath.trimStart('/').replace(java.io.File.separatorChar, '/')
+    // authority 必须传空串而非 null——null 不产出 "//" 前缀（会得到 file:/C:/… 非典型形式）
+    return runCatching { java.net.URI("file", "", path, null, null).toASCIIString() }
+        .getOrDefault("file://" + path)
 }
 
 /** 58 轮：有头浏览器操作结果（title/text 与无头提取同义）。 */

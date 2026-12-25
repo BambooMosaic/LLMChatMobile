@@ -33,7 +33,7 @@ import org.json.JSONObject
  *                         状态栏浏览器 chip 的 N 由它派生，hide 后会话保留仍计 1）
  * @property visible 全屏浮层是否展示（hide=收回后 false，WebView 实例与会话状态保留，
  *                   chip/重开可恢复显示——WebView 离开视图树后 JS/导航仍可继续执行）
- * @property url 当前地址（LoadHtml 模式无真实 url，保持原值或空串）
+ * @property url 当前地址（Navigate 真实 url；LoadHtml 有 baseUrl 时为源文件 file:// 路径，否则保持原值）
  * @property title 当前页面标题（WebChromeClient.onReceivedTitle / 装载完成提取回填）
  * @property loading 是否正在装载（onPageStarted 置 true / onPageFinished 置 false，驱动底部进度条显隐）
  * @property progress 装载进度 0~100（WebChromeClient.onProgressChanged 驱动）
@@ -107,7 +107,7 @@ class HeadedBrowserController @Inject constructor(
                 is com.bamboomosaic.llmchat.core.agent.HeadedBrowserOp.Navigate -> op.waitMs
                 is com.bamboomosaic.llmchat.core.agent.HeadedBrowserOp.LoadHtml -> op.waitMs
             }.coerceIn(WAIT_MS_MIN, WAIT_MS_MAX)
-            // 自动展示浮层（agent 操作用户看得到）；LoadHtml 不清 url（无真实地址可显示）
+            // 自动展示浮层（agent 操作用户看得到）；LoadHtml 有 baseUrl 时地址栏显示源文件路径
             _state.update {
                 it.copy(
                     sessionActive = true,
@@ -115,7 +115,10 @@ class HeadedBrowserController @Inject constructor(
                     loading = true,
                     progress = 0,
                     error = null,
-                    url = if (op is com.bamboomosaic.llmchat.core.agent.HeadedBrowserOp.Navigate) op.url else it.url,
+                    url = when (op) {
+                        is com.bamboomosaic.llmchat.core.agent.HeadedBrowserOp.Navigate -> op.url
+                        is com.bamboomosaic.llmchat.core.agent.HeadedBrowserOp.LoadHtml -> op.baseUrl ?: it.url
+                    },
                 )
             }
             runCatching {
@@ -132,7 +135,8 @@ class HeadedBrowserController @Inject constructor(
                                 when (op) {
                                     is com.bamboomosaic.llmchat.core.agent.HeadedBrowserOp.Navigate -> wv.loadUrl(op.url)
                                     is com.bamboomosaic.llmchat.core.agent.HeadedBrowserOp.LoadHtml ->
-                                        wv.loadDataWithBaseURL(null, op.html, "text/html", "utf-8", null)
+                                        // 59 轮：base = 源文件 file:// URL（相对引用 css/js/图片落到工作区真实文件）；null 保持 about:blank 单文件语义
+                                        wv.loadDataWithBaseURL(op.baseUrl, op.html, "text/html", "utf-8", null)
                                 }
                             } catch (t: Throwable) {
                                 pendingPageLoad = null
@@ -326,6 +330,9 @@ class HeadedBrowserController @Inject constructor(
         wv.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = false
+            // 59 轮：LoadHtml file:// base 的相对子资源（css/js/图片）需要 file 访问许可
+            // （targetSdk 30+ 默认 false）；XHR/fetch 级本地访问保持默认关闭不受影响
+            allowFileAccess = true
         }
         webView = wv
         return wv

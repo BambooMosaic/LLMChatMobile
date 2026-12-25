@@ -77,9 +77,32 @@ class BrowserToolTest {
         }
         val result = newTool().execute("""{"path":"page.html"}""", context)
         assertTrue(result.success)
-        assertEquals(HeadedBrowserOp.LoadHtml(html, 1500), captured)
+        // 59 轮：LoadHtml 带 base = 文件自身 file:// URL（相对引用 css/js 据此落到工作区真实文件）
+        assertEquals(
+            HeadedBrowserOp.LoadHtml(html, 1500, localFileUrl(tempFolder.root.resolve("page.html"))),
+            captured,
+        )
         // path 模式来源标注与无头同格式
         assertTrue(result.output.contains("工作区文件 page.html"))
+    }
+
+    @Test
+    fun headedRouteLoadHtmlBaseUrlResolvesRelativeRefsToWorkspaceFiles() = runBlocking {
+        // 59 轮：多文件页面场景——index.html 引用同目录 css/style.css，
+        // base 指向该文件自身 URL，相对引用解析结果必须落回工作区（此前 about:blank 全失效）
+        tempFolder.newFolder("site", "css")
+        tempFolder.newFile("site/index.html").writeText("<html><link rel=\"stylesheet\" href=\"css/style.css\"></html>")
+        tempFolder.newFile("site/css/style.css").writeText("body{color:red}")
+        var captured: HeadedBrowserOp? = null
+        val context = ctx { op ->
+            captured = op
+            HeadedBrowserResult(title = "", text = "", success = true)
+        }
+        val result = newTool().execute("""{"path":"site/index.html"}""", context)
+        assertTrue(result.success)
+        val op = captured as HeadedBrowserOp.LoadHtml
+        assertTrue(op.baseUrl!!.startsWith("file://"))
+        assertTrue(op.baseUrl!!.endsWith("/site/index.html"))
     }
 
     @Test
@@ -112,5 +135,20 @@ class BrowserToolTest {
         assertFalse(result.output.contains("非法路径"))
         assertFalse(result.output.contains("过大"))
         assertFalse(result.output.contains("未绑定工作区"))
+    }
+
+    // ==================== localFileUrl（59 轮：file:// base 构造） ====================
+
+    @Test
+    fun localFileUrlFormatsAndEncodesPath() {
+        // 基本格式：file:/// 前缀（URI 构造器补第三条斜杠）、以文件名收尾
+        val plain = tempFolder.newFile("a.html")
+        assertTrue(localFileUrl(plain).startsWith("file:///"))
+        assertTrue(localFileUrl(plain).endsWith("/a.html"))
+        // 空格按 RFC 编码（工作区路径可能含空格；WebView 按编码后 URL 解析相对引用）
+        tempFolder.newFile("my page.html")
+        assertTrue(localFileUrl(tempFolder.root.resolve("my page.html")).endsWith("/my%20page.html"))
+        // 绝对路径不存在/无扩展名也不炸（runCatching 兜底）
+        assertTrue(localFileUrl(java.io.File("/no/such/dir/x.svg")).startsWith("file:///"))
     }
 }

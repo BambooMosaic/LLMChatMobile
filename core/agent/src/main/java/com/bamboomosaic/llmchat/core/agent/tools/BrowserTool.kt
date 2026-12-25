@@ -10,6 +10,7 @@ import android.webkit.WebViewClient
 import com.bamboomosaic.llmchat.core.agent.AgentTool
 import com.bamboomosaic.llmchat.core.agent.HeadedBrowserOp
 import com.bamboomosaic.llmchat.core.agent.ToolContext
+import com.bamboomosaic.llmchat.core.agent.localFileUrl
 import com.bamboomosaic.llmchat.core.agent.ToolExecutionResult
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellableContinuation
@@ -35,6 +36,11 @@ import kotlin.coroutines.resumeWithException
  * 49 轮：新增工作区本地 HTML 渲染——传 path（工作区内相对路径）时读取文件用
  * loadDataWithBaseURL 装载（不走网络），url 与 path 二选一（都传以 path 优先），
  * 用于 html-dev 等技能「create_file 写 HTML → 渲染自检」闭环。
+ * 59 轮：path 模式改用该文件自身 file:// URL 作 base——相对引用 css/js/图片解析到
+ * 同工作区真实文件，多文件页面（index.html + css/ + js/）可完整渲染（此前 baseUrl=null
+ * 只能渲染单文件内联 HTML，外部样式/脚本全部失效）。两条 WebView 均显式开
+ * allowFileAccess（targetSdk 30+ 默认 false，不开则 file:// 子资源全被拦；
+ * XHR/fetch 级的本地访问仍保持默认关闭）。
  * 机制参照 RunCodeTool 的主线程模式（Handler + suspendCancellableCoroutine）但**独立实例**
  * 且允许网络（不做任何请求拦截）；懒创建复用，loadUrl/loadDataWithBaseURL → onPageFinished → 额外等待
  * wait_ms → evaluateJavascript 提取 title + body.innerText → 截断回传。
@@ -53,7 +59,8 @@ class BrowserTool @Inject constructor(
         "用内置真实浏览器（无头 WebView）打开网页并提取正文。" +
             "支持 JavaScript 重度页面（SPA/动态渲染），区别于 web_read 的静态抓取；" +
             "当 web_read 打开是乱码或空壳页面时改用本工具。返回页面标题与正文纯文本，过长自动截断。" +
-            "也可传工作区 path 参数（与 url 二选一）渲染工作区内的本地 HTML 文件做自检（无需网络）。" +
+            "也可传工作区 path 参数（与 url 二选一）渲染工作区内的本地 HTML 文件做自检（无需网络），" +
+            "页面里相对引用的 css/js/图片按其工作区路径加载（多文件页面可完整渲染）。" +
             "限制：url 模式需要网络；无登录态（无法读取需要登录的页面）；等待渲染最多约 20 秒。"
 
     override val parametersJson =
@@ -90,6 +97,8 @@ class BrowserTool @Inject constructor(
         var pathArg: String? = null
         val url: String
         val htmlContent: String? // 非 null → path 模式（工作区本地 HTML 渲染，不走网络）
+        /** path 模式的 base（文件自身 file:// URL）；url 模式恒 null。 */
+        var baseUrl: String? = null
         val waitMs: Long
         try {
             val obj = Json.parseToJsonElement(argsJson) as? JsonObject
@@ -121,7 +130,8 @@ class BrowserTool @Inject constructor(
                 } catch (e: Exception) {
                     return ToolExecutionResult(false, "读取工作区文件失败：${e.message ?: e.javaClass.simpleName}")
                 }
-                HeadedBrowserOp.LoadHtml(html, waitMs)
+                // 59 轮：带文件自身 file:// URL 作 base——相对引用解析到工作区真实文件
+                HeadedBrowserOp.LoadHtml(html, waitMs, localFileUrl(file))
             } else {
                 // url 模式：http(s):// 前缀校验与无头分支同口径
                 val target = urlArg
@@ -166,6 +176,7 @@ class BrowserTool @Inject constructor(
                 } catch (e: Exception) {
                     return ToolExecutionResult(false, "读取工作区文件失败：${e.message ?: e.javaClass.simpleName}")
                 }
+                baseUrl = localFileUrl(file)
                 url = ""
             } else {
                 url = urlArg
@@ -174,6 +185,7 @@ class BrowserTool @Inject constructor(
                     return ToolExecutionResult(false, "url 必须以 http:// 或 https:// 开头：$url")
                 }
                 htmlContent = null
+                baseUrl = null
             }
 
             // 整套流程（load + wait + extract）统一熔断；execute 外层 runCatching 双保险不抛异常。
@@ -191,8 +203,9 @@ class BrowserTool @Inject constructor(
                                 pendingPageLoad = cont
                                 val wv = ensureWebView()
                                 if (htmlContent != null) {
-                                    // path 模式：loadDataWithBaseURL 装载本地 HTML（不走网络，单文件全内联，baseUrl=null）
-                                    wv.loadDataWithBaseURL(null, htmlContent, "text/html", "utf-8", null)
+                                    // path 模式：loadDataWithBaseURL 装载本地 HTML（不走网络）；
+                                    // 59 轮起 base = 文件自身 file:// URL，相对引用落到工作区真实文件
+                                    wv.loadDataWithBaseURL(baseUrl, htmlContent, "text/html", "utf-8", null)
                                 } else {
                                     wv.loadUrl(url)
                                 }
@@ -290,6 +303,9 @@ class BrowserTool @Inject constructor(
         wv.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = false
+            // 59 轮：path 模式 file:// base 的相对子资源（css/js/图片）需要 file 访问许可
+            // （targetSdk 30+ 默认 false）；XHR/fetch 级本地访问保持默认关闭不受影响
+            allowFileAccess = true
         }
         webView = wv
         return wv

@@ -742,7 +742,13 @@ class ChatViewModel @Inject constructor(
             raw
         }
         val result = headedBrowserController.operate(
-            com.bamboomosaic.llmchat.core.agent.HeadedBrowserOp.LoadHtml(html = html, waitMs = 600),
+            // 59 轮：base = 源文件 file:// URL——html 相对引用的 css/js/图片与 svg 内引用的
+            // 图片按其所在目录解析到工作区真实文件（此前 about:blank 只能渲染单文件内联）
+            com.bamboomosaic.llmchat.core.agent.HeadedBrowserOp.LoadHtml(
+                html = html,
+                waitMs = 600,
+                baseUrl = com.bamboomosaic.llmchat.core.agent.localFileUrl(file),
+            ),
         )
         return if (result.success) null else strings.browserLoadFailed
     }
