@@ -2658,10 +2658,14 @@ private fun AgentAttachmentCards(
                     MaterialTheme.colorScheme.surfaceVariant
                 },
                 // 56 轮：长按卡片弹打开菜单（删掉了原「打开 ⌄」按钮）
+                // 58 轮：网页类附件（html/htm/svg/xhtml）单击卡片直接在内置浏览器预览
                 modifier = Modifier
                     .fillMaxWidth()
-                    .pointerInput(path) {
-                        detectTapGestures(onLongPress = { menuExpanded = true })
+                    .pointerInput(path, isWeb) {
+                        detectTapGestures(
+                            onTap = { if (isWeb) onOpenInBrowser?.invoke(path) },
+                            onLongPress = { menuExpanded = true },
+                        )
                     },
             ) {
                 Column {
