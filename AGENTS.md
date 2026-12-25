@@ -9,13 +9,11 @@
 - 子 Agent 规格里的行号可能有偏移——按内容定位而非盲跟行号（多次实测）。
 - 模拟器 e2e 也派子 Agent 做（费上下文）：规格里写清 adb 命令、坐标技巧、截图路径。
 
-## 当前版本线（稳定 1.1.1（vc60，Latest）+ 历史 1.1.0，57 轮）
-- **移动端**：稳定通道 **1.1.1（vc60，Latest，= rc.1 同代码版本号切换）**；历史稳定版 1.1.0（vc54）仍可从 Releases 获取
-- **桌面端**：Desktop beta0.1.0 已发布 prerelease（tag desktop-beta0.1.0，首个桌面 GH release）；beta0.2 待对齐移动端 1.1 末版
-- 手机 f5673eee（22021211RC / munch）已装 1.1.1 正式版（vc60）
-- 注：开发记录 12-23 行已合并 12-24 凌晨内容（prerelease.4/rc.1），12-23/12-24 拆分行待 Token 数字回填时定
-- **桌面端**：Desktop beta0.1.0 已发布 prerelease（tag desktop-beta0.1.0，首个桌面 GH release）；beta0.2 待对齐移动端 1.1 末版
-- 手机 f5673eee（22021211RC / munch）已装 1.1.1-prerelease.4（vc58）；模拟器 e2e 全矩阵通过（GLM glm-5.3-flash）
+## 当前版本线（稳定 1.1.1（vc60，Latest）+ 测试 1.1.2-prerelease.1 + 历史 1.1.0，59 轮）
+- **移动端**：稳定通道 **1.1.1（vc60，Latest，= rc.1 同代码版本号切换）**；测试通道 **1.1.2-prerelease.1（vc61，有头浏览器 v1 + 预览多文件支持，prerelease 不打 Latest）**；历史稳定版 1.1.0（vc54）仍可从 Releases 获取
+- **桌面端**：Desktop beta0.1.0 已发布 prerelease（tag desktop-beta0.1.0，首个桌面 GH release）；beta0.2 待对齐移动端 1.1.1
+- 手机 f5673eee（22021211RC / munch）已装 1.1.2-prerelease.1（vc61，12-26）；模拟器 e2e 全矩阵通过（GLM glm-5.3-flash）
+- 注：开发记录 12-23 行已合并 12-24 凌晨内容（prerelease.4/rc.1），12-23/12-24 拆分行待 Token 数字回填时定；12-26 行 e2e 45.4k 已入账、真机验证消耗待回填
 
 ## 架构关键决策（防止遗忘）
 - 31 轮起 release 启用 R8 + 资源收缩，正式包 2.1~2.6MB 正常（1.0.0 = 2.13MB，1.1.0 = 2.51MB）
@@ -191,8 +189,8 @@
   UI/清理 → 内置可选+右弹修复 → 双语义收编 → 双路检测），主会话逐 diff 复核
 
 
-- 58 轮（12-24，**未发版**——prerelease.4 资产停在 e86fccc、HEAD=99b16c6 领先待刷新，发版方式待用户定；Watt Toolkit 开启时直连推产生效）：**有头浏览器 v1**——browser_read 可见路由：ToolContext 加 headedBrowser 回调（askUser 同款桥）+ AgentRunParams.headedBrowserEnabled/Bridge（VM 组装：headedBrowserEnabled=settings.headedBrowserEnabled、Bridge=HeadedBrowserController::operate @Singleton Hilt）+ BrowserTool 有头路由（回调存在→可见 WebView 执行：path 读工作区文件 LoadHtml/url Navigate，无头路径逐字节不变；mainHandler 改 by lazy 供 JVM 测试）+ **HeadedBrowserController**（feature 新文件 @Singleton：全屏 Dialog usePlatformDefaultWidth=false + AndroidView 包 WebView【项目首个】；Mutex 串行 + Handler 主线程桥 + 25s 熔断 + evaluateJavascript 提取 title/innerText 双重编码兜底；hide=Dialog 收起 WebView 留存 / close=destroy；返回键=hide；静音注入沿用）+ **状态栏浏览器 chip④**「浏览器 · N」（N=有头打开数 v1 恒 0/1，无头瞬态不计数；点击 show 调出；AgentStatusBarChips 加 browsersActive 参数由 chatBody 层控制器状态并入）+ **附件试运行入口**（网页类附件 html/htm/svg/xhtml 长按菜单「在浏览器中打开」+ **单击卡片直接预览**（onOpenInBrowser nullable invoke）；svg 包最小 HTML 壳内联）+ **智能体设置页有头开关**（headed_browser_enabled key 默认 false，SettingsRepository set/字段/AppSettings 字段；开关 UI 在 AgentSettingsPage 启用 Agent 行下）+ **agent 总开关默认开**（AppSettings/SettingsStore 两处 false→true；显式关过者保持）+ **模式思考预设三档共享**（ThinkingPresets 注册表 NONE/SHORT_DIRECT/STANDARD/DEEP_PLAN + lineFor 双语义【共享 id 走模板、其他非空文本=模式专属原文】+ UserAgentMode.thinkingPreset + ModeDef 内置预配 standard=NONE/dev·file·econ=SHORT_DIRECT/max=DEEP_PLAN + save_agent_mode thinking_preset 参数【共享 id 或专属文本，原样注入只写本模式】+ promptFor 内置覆盖分支 presetOverrides[modeId] 空串删除回退内置默认）+ **模式编辑器工作区选择移除**（超级菜单提供）+ **双面板展开/折叠动画**（AnimatedVisibility expandVertically+fadeIn/shrinkVertically+fadeOut）+ **文案修复**（智能体设置页标题去「(实验)」三语、testNotice 改版本无关文案三语、向导关于页补动态版本行 packageManager、横幅路径改智能体设置三语）；单测 146（core:agent 146=AgentEngine 22+AgentModes 21+SaveAgentModeTool 23+PlanTools 14+BrowserTool 5+其余 61…；BrowserToolTest 5 含有头路由 3+无头回归 2；mainHandler 改 by lazy 供 JVM 测试 allocateInstance 绕构造器）；检测备案 5 项 P2（横幅过时路径已修/向导 1.0 文案已修/深度思考 chip 被 effort 接管无提示/cacheDir shared 累积/zhTW 字元措辞）；58 轮由双 agent 并行实现（core 路由 / feature 控制器与 UI），主会话逐 diff 复核 + 集成编译修缝（positionInWindow import/nullable invoke/ThinkingPresets 全限定）
-- 59 轮（12-26，未发版，随 1.1.2 线）：**预览多文件支持**——根因实锤（真机截图 + agent 自诊「裸
+- 58 轮（12-24 开发，12-26 随 **1.1.2-prerelease.1** 发布）：**有头浏览器 v1**——browser_read 可见路由：ToolContext 加 headedBrowser 回调（askUser 同款桥）+ AgentRunParams.headedBrowserEnabled/Bridge（VM 组装：headedBrowserEnabled=settings.headedBrowserEnabled、Bridge=HeadedBrowserController::operate @Singleton Hilt）+ BrowserTool 有头路由（回调存在→可见 WebView 执行：path 读工作区文件 LoadHtml/url Navigate，无头路径逐字节不变；mainHandler 改 by lazy 供 JVM 测试）+ **HeadedBrowserController**（feature 新文件 @Singleton：全屏 Dialog usePlatformDefaultWidth=false + AndroidView 包 WebView【项目首个】；Mutex 串行 + Handler 主线程桥 + 25s 熔断 + evaluateJavascript 提取 title/innerText 双重编码兜底；hide=Dialog 收起 WebView 留存 / close=destroy；返回键=hide；静音注入沿用）+ **状态栏浏览器 chip④**「浏览器 · N」（N=有头打开数 v1 恒 0/1，无头瞬态不计数；点击 show 调出；AgentStatusBarChips 加 browsersActive 参数由 chatBody 层控制器状态并入）+ **附件试运行入口**（网页类附件 html/htm/svg/xhtml 长按菜单「在浏览器中打开」+ **单击卡片直接预览**（onOpenInBrowser nullable invoke）；svg 包最小 HTML 壳内联）+ **智能体设置页有头开关**（headed_browser_enabled key 默认 false，SettingsRepository set/字段/AppSettings 字段；开关 UI 在 AgentSettingsPage 启用 Agent 行下）+ **agent 总开关默认开**（AppSettings/SettingsStore 两处 false→true；显式关过者保持）+ **模式思考预设三档共享**（ThinkingPresets 注册表 NONE/SHORT_DIRECT/STANDARD/DEEP_PLAN + lineFor 双语义【共享 id 走模板、其他非空文本=模式专属原文】+ UserAgentMode.thinkingPreset + ModeDef 内置预配 standard=NONE/dev·file·econ=SHORT_DIRECT/max=DEEP_PLAN + save_agent_mode thinking_preset 参数【共享 id 或专属文本，原样注入只写本模式】+ promptFor 内置覆盖分支 presetOverrides[modeId] 空串删除回退内置默认）+ **模式编辑器工作区选择移除**（超级菜单提供）+ **双面板展开/折叠动画**（AnimatedVisibility expandVertically+fadeIn/shrinkVertically+fadeOut）+ **文案修复**（智能体设置页标题去「(实验)」三语、testNotice 改版本无关文案三语、向导关于页补动态版本行 packageManager、横幅路径改智能体设置三语）；单测 146（core:agent 146=AgentEngine 22+AgentModes 21+SaveAgentModeTool 23+PlanTools 14+BrowserTool 5+其余 61…；BrowserToolTest 5 含有头路由 3+无头回归 2；mainHandler 改 by lazy 供 JVM 测试 allocateInstance 绕构造器）；检测备案 5 项 P2（横幅过时路径已修/向导 1.0 文案已修/深度思考 chip 被 effort 接管无提示/cacheDir shared 累积/zhTW 字元措辞）；58 轮由双 agent 并行实现（core 路由 / feature 控制器与 UI），主会话逐 diff 复核 + 集成编译修缝（positionInWindow import/nullable invoke/ThinkingPresets 全限定）
+- 59 轮（12-26，已随 **1.1.2-prerelease.1** 发布）：**预览多文件支持**——根因实锤（真机截图 + agent 自诊「裸
   HTML」）：三条 HTML 装载路径（无头 browser_read path 模式/有头 LoadHtml/附件试运行）全用
   loadDataWithBaseURL(null,…)，文档源=about:blank，css/js/图片相对引用无处解析；修复=LoadHtml
   加 baseUrl（源文件自身 file:// URL 作 base，相对引用落回工作区真实文件）+ AgentTypes 顶层
@@ -281,9 +279,9 @@
   `gh api user`（走代理）触发自动刷新再推。
 
 ## 下一轮计划（用户指定，12-21 规划；1.1.1 状态栏已随 53 轮发布）
-- **1.1.2**：有头浏览器——应用内可见 WebView，agent 实时操作给用户看 + 用户可直接试运行产出页面
-  （browser_read 无头链路改造为有头/无头共用控制器；「试运行」可拆独立小步先行）
-- **Desktop beta0.2**：对齐移动端 1.1 末版（52/53 轮修复与状态栏随线并入）
+- **1.1.2 后续迭代**：有头浏览器 v1 已随 prerelease.1 发布；候选增强：地址栏手动导航输入 / 多标签 /
+  「浏览器 · N」计数升级（v1 恒 0/1）/ 有头模式后台运行通知
+- **Desktop beta0.2**：对齐移动端 1.1.1（52~57 轮修复与状态栏随线并入）
 - **1.2.0**：本地部署 LLM + 本地 TTS——优先套现成框架（MediaPipe LLM Inference / llama.cpp 系、
   Piper / Sherpa-ONNX 系），云端与本地引擎并存，离线免费可用；本地小模型建议只开聊天模式
 - 顺带：exec_termux/exec_ssh 真机实测、看守任务周期化、横屏+键盘低优先、1.1.x 反馈跟踪；
