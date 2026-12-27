@@ -9,6 +9,7 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.bamboomosaic.llmchat.core.domain.SettingsRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -21,6 +22,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
@@ -68,6 +70,8 @@ data class HeadedBrowserUiState(
 @Singleton
 class HeadedBrowserController @Inject constructor(
     @ApplicationContext private val appContext: Context,
+    /** 61 轮：自动弹出开关（AppSettings.headedBrowserAutoShow，operate 每次读现值——设置页改动即时生效）。 */
+    private val settingsRepository: SettingsRepository,
 ) {
 
     private val _state = MutableStateFlow(HeadedBrowserUiState())
@@ -107,11 +111,16 @@ class HeadedBrowserController @Inject constructor(
                 is com.bamboomosaic.llmchat.core.agent.HeadedBrowserOp.Navigate -> op.waitMs
                 is com.bamboomosaic.llmchat.core.agent.HeadedBrowserOp.LoadHtml -> op.waitMs
             }.coerceIn(WAIT_MS_MIN, WAIT_MS_MAX)
-            // 自动展示浮层（agent 操作用户看得到）；LoadHtml 有 baseUrl 时地址栏显示源文件路径
+            // 61 轮：自动弹出开关（默认关——浮层不自动弹出，WebView 后台装载，经「浏览器」chip 调出；
+            // 浮层已在显示中则保持）；读现值保证设置页改动即时生效
+            val autoShow = runCatching {
+                settingsRepository.observeSettings().first().headedBrowserAutoShow
+            }.getOrDefault(false)
+            // LoadHtml 有 baseUrl 时地址栏显示源文件路径
             _state.update {
                 it.copy(
                     sessionActive = true,
-                    visible = true,
+                    visible = it.visible || autoShow,
                     loading = true,
                     progress = 0,
                     error = null,

@@ -59,6 +59,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.bamboomosaic.llmchat.core.domain.ApiConfig
 import com.bamboomosaic.llmchat.feature.chat.i18n.LocalAppStrings
 import com.bamboomosaic.llmchat.feature.chat.LocalGlassLevel
@@ -107,6 +108,8 @@ fun ChatInputBar(
     onSend: () -> Unit,
     /** 27 轮修正：上下文占用比例（发送键左侧缩小环形）。 */
     contextFraction: Float = 0f,
+    /** 61 轮：缓存命中率百分比（0~100，当前会话；null = 暂无数据不显示，环内小字）。 */
+    hitRatePercent: Int? = null,
     /** 27 轮修正：点击环形打开统计面板。 */
     onOpenContextPanel: () -> Unit = {},
     /** 27 轮修正：平板/宽屏时环形改到下层功能栏搜索按钮左侧。 */
@@ -286,11 +289,12 @@ fun ChatInputBar(
                             contextFraction >= 0.80f -> androidx.compose.ui.graphics.Color(0xFFFFB300)
                             else -> MaterialTheme.colorScheme.primary
                         }
+                        // 61 轮：触区扩到 40dp（环视觉尺寸不变，padding 补偿保持原位），环内加命中率数字
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
-                                .padding(end = 56.dp, bottom = 12.dp)
-                                .size(20.dp)
+                                .padding(end = 46.dp, bottom = 2.dp)
+                                .size(40.dp)
                                 .clip(androidx.compose.foundation.shape.CircleShape)
                                 .clickable {
                                     menuHaptic()
@@ -298,6 +302,10 @@ fun ChatInputBar(
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
+                            Box(
+                                modifier = Modifier.size(20.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
                             Canvas(modifier = Modifier.fillMaxSize()) {
                                 drawArc(
                                     color = ringTrack,
@@ -313,6 +321,15 @@ fun ChatInputBar(
                                     useCenter = false,
                                     style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()),
                                 )
+                            }
+                            if (hitRatePercent != null) {
+                                Text(
+                                    text = "$hitRatePercent%",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 6.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
                             }
                         }
                         } // !wideScreen
@@ -551,9 +568,10 @@ fun ChatInputBar(
                             contextFraction >= 0.80f -> androidx.compose.ui.graphics.Color(0xFFFFB300)
                             else -> MaterialTheme.colorScheme.primary
                         }
+                        // 61 轮：触区扩到 36dp（环视觉 24dp 不变），环内加命中率数字
                         Box(
                             modifier = Modifier
-                                .size(24.dp)
+                                .size(36.dp)
                                 .clip(androidx.compose.foundation.shape.CircleShape)
                                 .clickable {
                                     menuHaptic()
@@ -561,21 +579,34 @@ fun ChatInputBar(
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
-                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                drawArc(
-                                    color = ringTrack,
-                                    startAngle = -90f,
-                                    sweepAngle = 360f,
-                                    useCenter = false,
-                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()),
-                                )
-                                drawArc(
-                                    color = ringPrimary,
-                                    startAngle = -90f,
-                                    sweepAngle = 360f * contextFraction,
-                                    useCenter = false,
-                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()),
-                                )
+                            Box(
+                                modifier = Modifier.size(24.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    drawArc(
+                                        color = ringTrack,
+                                        startAngle = -90f,
+                                        sweepAngle = 360f,
+                                        useCenter = false,
+                                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()),
+                                    )
+                                    drawArc(
+                                        color = ringPrimary,
+                                        startAngle = -90f,
+                                        sweepAngle = 360f * contextFraction,
+                                        useCenter = false,
+                                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()),
+                                    )
+                                }
+                                if (hitRatePercent != null) {
+                                    Text(
+                                        text = "$hitRatePercent%",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 6.sp),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
                             }
                         }
                         Spacer(Modifier.width(6.dp))

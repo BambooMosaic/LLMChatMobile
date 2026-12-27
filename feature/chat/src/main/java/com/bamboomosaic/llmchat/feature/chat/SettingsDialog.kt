@@ -123,6 +123,8 @@ fun SettingsDialog(
     onSetAgentMaxIterations: (Int) -> Unit,
     /** 58 轮：有头浏览器开关（browser_read 路由到可见 WebView 实时执行）。 */
     onSetHeadedBrowserEnabled: (Boolean) -> Unit = {},
+    /** 61 轮：有头浏览器自动弹出开关（默认关——经「浏览器」chip 手动调出）。 */
+    onSetHeadedBrowserAutoShow: (Boolean) -> Unit = {},
     // ===== 40 轮：工作区存储位置 =====
     /** 当前工作区存储位置（"private" / "public"）。 */
     workspaceLocation: String,
@@ -263,6 +265,7 @@ fun SettingsDialog(
                 onSetAgentEnabled = onSetAgentEnabled,
                 onSetAgentMaxIterations = onSetAgentMaxIterations,
                 onSetHeadedBrowserEnabled = onSetHeadedBrowserEnabled,
+                onSetHeadedBrowserAutoShow = onSetHeadedBrowserAutoShow,
                 workspaceLocation = workspaceLocation,
                 publicStorageGranted = publicStorageGranted,
                 onSetWorkspaceLocationAndMigrate = onSetWorkspaceLocationAndMigrate,
@@ -672,8 +675,13 @@ private fun ApiConfigListPage(
     var adding by remember { mutableStateOf(false) }
     var menuTarget by remember { mutableStateOf<ApiConfig?>(null) }
     var deleteTarget by remember { mutableStateOf<ApiConfig?>(null) }
+    // 61 轮：新增配置为大按钮——重击触感
+    val heavyHaptic = rememberTapHaptic(HapticKind.HEAVY)
 
-    Button(onClick = { adding = true }, modifier = Modifier.fillMaxWidth()) {
+    Button(onClick = {
+        heavyHaptic()
+        adding = true
+    }, modifier = Modifier.fillMaxWidth()) {
         Text(s.addConfig)
     }
 

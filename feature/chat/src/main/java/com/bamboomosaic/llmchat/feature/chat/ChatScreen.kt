@@ -217,6 +217,8 @@ private fun decodeSampledBitmap(file: java.io.File): android.graphics.Bitmap? {
 @Composable
 fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     val s = LocalAppStrings.current
+    // 61 轮：顶栏导航类按钮（☰ 抽屉 / 流程图）统一轻滴答触感
+    val menuHaptic = rememberTapHaptic(HapticKind.MENU)
     val messages by viewModel.messages.collectAsState()
     val error by viewModel.error.collectAsState()
     val settings by viewModel.settings.collectAsState()
@@ -758,7 +760,10 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                 ),
                 navigationIcon = {
                     if (!permanentDrawer) {
-                        TextButton(onClick = { scope.launch { drawerState.open() } }) {
+                        TextButton(onClick = {
+                            menuHaptic()
+                            scope.launch { drawerState.open() }
+                        }) {
                             Text(
                                 "☰",
                                 // 34 轮：TalkBack 读"会话列表"而非符号名
@@ -784,6 +789,7 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                             .size(36.dp)
                             .padding(6.dp)
                             .clickable {
+                                menuHaptic()
                                 showFlowPanel = true
                             },
                         contentAlignment = Alignment.Center,
@@ -1163,6 +1169,10 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                     }
                 },
                 contextFraction = contextUsage.fraction,
+                // 61 轮：环内命中率小字（当前会话 cacheHit/prompt，无数据不显示）
+                hitRatePercent = sessionTotals.promptTokens.takeIf { it > 0 }?.let {
+                    ((sessionTotals.cacheHitTokens * 100) / it).toInt().coerceIn(0, 100)
+                },
             onOpenContextPanel = {
                 viewModel.refreshContextUsage()
                 showContextPanel = true
@@ -1224,6 +1234,8 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             onSetAgentMaxIterations = viewModel::setAgentMaxIterations,
             // 58 轮：有头浏览器开关（agent 的 browser_read 路由到可见 WebView 实时执行）
             onSetHeadedBrowserEnabled = viewModel::setHeadedBrowserEnabled,
+            // 61 轮：有头浏览器自动弹出开关
+            onSetHeadedBrowserAutoShow = viewModel::setHeadedBrowserAutoShow,
             // 60 轮：按钮点击震动反馈开关
             onSetHapticFeedbackEnabled = viewModel::setHapticFeedbackEnabled,
             // 40 轮：工作区存储位置

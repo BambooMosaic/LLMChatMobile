@@ -750,7 +750,10 @@ class ChatViewModel @Inject constructor(
                 baseUrl = com.bamboomosaic.llmchat.core.agent.localFileUrl(file),
             ),
         )
-        return if (result.success) null else strings.browserLoadFailed
+        if (!result.success) return strings.browserLoadFailed
+        // 61 轮：附件预览是用户显式点击——无视自动弹出开关，直接调出浮层
+        headedBrowserController.show()
+        return null
     }
 
     /** 工作区选择弹窗：选中即绑定当前会话并设为全局默认。 */
@@ -3218,6 +3221,11 @@ class ChatViewModel @Inject constructor(
     /** 56/58 轮：有头浏览器开关（开启后 agent 的 browser_read 路由到可见 WebView 实时执行）。 */
     fun setHeadedBrowserEnabled(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setHeadedBrowserEnabled(enabled) }
+    }
+
+    /** 61 轮：有头浏览器自动弹出开关（默认关——不弹出时经「浏览器」chip 手动调出）。 */
+    fun setHeadedBrowserAutoShow(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setHeadedBrowserAutoShow(enabled) }
     }
 
     /** 60 轮：按钮点击震动反馈开关（偏好设置页）。 */

@@ -291,6 +291,9 @@ fun ModeEditorDialog(
     }
 
     // ===== 37 轮：对话 / 智能体 切换标签（胶囊双选）=====
+    // 61 轮：标签点击涟漪此前超出胶囊变成方形（clickable 未裁剪）——clip 后再挂 clickable；
+    // 两个标签均为导航入口，统一轻滴答触感
+    val tabMenuHaptic = rememberTapHaptic(HapticKind.MENU)
     val tabRow: @Composable () -> Unit = {
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -299,7 +302,9 @@ fun ModeEditorDialog(
                 color = if (!agentTab) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                 modifier = Modifier
                     .alpha(if (agentModeLocked) 0.38f else 1f)
+                    .clip(RoundedCornerShape(16.dp))
                     .clickable(enabled = !agentModeLocked) {
+                        tabMenuHaptic()
                         agentTab = false
                         agentSkillPage = false
                     },
@@ -314,10 +319,13 @@ fun ModeEditorDialog(
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = if (agentTab) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier.clickable {
-                    agentTab = true
-                    agentSkillPage = false
-                },
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable {
+                        tabMenuHaptic()
+                        agentTab = true
+                        agentSkillPage = false
+                    },
             ) {
                 Text(
                     text = s.agentTabAgent,
@@ -1192,7 +1200,10 @@ fun ModeEditorDialog(
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             androidx.compose.material3.RadioButton(
                                                 selected = selectedId == mode.modeId,
-                                                onClick = { selectedId = mode.modeId },
+                                                onClick = {
+                                                    tabMenuHaptic()
+                                                    selectedId = mode.modeId
+                                                },
                                                 colors = RadioButtonDefaults.colors(
                                                     selectedColor = MaterialTheme.colorScheme.primary,
                                                 ),
@@ -1291,7 +1302,10 @@ fun ModeEditorDialog(
                                     selected = selectedId == mode.modeId,
                                     label = modeNameOf(mode, uiLanguage),
                                     description = mode.localized(uiLanguage).description,
-                                    onSelect = { selectedId = mode.modeId },
+                                    onSelect = {
+                                        tabMenuHaptic()
+                                        selectedId = mode.modeId
+                                    },
                                 )
                             }
                         }

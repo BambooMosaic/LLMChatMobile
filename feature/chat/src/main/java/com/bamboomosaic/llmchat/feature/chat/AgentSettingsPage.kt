@@ -37,6 +37,8 @@ internal fun AgentSettingsPage(
     onSetAgentMaxIterations: (Int) -> Unit,
     /** 58 轮：有头浏览器开关（开启后 browser_read 路由到可见 WebView 实时执行）。 */
     onSetHeadedBrowserEnabled: (Boolean) -> Unit = {},
+    /** 61 轮：有头浏览器自动弹出开关（默认关——经「浏览器」chip 手动调出）。 */
+    onSetHeadedBrowserAutoShow: (Boolean) -> Unit = {},
     // ===== 40 轮：工作区存储位置 =====
     workspaceLocation: String,
     publicStorageGranted: Boolean,

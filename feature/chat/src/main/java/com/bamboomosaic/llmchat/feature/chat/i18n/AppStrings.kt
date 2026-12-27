@@ -345,6 +345,8 @@ interface AppStrings {
     val agentEnableHint: String
     /** 58 轮：有头浏览器开关标签（browser_read 路由到可见 WebView）。 */
     val headedBrowserEnableLabel: String
+    /** 61 轮：有头浏览器自动弹出开关（默认关——经「浏览器」chip 手动调出）。 */
+    val headedBrowserAutoShowLabel: String
     /** 58 轮：有头浏览器开关说明。 */
     val headedBrowserEnableHint: String
     val agentMaxIterationsLabel: String
@@ -900,6 +902,7 @@ private val ZhCN = object : AppStrings {
     override val agentEnableHint = "开启后，模式弹窗出现「智能体」标签：AI 循环调用模型并使用工具（联网搜索、网页阅读、工作区文件读写）自动完成任务。需要模型支持 Function Calling（DeepSeek V3.2+、GLM、GPT 等均支持）。"
     override val headedBrowserEnableLabel = "有头浏览器"
     override val headedBrowserEnableHint = "开启后，智能体的 browser_read 在可见浏览器中执行：实时看到导航与输入过程，可直接试运行产出的页面。"
+    override val headedBrowserAutoShowLabel = "有头浏览器自动弹出"
     override val agentMaxIterationsLabel = "单次任务最大迭代轮次"
     override val agentMaxIterationsHint = "每轮「调用模型 + 执行工具」算一轮，到达上限自动停止（防止循环消耗）"
     override fun agentRoundLabel(round: Int) = "第 $round 轮"
@@ -1358,6 +1361,7 @@ private val ZhTW = object : AppStrings {
     override val agentEnableHint = "開啟後，模式彈窗出現「智能體」標籤：AI 循環調用模型並使用工具（聯網搜尋、網頁閱讀、工作區檔案讀寫）自動完成任務。需要模型支援 Function Calling（DeepSeek V3.2+、GLM、GPT 等均支援）。"
     override val headedBrowserEnableLabel = "有頭瀏覽器"
     override val headedBrowserEnableHint = "開啟後，智能體的 browser_read 在可見瀏覽器中執行：即時看到導航與輸入過程，可直接試運行產出的頁面。"
+    override val headedBrowserAutoShowLabel = "有頭瀏覽器自動彈出"
     override val agentMaxIterationsLabel = "單次任務最大迭代輪次"
     override val agentMaxIterationsHint = "每輪「調用模型 + 執行工具」算一輪，到達上限自動停止（防止循環消耗）"
     override fun agentRoundLabel(round: Int) = "第 $round 輪"
@@ -1815,6 +1819,7 @@ private val EnUS = object : AppStrings {
     override val agentEnableLabel = "Enable Agent"
     override val agentEnableHint = "When enabled, an \"Agent\" tab appears in the mode dialog: the AI can call the model in a loop and use tools (web search, page reader, workspace file read/write) to finish tasks automatically. Requires a model with Function Calling (DeepSeek V3.2+, GLM, GPT, etc.)."
     override val headedBrowserEnableLabel = "Headed browser"
+    override val headedBrowserAutoShowLabel = "Auto-open headed browser"
     override val headedBrowserEnableHint = "When enabled, the agent's browser_read runs in a visible browser: watch navigation and input live, and preview generated pages yourself."
     override val agentMaxIterationsLabel = "Max iterations per task"
     override val agentMaxIterationsHint = "One \"model call + tool execution\" counts as one iteration; the task stops automatically at the limit (loop protection)"
