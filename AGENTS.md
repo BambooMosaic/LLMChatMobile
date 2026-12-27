@@ -210,8 +210,13 @@
 
 - 60 轮（12-28，未发版，随 1.1.2 线）：**按钮点击震动反馈**——Haptics.kt 新文件：
   `LocalTapHapticEnabled`（staticCompositionLocalOf，ChatScreen 根部由 settings.hapticFeedbackEnabled
-  下发，包住布局区 + 全部弹窗区到函数尾）+ `rememberTapHaptic()`（LocalView.performHapticFeedback
-  (VIRTUAL_KEY)，标准按键轻震跟随系统强度；onClick 首行调用约定）；设置链路照 headedBrowserEnabled
+  下发，包住布局区 + 全部弹窗区到函数尾）+ `rememberTapHaptic()`（onClick 首行调用约定）；
+  **触感策略双层**（用户同日追加「X 轴马达震动」需求）：TapHaptic 进程级探测
+  （VibratorManager.defaultVibrator API31+ / Vibrator 服务低版本；arePrimitivesSupported
+  (PRIMITIVE_CLICK) API30+）通过 → `VibrationEffect.createPredefined(EFFECT_CLICK)`——厂商 HAL
+  渲染本机马达最佳点击，X 轴线性马达（MIUI 对该路径专门调校）吃满质感；不支持/异常回退
+  view.performHapticFeedback(VIRTUAL_KEY)；**直接走 Vibrator 不受系统全局触摸反馈开关管，
+  应用内开关是唯一控制面**；VIBRATE 权限已加 app manifest（normal 级自动授予）；设置链路照 headedBrowserEnabled
   模板（AppSettings.hapticFeedbackEnabled 默认 **true** + SettingsRepository 接口 no-op 默认方法
   兼容 core/agent 测试 Fake + SettingsStore haptic_feedback_enabled key + VM setter + 偏好设置页
   Switch 行 + AppStrings 三语 hapticFeedbackLabel）；接入点：发送/停止 FilledIconButton、输入栏
