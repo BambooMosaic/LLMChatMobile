@@ -1183,6 +1183,11 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     }
     }
 
+    // 60 轮：按钮点击震动反馈——开关经 CompositionLocal 统一下发（Haptics.kt rememberTapHaptic 消费），
+    // 覆盖 chatBody（输入栏/chips/附件卡/ask_user 卡）与本层全部弹窗（含有头浏览器浮层）
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalTapHapticEnabled provides settings.hapticFeedbackEnabled,
+    ) {
     if (wideScreen) {
         // 20 轮：宽屏侧边栏常驻，聊天内容在右侧
         Row(modifier = Modifier.fillMaxSize()) {
@@ -1224,6 +1229,8 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             onSetAgentMaxIterations = viewModel::setAgentMaxIterations,
             // 58 轮：有头浏览器开关（agent 的 browser_read 路由到可见 WebView 实时执行）
             onSetHeadedBrowserEnabled = viewModel::setHeadedBrowserEnabled,
+            // 60 轮：按钮点击震动反馈开关
+            onSetHapticFeedbackEnabled = viewModel::setHapticFeedbackEnabled,
             // 40 轮：工作区存储位置
             workspaceLocation = workspaceLocation,
             publicStorageGranted = publicStorageGranted,
@@ -1606,6 +1613,7 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
         ).show()
         viewModel.clearExportMessage()
     }
+    } // CompositionLocalProvider（60 轮按钮震动开关下发）
 }
 
 /** 会话独立提示词编辑弹窗。 */
@@ -2229,6 +2237,7 @@ private fun AgentStatusBarChips(
     onBrowserChipClick: () -> Unit = {},
 ) {
     val s = LocalAppStrings.current
+    val tapHaptic = rememberTapHaptic()
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         // 57 轮：面板展开/折叠动画（expandVertically+fadeIn / shrinkVertically+fadeOut）
         androidx.compose.animation.AnimatedVisibility(
@@ -2280,6 +2289,7 @@ private fun AgentStatusBarChips(
                         )
                         .border(width = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant, shape = RoundedCornerShape(50))
                         .clickable(enabled = data.planTotal > 0) {
+                            tapHaptic()
                             onFilesExpandedChange(false)
                             onPlanExpandedChange(!planExpanded)
                         }
@@ -2362,6 +2372,7 @@ private fun AgentStatusBarChips(
                         )
                         .border(width = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant, shape = RoundedCornerShape(50))
                         .clickable(enabled = data.filesChanged > 0) {
+                            tapHaptic()
                             onPlanExpandedChange(false)
                             onFilesExpandedChange(!filesExpanded)
                         }
@@ -2421,7 +2432,10 @@ private fun AgentStatusBarChips(
                             },
                         )
                         .border(width = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant, shape = RoundedCornerShape(50))
-                        .clickable(onClick = onBrowserChipClick)
+                        .clickable {
+                            tapHaptic()
+                            onBrowserChipClick()
+                        }
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -2638,6 +2652,7 @@ private fun AgentAttachmentCards(
     onOpenInBrowser: ((String) -> Unit)? = null,
 ) {
     val s = LocalAppStrings.current
+    val tapHaptic = rememberTapHaptic()
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2663,7 +2678,8 @@ private fun AgentAttachmentCards(
                     .fillMaxWidth()
                     .pointerInput(path, isWeb) {
                         detectTapGestures(
-                            onTap = { if (isWeb) onOpenInBrowser?.invoke(path) },
+                            // 58 轮：网页类附件单击直接内置预览；60 轮起点击带震动反馈
+                            onTap = { if (isWeb) { tapHaptic(); onOpenInBrowser?.invoke(path) } },
                             onLongPress = { menuExpanded = true },
                         )
                     },
@@ -2942,6 +2958,7 @@ private fun HeadedBrowserDialog(
     onClose: () -> Unit,
 ) {
     val s = LocalAppStrings.current
+    val tapHaptic = rememberTapHaptic()
     androidx.compose.ui.window.Dialog(
         onDismissRequest = onHide,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
@@ -2975,8 +2992,11 @@ private fun HeadedBrowserDialog(
                         )
                     }
                 }
-                TextButton(onClick = onHide) { Text(s.browserHide) }
-                TextButton(onClick = onClose, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                TextButton(onClick = { tapHaptic(); onHide() }) { Text(s.browserHide) }
+                TextButton(
+                    onClick = { tapHaptic(); onClose() },
+                    contentPadding = PaddingValues(horizontal = 4.dp),
+                ) {
                     Text("✕", style = MaterialTheme.typography.titleMedium)
                 }
             }
@@ -3142,6 +3162,7 @@ private fun AgentAskCard(
     onAnswer: (String) -> Unit,
 ) {
     val s = LocalAppStrings.current
+    val tapHaptic = rememberTapHaptic()
     var askInput by remember(question.questionId) { mutableStateOf("") }
     // 选项点击高亮（surfaceVariant → primaryContainer）；提交本身无异步态， answered 由外部判断
     var selectedOption by remember(question.questionId) { mutableStateOf<String?>(null) }
@@ -3210,6 +3231,7 @@ private fun AgentAskCard(
                                 .fillMaxWidth()
                                 .padding(vertical = 2.dp)
                                 .clickable {
+                                    tapHaptic()
                                     selectedOption = option
                                     onAnswer(option)
                                 },
@@ -3238,7 +3260,10 @@ private fun AgentAskCard(
                     Spacer(Modifier.width(4.dp))
                     TextButton(
                         enabled = askInput.isNotBlank(),
-                        onClick = { onAnswer(askInput) },
+                        onClick = {
+                            tapHaptic()
+                            onAnswer(askInput)
+                        },
                     ) {
                         Text(s.agentAskSubmit, style = MaterialTheme.typography.labelMedium)
                     }

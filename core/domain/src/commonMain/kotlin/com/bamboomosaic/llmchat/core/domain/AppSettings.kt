@@ -159,6 +159,8 @@ data class AppSettings(
     val agentMaxIterations: Int = 100,
     /** 58 轮：有头浏览器开关（默认关——开启后 agent 的 browser_read 路由到可见 WebView 实时执行）。 */
     val headedBrowserEnabled: Boolean = false,
+    /** 60 轮：按钮点击震动反馈（发送/输入栏工具行/状态栏 chips/附件卡/有头浏览器控件/ask_user 选项），默认开。 */
+    val hapticFeedbackEnabled: Boolean = true,
 ) {
     companion object {
         const val DEFAULT_MODEL = "deepseek-flash"
@@ -268,6 +270,12 @@ interface SettingsRepository {
      * （逐方法显式枚举，新增抽象成员会破坏其编译，此处刻意不设为 abstract）。
      */
     suspend fun setHeadedBrowserEnabled(enabled: Boolean) { /* no-op 默认，见 KDoc */ }
+
+    /**
+     * 60 轮：按钮点击震动反馈开关（偏好设置页，默认开）。
+     * 接口层给默认空实现，同 setHeadedBrowserEnabled 口径（兼容 core/agent 测试 Fake）。
+     */
+    suspend fun setHapticFeedbackEnabled(enabled: Boolean) { /* no-op 默认，见 KDoc */ }
 
     // ===== 37 轮：智能体工作区 =====
     /** 全局默认工作区名（空 = 尚未创建，首次使用智能体时自动建「工作区1」）。 */

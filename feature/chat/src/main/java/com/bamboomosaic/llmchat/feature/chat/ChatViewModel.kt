@@ -3220,6 +3220,11 @@ class ChatViewModel @Inject constructor(
         viewModelScope.launch { settingsRepository.setHeadedBrowserEnabled(enabled) }
     }
 
+    /** 60 轮：按钮点击震动反馈开关（偏好设置页）。 */
+    fun setHapticFeedbackEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setHapticFeedbackEnabled(enabled) }
+    }
+
     fun setAgentMaxIterations(value: Int) {
         viewModelScope.launch { settingsRepository.setAgentMaxIterations(value) }
     }

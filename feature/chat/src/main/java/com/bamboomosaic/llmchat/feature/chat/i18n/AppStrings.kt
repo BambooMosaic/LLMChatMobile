@@ -300,6 +300,8 @@ interface AppStrings {
     val creditsUiDesign: String
     val creditsMentor: String
     val creditsGithub: String
+    /** 60 轮：按钮点击震动反馈（偏好设置页开关行）。 */
+    val hapticFeedbackLabel: String
     val contextInjectionLabel: String
     val contextInjectionHint: String
     val regionLabel: String
@@ -862,6 +864,7 @@ private val ZhCN = object : AppStrings {
     override val creditsUiDesign = "UI 与设计"
     override val creditsMentor = "开发指导"
     override val creditsGithub = "GitHub"
+    override val hapticFeedbackLabel = "按钮点击震动"
     override val contextInjectionLabel = "自动注入环境信息"
     override val contextInjectionHint = "在 system 末尾附带当前时间、地区与客户端信息（DS 网页版模式始终开启）"
     override val regionLabel = "地区"
@@ -1319,6 +1322,7 @@ private val ZhTW = object : AppStrings {
     override val creditsUiDesign = "UI 與設計"
     override val creditsMentor = "開發指導"
     override val creditsGithub = "GitHub"
+    override val hapticFeedbackLabel = "按鈕點擊震動"
     override val contextInjectionLabel = "自動注入環境資訊"
     override val contextInjectionHint = "在 system 末尾附帶當前時間、地區與客戶端資訊（DS 網頁版模式始終開啟）"
     override val regionLabel = "地區"
@@ -1776,6 +1780,7 @@ private val EnUS = object : AppStrings {
     override val creditsUiDesign = "UI & design"
     override val creditsMentor = "Development mentoring"
     override val creditsGithub = "GitHub"
+    override val hapticFeedbackLabel = "Vibrate on button taps"
     override val contextInjectionLabel = "Auto-inject context info"
     override val contextInjectionHint = "Append current time, region and client info to the system prompt (always on for DS Web mode)"
     override val regionLabel = "Region"

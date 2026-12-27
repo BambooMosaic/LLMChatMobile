@@ -113,6 +113,8 @@ fun SettingsDialog(
     onSetModel: (String) -> Unit,
     onSetDefaultModeId: (String) -> Unit,
     onSetContextInjectionEnabled: (Boolean) -> Unit,
+    /** 60 轮：按钮点击震动反馈开关。 */
+    onSetHapticFeedbackEnabled: (Boolean) -> Unit,
     onSetTokenSavingLevel: (Int) -> Unit,
     onSetSearchEnabled: (Boolean) -> Unit,
     onSetUserNickname: (String) -> Unit,
@@ -291,6 +293,7 @@ fun SettingsDialog(
                 settings = settings,
                 onSetDefaultModeId = onSetDefaultModeId,
                 onSetContextInjectionEnabled = onSetContextInjectionEnabled,
+                onSetHapticFeedbackEnabled = onSetHapticFeedbackEnabled,
                 onSetUserNickname = onSetUserNickname,
             )
 
@@ -1191,6 +1194,7 @@ private fun PreferencesPage(
     settings: AppSettings,
     onSetDefaultModeId: (String) -> Unit,
     onSetContextInjectionEnabled: (Boolean) -> Unit,
+    onSetHapticFeedbackEnabled: (Boolean) -> Unit,
     onSetUserNickname: (String) -> Unit,
 ) {
     val s = LocalAppStrings.current
@@ -1211,6 +1215,19 @@ private fun PreferencesPage(
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+
+    Spacer(Modifier.height(12.dp))
+    // 60 轮：按钮点击震动反馈开关（默认开）
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(s.hapticFeedbackLabel, style = MaterialTheme.typography.bodyLarge)
+        Switch(checked = settings.hapticFeedbackEnabled, onCheckedChange = { onSetHapticFeedbackEnabled(it) })
+    }
 
     Spacer(Modifier.height(12.dp))
     // 19 轮：用户称呼（可选，DS 网页版模式不注入）

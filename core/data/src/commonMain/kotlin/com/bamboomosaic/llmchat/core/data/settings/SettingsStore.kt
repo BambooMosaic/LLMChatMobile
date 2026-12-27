@@ -85,6 +85,8 @@ class SettingsStore(
     private val agentMaxIterationsKey = intPreferencesKey("agent_max_iterations")
     // 58 轮：有头浏览器——agent 的 browser_read 路由到可见 WebView 实时执行
     private val headedBrowserEnabledKey = booleanPreferencesKey("headed_browser_enabled")
+    // 60 轮：按钮点击震动反馈（默认开）
+    private val hapticFeedbackEnabledKey = booleanPreferencesKey("haptic_feedback_enabled")
     // 37 轮：智能体工作区——全局默认 + 会话级绑定（agent_ws_conv_<id>，不新增数据库迁移）
     private val agentWorkspaceKey = stringPreferencesKey("agent_workspace")
     // 40 轮：智能体工作区存储位置（"private" = 应用私有 / "public" = 设备存储根 /workspace）
@@ -151,6 +153,8 @@ class SettingsStore(
             agentMaxIterations = (prefs[agentMaxIterationsKey] ?: 100).coerceIn(1, 100),
             // 58 轮：有头浏览器开关（默认关——开启后 browser_read 路由到可见 WebView）
             headedBrowserEnabled = prefs[headedBrowserEnabledKey] ?: false,
+            // 60 轮：按钮点击震动反馈（默认开）
+            hapticFeedbackEnabled = prefs[hapticFeedbackEnabledKey] ?: true,
         )
     }
 
@@ -348,6 +352,11 @@ class SettingsStore(
     /** 58 轮：有头浏览器开关（browser_read 路由到可见 WebView 实时执行）。 */
     override suspend fun setHeadedBrowserEnabled(enabled: Boolean) {
         dataStore.edit { it[headedBrowserEnabledKey] = enabled }
+    }
+
+    /** 60 轮：按钮点击震动反馈开关（偏好设置页）。 */
+    override suspend fun setHapticFeedbackEnabled(enabled: Boolean) {
+        dataStore.edit { it[hapticFeedbackEnabledKey] = enabled }
     }
 
     // ===== 37 轮：智能体工作区 =====

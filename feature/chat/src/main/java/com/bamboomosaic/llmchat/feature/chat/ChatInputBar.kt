@@ -115,6 +115,8 @@ fun ChatInputBar(
     val s = LocalAppStrings.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // 60 轮：按钮点击震动反馈（发送/模型/工作区/搜索/思考/上传等主要按钮；菜单项内部不震）
+    val tapHaptic = rememberTapHaptic()
     var readError by remember { mutableStateOf<String?>(null) }
     var modelMenuExpanded by remember { mutableStateOf(false) }
     // 57 轮：思考强度子菜单展开态（与模型菜单共用模型按钮锚点；展开时模型菜单收起）
@@ -313,7 +315,10 @@ fun ChatInputBar(
                         // 20 轮：按压缩放反馈
                         val sendInteraction = androidx.compose.foundation.interaction.MutableInteractionSource()
                         FilledIconButton(
-                            onClick = if (isGenerating) onStop else onSend,
+                            onClick = {
+                                tapHaptic()
+                                if (isGenerating) onStop() else onSend()
+                            },
                             shape = CircleShape,
                             interactionSource = sendInteraction,
                         modifier = Modifier
@@ -354,7 +359,10 @@ fun ChatInputBar(
                         val density = LocalDensity.current
                         var modelButtonWidthDp by remember { mutableStateOf(0.dp) }
                         TextButton(
-                            onClick = { modelMenuExpanded = true },
+                            onClick = {
+                                tapHaptic()
+                                modelMenuExpanded = true
+                            },
                             modifier = Modifier
                                 .height(24.dp)
                                 .onGloballyPositioned {
@@ -564,7 +572,10 @@ fun ChatInputBar(
                     if (isAgentMode) {
                         // ===== 37 轮：智能体模式右侧——工作区选择（按钮只显示工作区名，不重复前缀）=====
                         TextButton(
-                            onClick = onOpenWorkspacePicker,
+                            onClick = {
+                                tapHaptic()
+                                onOpenWorkspacePicker()
+                            },
                             colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
                                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             ),
@@ -585,7 +596,10 @@ fun ChatInputBar(
                         // 3. 联网搜索开关（仅 DeepSeek 支持时可用）
                         FilterChip(
                             selected = searchEnabled,
-                            onClick = { onToggleSearch(!searchEnabled) },
+                            onClick = {
+                                tapHaptic()
+                                onToggleSearch(!searchEnabled)
+                            },
                             enabled = searchSupported,
                             modifier = Modifier,
                             label = { Text(s.searchShort, style = MaterialTheme.typography.labelSmall) },
@@ -596,7 +610,10 @@ fun ChatInputBar(
                         // 4. 深度思考开关
                         FilterChip(
                             selected = thinkingEnabled,
-                            onClick = { onToggleThinking(!thinkingEnabled) },
+                            onClick = {
+                                tapHaptic()
+                                onToggleThinking(!thinkingEnabled)
+                            },
                             enabled = thinkingSupported,
                             modifier = Modifier,
                             label = { Text(s.thinkingShort, style = MaterialTheme.typography.labelSmall) },
@@ -608,7 +625,10 @@ fun ChatInputBar(
                     // 5. 上传按钮（沿用 📎 emoji，点击弹出菜单选图片/文件）
                     Box {
                         TextButton(
-                            onClick = { uploadMenuExpanded = true },
+                            onClick = {
+                                tapHaptic()
+                                uploadMenuExpanded = true
+                            },
                             modifier = Modifier.height(24.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                         ) {
