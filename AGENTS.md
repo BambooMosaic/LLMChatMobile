@@ -208,6 +208,21 @@
   直接实现（改动面小：core 两文件+feature 两文件），e2e 派子 agent（后台 Python PIL 轮询截图
   自动捕获浮层出现瞬间）；GitHub 直连推又断（exit 35）→ Vortex 代理 127.0.0.1:7897 可用
 
+- 60 轮（12-28，未发版，随 1.1.2 线）：**按钮点击震动反馈**——Haptics.kt 新文件：
+  `LocalTapHapticEnabled`（staticCompositionLocalOf，ChatScreen 根部由 settings.hapticFeedbackEnabled
+  下发，包住布局区 + 全部弹窗区到函数尾）+ `rememberTapHaptic()`（LocalView.performHapticFeedback
+  (VIRTUAL_KEY)，标准按键轻震跟随系统强度；onClick 首行调用约定）；设置链路照 headedBrowserEnabled
+  模板（AppSettings.hapticFeedbackEnabled 默认 **true** + SettingsRepository 接口 no-op 默认方法
+  兼容 core/agent 测试 Fake + SettingsStore haptic_feedback_enabled key + VM setter + 偏好设置页
+  Switch 行 + AppStrings 三语 hapticFeedbackLabel）；接入点：发送/停止 FilledIconButton、输入栏
+  工具行（模型/工作区/搜索/思考/上传）、状态栏 chips①②④、网页附件卡单击预览、有头浮层收回/✕、
+  ask_user 选项胶囊与提交键（菜单项内部与 Switch 不震，避免密集噪音；气泡长按 LongPress 震动
+  为 34 轮既有独立通道不受开关管）；EditFileTool 无关提醒：ChatScreen 根部 wrap 用 CompositionLocal
+  Provider 开括号不重排缩进、闭括号带注释标记（最小 diff 手法）；单测 148 不变（纯 UI/设置透传）；
+  GitHub 断连升级实锤：Vortex 代理只放行 api.github.com（200）而 github.com 主站 000 → git push
+  与 gh token 刷新（需 github.com/login/oauth）双双失效，代理推法本轮不可用，待 Watt Toolkit 开启
+  直连推
+
 ## 发布约定
 - 移动端：tag=裸版本号；资产 LLMChat_<版本>_android_release.apk
   + LLMChat_<版本>_source.zip（git archive --prefix=LLMChatMobile-<tag>/ 后剔除 screenshots/，
