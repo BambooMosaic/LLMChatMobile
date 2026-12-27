@@ -244,6 +244,16 @@
   开关关=无头回退/url 模式可见导航】+竖屏三文件站窄屏矩阵；实测「有头浏览器」开关默认 false
   需手动开——竖屏 agent 路径因未开开关走了无头，属执行口径偏差非 bug）；GitHub 直连恢复后
   一次性补推 4+1 提交
+- 60 轮修复（12-28，未发版）：**「模式预设」在 dev/file/max/econ 选不到**（用户真机实锤）——根因：
+  56 轮的「显示值与实际生效值同步」映射把 无覆盖态 显示成内置预设名（presetInitial 的
+  `?: builtinDefaultPreset` + presetSelDisplay 的 NONE→builtin 重映射双重叠加），自带预设的
+  四模式选「模式预设」后立即回落显示成 简短直接/深度规划，用户视角即「改不到」；修复=「模式预设」
+  升一等可选态：presetInitial 内置分支改 `presetOverrides[modeId]?.takeIf{非空} ?: NONE`（无覆盖
+  ≡ 模式预设态）+ 删 presetSelDisplay 重映射（触发行原样显示当前选择）+ 删 feature 侧
+  builtinDefaultPreset 对照表（连同其「改 core 内置预设必须同步改这里」的维护负担）；生效值路径
+  未动（选模式预设=清覆盖=promptFor 回退 core ModeDef 内置默认）；standard 不受影响（内置默认
+  本就是 NONE，前后行为一致）；写路径确认：setModeThinkingPresetOverride 空串=物理删 key
+  （SettingsStore 631 行），无需改
 
 ## 发布约定
 - 移动端：tag=裸版本号；资产 LLMChat_<版本>_android_release.apk

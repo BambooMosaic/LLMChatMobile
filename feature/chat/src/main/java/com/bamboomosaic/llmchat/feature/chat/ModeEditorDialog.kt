@@ -121,9 +121,9 @@ fun ModeEditorDialog(
     // 37 轮：顶部 对话 / 智能体 标签——智能体是独立模式（modeId=agent），不走对话模式列表
     var agentTab by remember { mutableStateOf(initialAgentTab) }
     // ===== 56 轮：思考预设（智能体面板字段；跟随当前生效模式，选中即时经 onSetUserModePreset 落库）=====
-    // 56 轮修复：内置模式也可选——当前值解析分流：
-    // - 内置模式 = presetOverrides 覆盖优先，无覆盖回退内置默认映射（下方 builtinDefaultPreset；
-    //   与 core AgentModes.ModeDef.thinkingPreset 的对照表，改 core 内置预设时必须同步改这里）；
+    // 60 轮修复：内置模式「模式预设」成为一等可选态——无覆盖 = 正显示「模式预设」（选它=清覆盖，
+    // 生效值回退 core ModeDef 内置默认：standard 不注入 / dev·file·econ 简短直接 / max 深度规划）；
+    // 此前把该态误显示成内置预设名，自带预设的四个模式永远无法选中/显示「模式预设」（用户实锤 bug）。
     // - 用户模式 = 其 thinkingPreset 字段（57 轮双语义：空白归一「跟随默认」；非共享 id 的
     //   非空文本 = 模式专属预设原文，原样保留为当前值并与 core defFor 同口径）。
     // remember key = agentMode + presetOverrides + userAgentModes——弹窗内切换模式 / 覆盖表
@@ -132,18 +132,9 @@ fun ModeEditorDialog(
         "user:${it.id}" == agentMode || it.id == agentMode
     }
     val presetModeIsBuiltin = com.bamboomosaic.llmchat.core.agent.skill.AgentModes.isBuiltIn(agentMode)
-    // 内置默认映射（feature 侧对照，与 core AgentModes 同步：standard 不注入 / dev·file·econ 简短直接 / max 深度规划）
-    val builtinDefaultPreset = when (agentMode) {
-        com.bamboomosaic.llmchat.core.agent.skill.AgentModes.MAX ->
-            com.bamboomosaic.llmchat.core.agent.skill.ThinkingPresets.DEEP_PLAN
-        com.bamboomosaic.llmchat.core.agent.skill.AgentModes.DEV,
-        com.bamboomosaic.llmchat.core.agent.skill.AgentModes.FILE,
-        com.bamboomosaic.llmchat.core.agent.skill.AgentModes.ECON,
-        -> com.bamboomosaic.llmchat.core.agent.skill.ThinkingPresets.SHORT_DIRECT
-        else -> com.bamboomosaic.llmchat.core.agent.skill.ThinkingPresets.NONE
-    }
     val presetInitial = if (presetModeIsBuiltin) {
-        presetOverrides[agentMode] ?: builtinDefaultPreset
+        presetOverrides[agentMode]?.takeIf { it.isNotBlank() }
+            ?: com.bamboomosaic.llmchat.core.agent.skill.ThinkingPresets.NONE
     } else {
         // 57 轮：非共享 id 的非空文本 = 模式专属预设，原样保留为当前值（空白归一「跟随默认」）
         presetTargetMode?.thinkingPreset?.trim()?.ifEmpty {
@@ -563,13 +554,9 @@ fun ModeEditorDialog(
             com.bamboomosaic.llmchat.core.agent.skill.ThinkingPresets.STANDARD to s.presetStandard,
             com.bamboomosaic.llmchat.core.agent.skill.ThinkingPresets.DEEP_PLAN to s.presetDeepPlan,
         )
-        // 56 轮修复：内置模式选「模式预设」= 清除覆盖回退内置默认——显示值与实际生效值同步
-    // （否则触发行显示「模式预设」而实际按内置默认注入，重开弹窗才自愈）
-    val presetSelDisplay = if (presetModeIsBuiltin && thinkingPresetSel == com.bamboomosaic.llmchat.core.agent.skill.ThinkingPresets.NONE) {
-        builtinDefaultPreset
-    } else {
-        thinkingPresetSel
-    }
+    // 60 轮修复：「模式预设」是一等可选态（= 无覆盖、注入回退内置默认），触发行原样显示
+    // 当前选择；不再映射成内置预设名（旧行为导致自带预设的模式选不中「模式预设」）
+    val presetSelDisplay = thinkingPresetSel
     val presetSelLabel = thinkingPresetLabel(presetSelDisplay, s)
         androidx.compose.foundation.layout.BoxWithConstraints {
             val menuWidth = maxWidth
