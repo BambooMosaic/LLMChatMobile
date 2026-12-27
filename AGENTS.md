@@ -227,6 +227,23 @@
   GitHub 断连升级实锤：Vortex 代理只放行 api.github.com（200）而 github.com 主站 000 → git push
   与 gh token 刷新（需 github.com/login/oauth）双双失效，代理推法本轮不可用，待 Watt Toolkit 开启
   直连推
+- 60 轮扩展（12-28，未发版）：**分档触感**——HapticKind 六档：TAP 咔哒（工具行/chips/附件卡/
+  ask_user）/ HEAVY 重击（创建对话 Button/发送键）/ MENU 轻滴答（模式 chip、Token 统计与设置入口、
+  上下文环形、模型/工作区/上传菜单键、MenuRow 设置导航行【组件级一处覆盖两页】）/ TOGGLE 滴答
+  （HapticSwitch 新组件全设置页 Switch 换装 sed 批量：SettingsDialog 8 处+AgentSettingsPage 2 处+
+  ModeEditorDialog 1 处）/ SLIDER 步进滴答 60ms 节流（LevelSlider 组件级一处覆盖三处使用，仅档位
+  实际变化时震）/ LAUNCH 启动动画轻度长震 ~1 秒（SplashScreen 起始触发，hasAmplitudeControl→
+  振幅 60 否则 DEFAULT_AMPLITUDE；旋转 rememberSaveable 不重播）；开关改 **MainActivity 进程级同步
+  TapHaptic.enabled**（CompositionLocal 方案废弃回退——splash 在 ChatScreen 之外拿不到；
+  MainActivity 本就持有 settings 流，SplashScreen 显式传参双保险）；技术坑备案：
+  **areEffectsSupported 在 API 34 改返回类型（boolean[]→List，编译期重载歧义实锤）→ 弃查询改
+  createPredefined 直接构造（HAL 自动渲染最近似形态）+ vibrate 包 runCatching 兜底**；
+  PRIMITIVE_HEAVY_CLICK 不存在（HEAVY_CLICK 只有预定义效果档）；LevelSlider selectWithHaptic
+  须声明在 Column 层（标签行与轨道层两作用域共用）；单测 148 不变；有头浏览器发布后独立验证
+  e2e 全 PASS（GLM 3 次发送=上限：平板 5 项【版本核对/附件预览+JS 点击/chip 生命周期/长按菜单/
+  开关关=无头回退/url 模式可见导航】+竖屏三文件站窄屏矩阵；实测「有头浏览器」开关默认 false
+  需手动开——竖屏 agent 路径因未开开关走了无头，属执行口径偏差非 bug）；GitHub 直连恢复后
+  一次性补推 4+1 提交
 
 ## 发布约定
 - 移动端：tag=裸版本号；资产 LLMChat_<版本>_android_release.apk
