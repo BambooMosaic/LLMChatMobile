@@ -9,11 +9,11 @@
 - 子 Agent 规格里的行号可能有偏移——按内容定位而非盲跟行号（多次实测）。
 - 模拟器 e2e 也派子 Agent 做（费上下文）：规格里写清 adb 命令、坐标技巧、截图路径。
 
-## 当前版本线（稳定 1.1.1（vc60，Latest）+ 测试 1.1.2-prerelease.2 + 历史 1.1.0，60 轮）
+## 当前版本线（稳定 1.1.1（vc60，Latest）+ 测试 1.1.2-prerelease.2 + 历史 1.1.0，61 轮）
 - **移动端**：稳定通道 **1.1.1（vc60，Latest，= rc.1 同代码版本号切换）**；测试通道 **1.1.2-prerelease.2（vc62，分档触感 + 启动动画触感 + 模式预设修复，prerelease 不打 Latest）**；历史稳定版 1.1.0（vc54）仍可从 Releases 获取
 - **桌面端**：Desktop beta0.1.0 已发布 prerelease（tag desktop-beta0.1.0，首个桌面 GH release）；beta0.2 待对齐移动端 1.1.1
-- 手机 f5673eee（22021211RC / munch）已装 1.1.2-prerelease.2（vc62，12-28）；模拟器 e2e 全矩阵通过（GLM glm-5.3-flash）
-- 注：开发记录 12-23 行已合并 12-24 凌晨内容（prerelease.4/rc.1），12-23/12-24 拆分行待 Token 数字回填时定；12-26 行 e2e 45.4k / 12-28 行 e2e 46.8k 已入账、真机验证消耗待回填
+- 手机 f5673eee（22021211RC / munch）已装 pre2 基线 + 61 轮改动（vc62 版本号的未发版构建，12-28）；61 轮三路检测全 PASS（静态 11 检查点/平板 A~F/竖屏 A~E）
+- 注：开发记录 12-23 行已合并 12-24 凌晨内容（prerelease.4/rc.1），12-23/12-24 拆分行待 Token 数字回填时定；12-26 行 e2e 45.4k / 12-28 行 e2e 46.8k+61 轮检测 47.7k（15581+12140+2 万内两发）已入账或随下次同步补记
 
 ## 架构关键决策（防止遗忘）
 - 31 轮起 release 启用 R8 + 资源收缩，正式包 2.1~2.6MB 正常（1.0.0 = 2.13MB，1.1.0 = 2.51MB）
@@ -254,6 +254,24 @@
   未动（选模式预设=清覆盖=promptFor 回退 core ModeDef 内置默认）；standard 不受影响（内置默认
   本就是 NONE，前后行为一致）；写路径确认：setModeThinkingPresetOverride 空串=物理删 key
   （SettingsStore 631 行），无需改
+- 61 轮（12-28，未发版，随 1.1.2 线）：四组改动——①**有头浏览器自动弹出设置项**（headedBrowserAutoShow
+  默认关；HeadedBrowserController 注入 SettingsRepository（**在 core.domain 不在 core.data**——
+  KSP 构造器注入错包/FQN 两种写法均报 "could not be resolved"，import 正确包名即愈）；operate() 内
+  observeSettings().first() 读现值即时生效，`visible = it.visible || autoShow`（已开则保持）；
+  **runCatching 包挂起调用会吞 CancellationException（P2-a）→ try/catch 分 catch 重抛**；附件预览
+  成功后显式 show()——用户显式点击无视开关）②触感扩面（API「新增配置」HEAVY/模式编辑器页签+下拉
+  两模式行+ModeListRow MENU/流程图+☰ MENU）③**对话/智能体页签涟漪裁剪修复**（Surface 的 shape 只裁
+  内容绘制，外层 modifier 的 clickable 涟漪不被裁——clip(RoundedCornerShape) 挂 clickable 之前即愈；
+  检测用按住 3s 截屏 + 像素 diff 实锤四角零溢出）④统计环：窄屏触区 20→40dp（padding end 56→46 /
+  bottom 12→2，中心 (66,22) 不变）、宽屏 36dp 包 24dp（Compose 最小触控放大实测 48dp）；环内命中率
+  数字 6sp（cacheHit*100/prompt，与 ContextPanelDialog 同式 floor 口径一致）；无数据（prompt=0）不显示；
+  **静态审查 P0：自动弹出开关 UI 行漏渲染**——早前编辑批被「文件未读」拦下后重做漏了 UI 行（参数链在
+  而开关行无，发布即假特性），真机双向印证后补行（93234b6）——**教训：编辑失败批的每一项都要逐条重做
+  清点，不能只补最后一处**；三路并行检测（静态 11 检查点 + 平板 A~F + 竖屏 A~E）全 PASS，GLM 共
+  3 发（2+1）；检测修复：P0 上文 + P2-d 模式下拉整行触感 + P2-e LevelSlider remember(selectedIndex)；
+  备案 P2 不阻塞：环触区与输入框右下 ~6dp 窄条重叠/宽屏功能栏行高 +4dp/浮层地址栏标题暗灰低对比；
+  坑备案：竖屏模拟器 `input text` 不支持中文（NPE）→ 英文等价指令；`input swipe` 同点坐标=瞬时 tap
+  （按住需 1px 偏移）；uiautomator 对 Compose 弹窗内容坐标偏 ~40px
 
 ## 发布约定
 - 移动端：tag=裸版本号；资产 LLMChat_<版本>_android_release.apk
