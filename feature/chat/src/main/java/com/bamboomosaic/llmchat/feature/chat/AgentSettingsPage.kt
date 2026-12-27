@@ -93,6 +93,20 @@ internal fun AgentSettingsPage(
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+    Spacer(Modifier.height(6.dp))
+    // 61 轮：自动弹出开关（默认关——agent 调 browser_read 不自动弹浮层，经「浏览器」chip 手动调出；
+    // 附件单击预览是用户显式操作，不受此开关影响）
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(
+            text = s.headedBrowserAutoShowLabel,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        HapticSwitch(checked = settings.headedBrowserAutoShow, onCheckedChange = { onSetHeadedBrowserAutoShow(it) })
+    }
     Spacer(Modifier.height(12.dp))
     Text(s.agentMaxIterationsLabel, style = MaterialTheme.typography.bodyMedium)
     Spacer(Modifier.height(4.dp))

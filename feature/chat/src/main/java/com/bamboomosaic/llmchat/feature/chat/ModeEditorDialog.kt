@@ -1222,6 +1222,8 @@ fun ModeEditorDialog(
                                         }
                                     },
                                     onClick = {
+                                        // 61 轮 P2-d：整行主体点击与圆钮同享滴答触感
+                                        tabMenuHaptic()
                                         selectedId = mode.modeId
                                         dropdownOpen = false
                                     },

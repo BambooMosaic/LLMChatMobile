@@ -112,10 +112,15 @@ class HeadedBrowserController @Inject constructor(
                 is com.bamboomosaic.llmchat.core.agent.HeadedBrowserOp.LoadHtml -> op.waitMs
             }.coerceIn(WAIT_MS_MIN, WAIT_MS_MAX)
             // 61 轮：自动弹出开关（默认关——浮层不自动弹出，WebView 后台装载，经「浏览器」chip 调出；
-            // 浮层已在显示中则保持）；读现值保证设置页改动即时生效
-            val autoShow = runCatching {
+            // 浮层已在显示中则保持）；读现值保证设置页改动即时生效。
+            // CancellationException 必须上抛（runCatching 会吞取消，P2-a 静态审查实锤）
+            val autoShow = try {
                 settingsRepository.observeSettings().first().headedBrowserAutoShow
-            }.getOrDefault(false)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                false
+            }
             // LoadHtml 有 baseUrl 时地址栏显示源文件路径
             _state.update {
                 it.copy(

@@ -54,7 +54,8 @@ fun LevelSlider(
         // 60 轮：档位切换滴答触感（仅档位实际变化时震；内部 60ms 节流防连续拖动嗡鸣）
         // 声明在 Column 层——下方标签行的 clickable 与轨道层的拖/点手势共用同一入口
         val sliderHaptic = rememberTapHaptic(HapticKind.SLIDER)
-        var lastTickedIndex by remember { mutableStateOf(selectedIndex) }
+        // 61 轮 P2-e：跟随 selectedIndex 重置——外部变化（如重进设置页）时节流状态不漂移
+        var lastTickedIndex by remember(selectedIndex) { mutableStateOf(selectedIndex) }
         fun selectWithHaptic(i: Int) {
             if (i != lastTickedIndex) {
                 lastTickedIndex = i
