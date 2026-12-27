@@ -634,13 +634,22 @@ private fun ArchivedPage(
 @Composable
 internal fun MenuRow(label: String, onClick: () -> Unit, selected: Boolean = false) {
     val interaction = androidx.compose.foundation.interaction.MutableInteractionSource()
+    // 60 轮：设置导航行统一轻滴答触感（本组件被设置主页/智能体设置页复用）
+    val menuHaptic = rememberTapHaptic(HapticKind.MENU)
     Row(
         modifier = Modifier
             .pressScale(interaction, 0.985f)
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-            .clickable(interactionSource = interaction, indication = androidx.compose.foundation.LocalIndication.current, onClick = onClick)
+            .clickable(
+                interactionSource = interaction,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                onClick = {
+                    menuHaptic()
+                    onClick()
+                },
+            )
             .padding(horizontal = 10.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -964,7 +973,7 @@ private fun ConfigEditDialog(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(s.supportReasoning, style = MaterialTheme.typography.bodyLarge)
-                        Switch(checked = supportReasoning, onCheckedChange = { supportReasoning = it })
+                        HapticSwitch(checked = supportReasoning, onCheckedChange = { supportReasoning = it })
                     }
                     OutlinedTextField(
                         value = maxContext,
@@ -1097,7 +1106,7 @@ private fun OtherPage(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(s.searchSettingLabel, style = MaterialTheme.typography.bodyLarge)
-        Switch(checked = settings.searchEnabled, onCheckedChange = { onSetSearchEnabled(it) })
+        HapticSwitch(checked = settings.searchEnabled, onCheckedChange = { onSetSearchEnabled(it) })
     }
     Text(
         text = s.searchProxyHint,
@@ -1145,7 +1154,7 @@ private fun OtherPage(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(s.autoCompress, style = MaterialTheme.typography.bodyLarge)
-        Switch(
+        HapticSwitch(
             checked = settings.autoCompressEnabled,
             onCheckedChange = onSetAutoCompressEnabled,
         )
@@ -1208,7 +1217,7 @@ private fun PreferencesPage(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(s.contextInjectionLabel, style = MaterialTheme.typography.bodyLarge)
-        Switch(checked = settings.contextInjectionEnabled, onCheckedChange = { onSetContextInjectionEnabled(it) })
+        HapticSwitch(checked = settings.contextInjectionEnabled, onCheckedChange = { onSetContextInjectionEnabled(it) })
     }
     Text(
         text = s.contextInjectionHint,
@@ -1226,7 +1235,7 @@ private fun PreferencesPage(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(s.hapticFeedbackLabel, style = MaterialTheme.typography.bodyLarge)
-        Switch(checked = settings.hapticFeedbackEnabled, onCheckedChange = { onSetHapticFeedbackEnabled(it) })
+        HapticSwitch(checked = settings.hapticFeedbackEnabled, onCheckedChange = { onSetHapticFeedbackEnabled(it) })
     }
 
     Spacer(Modifier.height(12.dp))
@@ -1377,7 +1386,7 @@ private fun AppearancePage(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(s.followSystem, style = MaterialTheme.typography.bodyLarge)
-        Switch(checked = followSystemTheme, onCheckedChange = onSetFollowSystemTheme)
+        HapticSwitch(checked = followSystemTheme, onCheckedChange = onSetFollowSystemTheme)
     }
     Text(
         text = s.followSystemHint,
@@ -1771,7 +1780,7 @@ private fun TtsPage(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(s.ttsSection, style = MaterialTheme.typography.bodyLarge)
-            Switch(checked = settings.ttsEnabled, onCheckedChange = { onSetTtsEnabled(it) })
+            HapticSwitch(checked = settings.ttsEnabled, onCheckedChange = { onSetTtsEnabled(it) })
         }
         if (settings.ttsEnabled) {
             Spacer(Modifier.height(4.dp))
@@ -1781,7 +1790,7 @@ private fun TtsPage(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(s.ttsAutoRead, style = MaterialTheme.typography.bodyMedium)
-                Switch(checked = settings.ttsAutoRead, onCheckedChange = { onSetTtsAutoRead(it) })
+                HapticSwitch(checked = settings.ttsAutoRead, onCheckedChange = { onSetTtsAutoRead(it) })
             }
             Text(
                 text = when (settings.ttsProvider) {

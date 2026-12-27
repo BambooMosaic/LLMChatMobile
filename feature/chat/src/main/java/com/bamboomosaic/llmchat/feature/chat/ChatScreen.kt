@@ -1183,11 +1183,6 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     }
     }
 
-    // 60 轮：按钮点击震动反馈——开关经 CompositionLocal 统一下发（Haptics.kt rememberTapHaptic 消费），
-    // 覆盖 chatBody（输入栏/chips/附件卡/ask_user 卡）与本层全部弹窗（含有头浏览器浮层）
-    androidx.compose.runtime.CompositionLocalProvider(
-        LocalTapHapticEnabled provides settings.hapticFeedbackEnabled,
-    ) {
     if (wideScreen) {
         // 20 轮：宽屏侧边栏常驻，聊天内容在右侧
         Row(modifier = Modifier.fillMaxSize()) {
@@ -1613,7 +1608,6 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
         ).show()
         viewModel.clearExportMessage()
     }
-    } // CompositionLocalProvider（60 轮按钮震动开关下发）
 }
 
 /** 会话独立提示词编辑弹窗。 */

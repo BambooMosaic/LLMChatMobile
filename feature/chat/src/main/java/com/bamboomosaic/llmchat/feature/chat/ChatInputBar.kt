@@ -115,8 +115,11 @@ fun ChatInputBar(
     val s = LocalAppStrings.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    // 60 轮：按钮点击震动反馈（发送/模型/工作区/搜索/思考/上传等主要按钮；菜单项内部不震）
-    val tapHaptic = rememberTapHaptic()
+    // 60 轮：按钮触感分档——发送重击 / 导航入口与上传菜单轻滴答 / 搜索思考开关滴答（菜单项内部不震）
+    val tapHaptic = rememberTapHaptic(HapticKind.TAP)
+    val heavyHaptic = rememberTapHaptic(HapticKind.HEAVY)
+    val menuHaptic = rememberTapHaptic(HapticKind.MENU)
+    val toggleHaptic = rememberTapHaptic(HapticKind.TOGGLE)
     var readError by remember { mutableStateOf<String?>(null) }
     var modelMenuExpanded by remember { mutableStateOf(false) }
     // 57 轮：思考强度子菜单展开态（与模型菜单共用模型按钮锚点；展开时模型菜单收起）
@@ -289,7 +292,10 @@ fun ChatInputBar(
                                 .padding(end = 56.dp, bottom = 12.dp)
                                 .size(20.dp)
                                 .clip(androidx.compose.foundation.shape.CircleShape)
-                                .clickable { onOpenContextPanel() },
+                                .clickable {
+                                    menuHaptic()
+                                    onOpenContextPanel()
+                                },
                             contentAlignment = Alignment.Center,
                         ) {
                             Canvas(modifier = Modifier.fillMaxSize()) {
@@ -316,7 +322,7 @@ fun ChatInputBar(
                         val sendInteraction = androidx.compose.foundation.interaction.MutableInteractionSource()
                         FilledIconButton(
                             onClick = {
-                                tapHaptic()
+                                heavyHaptic()
                                 if (isGenerating) onStop() else onSend()
                             },
                             shape = CircleShape,
@@ -360,7 +366,7 @@ fun ChatInputBar(
                         var modelButtonWidthDp by remember { mutableStateOf(0.dp) }
                         TextButton(
                             onClick = {
-                                tapHaptic()
+                                menuHaptic()
                                 modelMenuExpanded = true
                             },
                             modifier = Modifier
@@ -514,7 +520,10 @@ fun ChatInputBar(
                     // 2. 模式按钮（显示当前会话模式名；首条消息后置灰，18 轮起点击改为只读预览）
                     Box {
                         TextButton(
-                            onClick = onOpenModeEditor,
+                            onClick = {
+                                menuHaptic()
+                                onOpenModeEditor()
+                            },
                             colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
                                 contentColor = if (modeLocked) MaterialTheme.colorScheme.onSurfaceVariant
                                 else MaterialTheme.colorScheme.primary,
@@ -546,7 +555,10 @@ fun ChatInputBar(
                             modifier = Modifier
                                 .size(24.dp)
                                 .clip(androidx.compose.foundation.shape.CircleShape)
-                                .clickable { onOpenContextPanel() },
+                                .clickable {
+                                    menuHaptic()
+                                    onOpenContextPanel()
+                                },
                             contentAlignment = Alignment.Center,
                         ) {
                             Canvas(modifier = Modifier.fillMaxSize()) {
@@ -573,7 +585,7 @@ fun ChatInputBar(
                         // ===== 37 轮：智能体模式右侧——工作区选择（按钮只显示工作区名，不重复前缀）=====
                         TextButton(
                             onClick = {
-                                tapHaptic()
+                                menuHaptic()
                                 onOpenWorkspacePicker()
                             },
                             colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
@@ -597,7 +609,7 @@ fun ChatInputBar(
                         FilterChip(
                             selected = searchEnabled,
                             onClick = {
-                                tapHaptic()
+                                toggleHaptic()
                                 onToggleSearch(!searchEnabled)
                             },
                             enabled = searchSupported,
@@ -611,7 +623,7 @@ fun ChatInputBar(
                         FilterChip(
                             selected = thinkingEnabled,
                             onClick = {
-                                tapHaptic()
+                                toggleHaptic()
                                 onToggleThinking(!thinkingEnabled)
                             },
                             enabled = thinkingSupported,
@@ -626,7 +638,7 @@ fun ChatInputBar(
                     Box {
                         TextButton(
                             onClick = {
-                                tapHaptic()
+                                menuHaptic()
                                 uploadMenuExpanded = true
                             },
                             modifier = Modifier.height(24.dp),

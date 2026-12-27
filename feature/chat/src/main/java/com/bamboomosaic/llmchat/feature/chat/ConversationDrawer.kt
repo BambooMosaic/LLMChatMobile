@@ -80,6 +80,9 @@ fun ConversationDrawer(
     permanent: Boolean = false,
 ) {
     val s = LocalAppStrings.current
+    // 60 轮：触感分档——创建对话大按钮重击，底部 Token 统计/设置入口轻滴答
+    val heavyHaptic = rememberTapHaptic(HapticKind.HEAVY)
+    val menuHaptic = rememberTapHaptic(HapticKind.MENU)
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val drawerWidth = if (permanent) 300.dp else (screenWidthDp * 2f / 3f).dp
 
@@ -147,7 +150,10 @@ fun ConversationDrawer(
                     modifier = Modifier.padding(bottom = 12.dp),
                 )
                 Button(
-                    onClick = onNewConversation,
+                    onClick = {
+                        heavyHaptic()
+                        onNewConversation()
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(s.newConversation)
@@ -345,7 +351,10 @@ fun ConversationDrawer(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                TextButton(onClick = onOpenTokenStats) {
+                TextButton(onClick = {
+                    menuHaptic()
+                    onOpenTokenStats()
+                }) {
                     // 29 轮修正：柱状图图标（跟随配色预设主色），替代 📊 emoji
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TokenStatsIcon(Modifier.size(18.dp))
@@ -353,7 +362,10 @@ fun ConversationDrawer(
                         Text(s.tokenSummary)
                     }
                 }
-                TextButton(onClick = onOpenSettings) { Text("⚙ ${s.settings}") }
+                TextButton(onClick = {
+                    menuHaptic()
+                    onOpenSettings()
+                }) { Text("⚙ ${s.settings}") }
             }
         }
 

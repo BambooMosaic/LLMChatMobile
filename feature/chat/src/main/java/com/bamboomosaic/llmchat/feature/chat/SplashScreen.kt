@@ -60,9 +60,11 @@ private fun android.graphics.drawable.Drawable.toImageBitmap(): ImageBitmap =
         bmp.asImageBitmap()
     }
 
-/** 开屏启动动画：应用图标缩放淡入 + 应用名淡入，约 1 秒后回调。 */
+/** 开屏启动动画：应用图标缩放淡入 + 应用名淡入，约 1 秒后回调。
+ *  60 轮：动画起始伴随轻度持续震动 ~1 秒（[hapticEnabled] = 偏好设置的按钮触感开关）。 */
 @Composable
-fun SplashScreen(onFinished: () -> Unit) {
+fun SplashScreen(hapticEnabled: Boolean = true, onFinished: () -> Unit) {
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     var visible by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (visible) 1f else 0.6f,
@@ -80,6 +82,8 @@ fun SplashScreen(onFinished: () -> Unit) {
 
     LaunchedEffect(Unit) {
         visible = true
+        // 60 轮：动画起始轻度持续震 ~1 秒（X 轴马达机型为低振幅长震，无振幅控制走默认强度）
+        TapHaptic.launch(appContext)
         kotlinx.coroutines.delay(1000)
         onFinished()
     }

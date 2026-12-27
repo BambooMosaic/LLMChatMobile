@@ -92,6 +92,11 @@ class MainActivity : ComponentActivity() {
                 title = if (configuration.screenWidthDp >= 600) "LLMChatPro" else "LLMChatMobile"
             }
 
+            // 60 轮：按钮触感总开关——按设置流同步到进程级 TapHaptic.enabled（含启动动画震动）
+            LaunchedEffect(settings.hapticFeedbackEnabled) {
+                com.bamboomosaic.llmchat.feature.chat.TapHaptic.enabled = settings.hapticFeedbackEnabled
+            }
+
             // 开屏动画（34 轮：rememberSaveable——旋转不再重播约 1 秒的开屏）
             var showSplash by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
 
@@ -111,7 +116,10 @@ class MainActivity : ComponentActivity() {
             ) {
                 LLMChatTheme(darkTheme = isDark, colorPreset = effectivePreset) {
                     when {
-                        showSplash -> SplashScreen(onFinished = { showSplash = false })
+                        showSplash -> SplashScreen(
+                            hapticEnabled = settings.hapticFeedbackEnabled,
+                            onFinished = { showSplash = false },
+                        )
                         isFirstLaunch -> OnboardingScreen(
                             themeMode = settings.themeMode,
                             language = settings.language,

@@ -65,7 +65,7 @@ internal fun AgentSettingsPage(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(s.agentEnableLabel, style = MaterialTheme.typography.bodyMedium)
-        Switch(checked = settings.agentEnabled, onCheckedChange = { onSetAgentEnabled(it) })
+        HapticSwitch(checked = settings.agentEnabled, onCheckedChange = { onSetAgentEnabled(it) })
     }
     Text(
         text = s.agentEnableHint,
@@ -84,7 +84,7 @@ internal fun AgentSettingsPage(
             text = s.headedBrowserEnableLabel,
             style = MaterialTheme.typography.bodyMedium,
         )
-        Switch(checked = settings.headedBrowserEnabled, onCheckedChange = { onSetHeadedBrowserEnabled(it) })
+        HapticSwitch(checked = settings.headedBrowserEnabled, onCheckedChange = { onSetHeadedBrowserEnabled(it) })
     }
     Text(
         text = s.headedBrowserEnableHint,

@@ -960,7 +960,7 @@ fun ModeEditorDialog(
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.weight(1f),
                         )
-                        androidx.compose.material3.Switch(
+                        HapticSwitch(
                             checked = roleplayParenRule,
                             onCheckedChange = { onRoleplayParenRuleChange(it) },
                         )

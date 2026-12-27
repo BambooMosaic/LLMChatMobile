@@ -22,6 +22,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,6 +51,17 @@ fun LevelSlider(
     trackColor: Color = MaterialTheme.colorScheme.surfaceVariant,
 ) {
     Column(modifier) {
+        // 60 轮：档位切换滴答触感（仅档位实际变化时震；内部 60ms 节流防连续拖动嗡鸣）
+        // 声明在 Column 层——下方标签行的 clickable 与轨道层的拖/点手势共用同一入口
+        val sliderHaptic = rememberTapHaptic(HapticKind.SLIDER)
+        var lastTickedIndex by remember { mutableStateOf(selectedIndex) }
+        fun selectWithHaptic(i: Int) {
+            if (i != lastTickedIndex) {
+                lastTickedIndex = i
+                sliderHaptic()
+            }
+            onSelect(i)
+        }
         BoxWithConstraints(Modifier.fillMaxWidth().height(32.dp)) {
             val stopCount = levels.size.coerceAtLeast(2)
             val cell = maxWidth / stopCount
@@ -93,7 +107,7 @@ fun LevelSlider(
                 Modifier
                     .matchParentSize()
                     .pointerInput(stopCount) {
-                        detectTapGestures { offset -> onSelect(indexAt(offset.x.toDp())) }
+                        detectTapGestures { offset -> selectWithHaptic(indexAt(offset.x.toDp())) }
                     },
             )
             // 拖动选择
@@ -103,7 +117,7 @@ fun LevelSlider(
                     .pointerInput(stopCount) {
                         detectHorizontalDragGestures { change, _ ->
                             change.consume()
-                            onSelect(indexAt(change.position.x.toDp()))
+                            selectWithHaptic(indexAt(change.position.x.toDp()))
                         }
                     },
             )
@@ -118,7 +132,7 @@ fun LevelSlider(
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     modifier = Modifier
                         .weight(1f)
-                        .clickable { onSelect(i) },
+                        .clickable { selectWithHaptic(i) },
                 )
             }
         }
