@@ -324,8 +324,9 @@ fun ChatInputBar(
                             }
                             if (hitRatePercent != null) {
                                 Text(
-                                    text = "$hitRatePercent%",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 6.sp),
+                                    // 61 轮：不带百分号、字号加大（环内更醒目）
+                                    text = hitRatePercent.toString(),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                 )
@@ -601,8 +602,9 @@ fun ChatInputBar(
                                 }
                                 if (hitRatePercent != null) {
                                     Text(
-                                        text = "$hitRatePercent%",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 6.sp),
+                                        // 61 轮：不带百分号、字号加大（环内更醒目）
+                                        text = hitRatePercent.toString(),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                     )

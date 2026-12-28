@@ -294,6 +294,8 @@ fun ModeEditorDialog(
     // 61 轮：标签点击涟漪此前超出胶囊变成方形（clickable 未裁剪）——clip 后再挂 clickable；
     // 两个标签均为导航入口，统一轻滴答触感
     val tabMenuHaptic = rememberTapHaptic(HapticKind.MENU)
+    // 61 轮：模式弹窗「创建对话/确定」大按钮——重击触感
+    val confirmHaptic = rememberTapHaptic(HapticKind.HEAVY)
     val tabRow: @Composable () -> Unit = {
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1072,6 +1074,7 @@ fun ModeEditorDialog(
                 Spacer(Modifier.height(16.dp))
                 Button(
                     onClick = {
+                        confirmHaptic()
                         // 37 轮：智能体标签页确认 = 创建/切换到智能体模式（modeId=agent）
                         // 42 轮：agentModeLocked 兜底，已开始对话的智能体会话绝不提交非 AGENT 的 modeId
                         if (agentTab || agentModeLocked) {

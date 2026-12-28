@@ -84,6 +84,8 @@ fun OnboardingScreen(
     viewModel: OnboardingViewModel = hiltViewModel(),
 ) {
     val s = LocalAppStrings.current
+    // 61 轮：首次引导按钮触感——翻页/入口轻滴答（完成页大按钮在 DonePage 内用重击）
+    val navHaptic = rememberTapHaptic(HapticKind.MENU)
     val context = LocalContext.current
     var page by remember { mutableStateOf(0) }
     var direction by remember { mutableStateOf(1) }
@@ -220,7 +222,10 @@ fun OnboardingScreen(
                         horizontalArrangement = Arrangement.Center,
                     ) {
                         Button(
-                            onClick = { go(page + 1) },
+                            onClick = {
+                                navHaptic()
+                                go(page + 1)
+                            },
                             // 36 轮：宽屏（平板）不再通栏——上限 400dp 居中，手机竖屏观感不变
                             modifier = Modifier.widthIn(max = 400.dp).fillMaxWidth().height(48.dp),
                         ) { Text(s.next) }
@@ -233,17 +238,26 @@ fun OnboardingScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 TextButton(
-                                    onClick = { apiState = ApiFormState.DEEPSEEK },
+                                    onClick = {
+                                        navHaptic()
+                                        apiState = ApiFormState.DEEPSEEK
+                                    },
                                     modifier = Modifier.weight(1f),
                                 ) { Text(s.gotApiKey, textAlign = TextAlign.Center) }
                                 TextButton(
-                                    onClick = { apiState = ApiFormState.CUSTOM },
+                                    onClick = {
+                                        navHaptic()
+                                        apiState = ApiFormState.CUSTOM
+                                    },
                                     modifier = Modifier.weight(1f),
                                 ) { Text(s.useOtherProvider, textAlign = TextAlign.Center) }
                             }
                             Spacer(Modifier.height(4.dp))
                             TextButton(
-                                onClick = { viewModel.finish(); onFinish() },
+                                onClick = {
+                                    navHaptic()
+                                    viewModel.finish(); onFinish()
+                                },
                                 modifier = Modifier.fillMaxWidth(),
                             ) { Text(s.skip) }
                         }
@@ -254,7 +268,10 @@ fun OnboardingScreen(
                 // 第 3 页起跳过入口（指引态已有独立跳过，这里只给非指引态显示）
                 if (page >= 2 && page != 4 && apiState != ApiFormState.GUIDE) {
                     TextButton(
-                        onClick = { viewModel.finish(); onFinish() },
+                        onClick = {
+                            navHaptic()
+                            viewModel.finish(); onFinish()
+                        },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text(s.skip) }
                 }
@@ -335,6 +352,8 @@ private fun GuidePage(s: com.bamboomosaic.llmchat.feature.chat.i18n.AppStrings) 
 
 @Composable
 private fun DonePage(s: com.bamboomosaic.llmchat.feature.chat.i18n.AppStrings, onFinish: () -> Unit) {
+    // 61 轮：完成页大按钮——重击触感
+    val heavyHaptic = rememberTapHaptic(HapticKind.HEAVY)
     var visible by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
         targetValue = if (visible) 1.06f else 1f,
@@ -360,7 +379,10 @@ private fun DonePage(s: com.bamboomosaic.llmchat.feature.chat.i18n.AppStrings, o
                 .scale(scale)
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.primary)
-                .clickable { onFinish() },
+                .clickable {
+                    heavyHaptic()
+                    onFinish()
+                },
             contentAlignment = Alignment.Center,
         ) {
             // Canvas 自绘箭头，保证在圆内绝对居中（文字字形基线会导致偏移）
