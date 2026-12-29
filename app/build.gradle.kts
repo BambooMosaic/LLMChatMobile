@@ -25,9 +25,9 @@ android {
         applicationId = "com.bamboomosaic.llmchat"
         minSdk = 24
         targetSdk = 35
-        // 60 轮：1.1.2-prerelease.2（分档触感反馈 + 启动动画触感 + 模式预设「模式预设」修复）
-        versionCode = 62
-        versionName = "1.1.2-prerelease.2"
+        // 1.1.2 正式版（= prerelease.2 + 61 轮全部：自动弹出设置/触感扩面/页签修复/统计环/教程更新）
+        versionCode = 63
+        versionName = "1.1.2"
     }
 
     compileOptions {
