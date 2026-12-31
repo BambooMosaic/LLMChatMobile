@@ -347,17 +347,24 @@
 - **1.1.2 后续迭代**：有头浏览器 v1 已随 prerelease.1 发布；候选增强：地址栏手动导航输入 / 多标签 /
   「浏览器 · N」计数升级（v1 恒 0/1）/ 有头模式后台运行通知
 - **Desktop beta0.2**：对齐移动端 1.1.1（52~57 轮修复与状态栏随线并入）
-- **1.2.0**：本地部署 LLM + 本地 TTS——**选型已定（2027-01-01 调研，带来源）**：
-  LLM=LiteRT-LM（Google AI Edge，MediaPipe LLM 已弃用勿选；Gradle 一行 + Kotlin Flow 流式与现有
-  SSE→Flow 架构同构；默认档 Qwen3-0.6B 613MB litert-community 直链【Gemma 系 HF gated 规避】、
-  高质量档 Gemma 4 E2B 2.4GB 需 RAM≥8GB 门禁；**Maven 只到 0.10.2 落后 GitHub 0.16.x，以 Maven
-  实际可拉为准**）；llama.cpp 做第二引擎（1.3+，LocalLlmEngine 接口先行）；MLC/MediaPipe/Piper(GPL) 不做
-  TTS=sherpa-onnx AAR 进 libs（无 Maven 坐标）+ Kokoro 中文包 int8 ~190MB 可选下载档 + vits-zh
-  int8 39.9MB 低配档，系统 TTS 保持默认（双轨）；**模型分发=导入制（用户 SAF 拾取导入，不做下载
-  管理）**——LLM 单文件 .litertlm 直接拷 models/ 目录；TTS 多文件模型导入 zip（复用工作区 zip 导入的
-  Zip Slip 防护）；速度预期 Qwen3-0.6B 中端 CPU 15~30 tok/s（4B 级 GPU 仅 3~7 tok/s 不做首发）；
-  接入面：ChatRepositoryImpl 分流（本地会话不走 HTTP SSE，引擎 Flow 直接产 ChatEvent，UI 零改动）+
-  TTS 多引擎管道加「离线语音包」引擎 + RAM 门禁；预估体积：两个 AAR（arm64-only abiFilters）后
-  APK 2.6→约 18~26MB（全 ABI 会到 40MB+，须加 abiFilters）；工期 TTS 3~4 天 → LLM 1.5~2 周
+- **1.2.0**：本地部署 LLM + 本地 TTS——**选型已定（2027-01-01 调研+实测 AAR，带来源）**：
+  **LLM=llama.cpp 本体**（GGUF 原生/ARM 深度优化/引擎本体数 MB/全行业最热门，四条件全中）。
+  用户否决 LiteRT-LM（**只吃 .litertlm 不支持 GGUF**，官方工具链无 GGUF 直转，社区 gguf-to-litertlm
+  需 Python 工具链逐模型转）；集成路线三选一评估：Llamatik（com.llamatik:core Maven Central 2.7.0、
+  MIT、263 星活跃【昨日仍有提交】、KMP）**实测 AAR 88MB 全 ABI，arm64 内 libllama_jni.so 未 strip
+  39MB**——体积不达标；llama.kt（tensai-app）仅 3 星太小众；**定=官方 examples/llama.android 样板
+  基座自维护**（git submodule 锁版本 + externalNativeBuild，只编 CPU 后端 .so 合计 ~5-8MB；Liquid AI
+  弃自家 LEAP SDK 转直接用 llama.cpp 佐证此路线；Cyera 披露的 JNI 边界 10 漏洞=跟进项非阻塞）。
+  默认模型档 Qwen3 0.6B~1.7B GGUF（CPU 15~30 tok/s），RAM 门禁复用；MLC/MediaPipe/Piper(GPL)/
+  ExecuTorch/ORT 不做。
+  **TTS=sherpa-onnx AAR 进 libs**（无 Maven 坐标）+ Kokoro 中文包 int8 ~190MB / vits-zh int8 39.9MB
+  用户导入档，系统 TTS 保持默认双轨；Kokoro 质量标杆（103 中文音色）。
+  **模型分发=导入制**（SAF 拾取，不做下载管理）——LLM 单文件 GGUF 拷 models/ 自动发现；TTS 多文件
+  导入 zip（复用工作区 zip 导入的 Zip Slip 防护）。
+  接入面：ChatRepositoryImpl 分流（本地会话不走 HTTP SSE，引擎 Flow 产 ChatEvent，UI 零改动）+
+  TTS 多引擎管道加「离线语音包」引擎 + RAM 门禁。
+  **体积预估（自维护 CPU-only 路线）**：llama.cpp .so ~5-8MB + JNI ~1MB → APK 2.6→**约 9~11MB**；
+  若换 Llamatik 路线 ~28-38MB（不选主因）；全程 abiFilters=arm64-v8a。
+  **工期**：TTS 3~4 天 → LLM 2~2.5 周（自维护 JNI 比现成库多 3~5 天，换体积最小化）
 - 顺带：exec_termux/exec_ssh 真机实测、看守任务周期化、横屏+键盘低优先、1.1.x 反馈跟踪；
   思考空转的进一步优化候选（思考模型连续无工具轮的更聪明收束）
