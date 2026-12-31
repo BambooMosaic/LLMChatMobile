@@ -275,8 +275,9 @@
 
 ## 发布约定
 - 移动端：tag=裸版本号；资产 LLMChat_<版本>_android_release.apk
-  + LLMChat_<版本>_source.zip（git archive --prefix=LLMChatMobile-<tag>/ 后剔除 screenshots/，
-  outputs 与指令文件 untracked 天然不入）；正式版标题纯版本号不用中文；prerelease 标 prerelease 不打 Latest
+  + LLMChat_<版本>_source.zip（git archive --prefix=LLMChatMobile-<tag>/，outputs 与指令文件
+  untracked 天然不入；screenshots/ 已于 62 轮整包删除）；正式版标题纯版本号不用中文；
+  prerelease 标 prerelease 不打 Latest
 - **发布线实际轨迹**：snapshot.N → prerelease.N（1~3）→ rc.1 → **1.1.0 正式**。GitHub Release 侧栏
   排序按字母序混杂（p<s、r<s），prerelease.N 插进 snapshot 序列中间的 quirk 用户已接受不强求；
   1.1.0-prerelease.1 的 release/tag 已删（功能并入后续版本）。1.1.0 已接管 Latest 与稳定通道
