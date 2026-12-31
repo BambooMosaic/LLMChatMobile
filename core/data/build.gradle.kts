@@ -53,6 +53,11 @@ kotlin {
             // Room 桌面端 SQLite 驱动（自带各平台 native，无需系统安装）
             implementation(libs.androidx.sqlite.bundled)
         }
+    // 62 轮：分流单测（JVM 跑 android 变体 testDebugUnitTest；源码放 src/androidUnitTest）
+    androidUnitTest.dependencies {
+        implementation("junit:junit:4.13.2")
+        implementation(libs.kotlinx.coroutines.test)
+    }
     }
 }
 

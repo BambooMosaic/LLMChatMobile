@@ -106,6 +106,8 @@ abstract class RepositoryModule {
             tokenUsageDao: TokenUsageDao,
             configRepository: ConfigRepository,
             glmWebSearchService: com.bamboomosaic.llmchat.core.network.GlmWebSearchService,
+            // 62 轮：本地 LLM 分流决策器（core/localllm 绑定；未启用/未加载时路由器返回 null 走云端）
+            localChatRouter: com.bamboomosaic.llmchat.core.domain.LocalChatRouter,
         ): ChatRepository = ChatRepositoryImpl(
             sseClient = sseClient,
             tokenUsageDao = tokenUsageDao,
@@ -114,6 +116,8 @@ abstract class RepositoryModule {
             latestReleaseUrlFetcher = { LatestReleaseFetcher.fetch() },
             // 42 轮：GLM web_search 直连（多供应商联网搜索）
             glmWebSearchService = glmWebSearchService,
+            // 62 轮：本地分流（可空参数默认 null = 恒云端，桌面手写 DI 不传）
+            localChatRouter = localChatRouter,
         )
 
         @Provides

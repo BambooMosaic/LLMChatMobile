@@ -1,0 +1,447 @@
+package com.bamboomosaic.llmchat.feature.chat
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.bamboomosaic.llmchat.core.domain.LocalEngineState
+import com.bamboomosaic.llmchat.core.domain.LocalModelInfo
+import com.bamboomosaic.llmchat.feature.chat.i18n.LocalAppStrings
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * 62 轮：本地模型管理页（设置 → 本地模型，嵌入设置弹窗的 verticalScroll Column 内渲染）。
+ * 上：当前状态卡（引擎状态圆点 + 已加载模型 + 加载/卸载）+ 分流开关；
+ * 中：导入区（SAF 由 ChatScreen 持有 launcher）+ 导入进度 + 模型列表（选中/加载/删除）；
+ * 下：上下文长度 + 设备状态卡 + Agent 降级说明。
+ * 注意：宿主已有 verticalScroll，内部一律 Column + forEach（滚动容器内禁用 LazyColumn）。
+ */
+@Composable
+fun LocalModelPage(
+    supported: Boolean,
+    models: List<LocalModelInfo>,
+    enabled: Boolean,
+    selectedModelId: String,
+    contextSize: Int,
+    engineState: LocalEngineState?,
+    loadedModelId: String?,
+    importState: ChatViewModel.LocalImportState?,
+    deviceStatus: ChatViewModel.LocalDeviceStatus?,
+    onImportModel: () -> Unit,
+    onCancelImport: () -> Unit,
+    onSetEnabled: (Boolean) -> Unit,
+    onSelectModel: (String) -> Unit,
+    onSetContextSize: (Int) -> Unit,
+    onLoadModel: () -> Unit,
+    onUnloadModel: () -> Unit,
+    onDeleteModel: (String) -> Unit,
+    onClearImportDone: () -> Unit,
+) {
+    val s = LocalAppStrings.current
+    var deletingModel by remember { mutableStateOf<LocalModelInfo?>(null) }
+
+    // 导入成功提示：2.5s 后自动复位（VM 状态）
+    val importDone = importState as? ChatViewModel.LocalImportState.Done
+    androidx.compose.runtime.LaunchedEffect(importDone) {
+        if (importDone != null) {
+            kotlinx.coroutines.delay(2500)
+            onClearImportDone()
+        }
+    }
+    if (importDone != null) {
+        Text(
+            text = s.localImportDone(importDone.displayName),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(bottom = 6.dp),
+        )
+    }
+
+    // ===== 引擎状态卡 =====
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            val dotColor = when (engineState) {
+                is LocalEngineState.Ready -> MaterialTheme.colorScheme.primary
+                is LocalEngineState.Generating -> MaterialTheme.colorScheme.primary
+                is LocalEngineState.Loading -> MaterialTheme.colorScheme.tertiary
+                is LocalEngineState.Error -> MaterialTheme.colorScheme.error
+                else -> MaterialTheme.colorScheme.outline
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    modifier = Modifier.size(8.dp),
+                    shape = CircleShape,
+                    color = dotColor,
+                ) {}
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = engineStateLabel(engineState, s),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f, fill = false),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.width(8.dp))
+                val isGenerating = engineState is LocalEngineState.Generating
+                val isLoading = engineState is LocalEngineState.Loading
+                TextButton(
+                    enabled = loadedModelId != null && !isGenerating && !isLoading,
+                    onClick = onUnloadModel,
+                ) { Text(s.localModelUnload) }
+                Button(
+                    enabled = supported && models.isNotEmpty() && !isGenerating && !isLoading,
+                    onClick = onLoadModel,
+                ) { Text(s.localModelLoad) }
+            }
+            val loadedName = models.firstOrNull { it.id == loadedModelId }?.displayName
+            if (loadedName != null) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = loadedName,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (engineState is LocalEngineState.Error) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = engineState.message,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = s.localLlmEnableSwitch,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                HapticSwitch(
+                    checked = enabled,
+                    enabled = supported && selectedModelId.isNotBlank(),
+                    onCheckedChange = onSetEnabled,
+                )
+            }
+            Text(
+                text = s.localLlmEnableHint,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+
+    Spacer(Modifier.height(10.dp))
+
+    // ===== 导入区 =====
+    val importing = importState is ChatViewModel.LocalImportState.Copying
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Text(
+                text = s.localImportButton,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = s.localImportHint,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            if (importing) {
+                val copying = importState as ChatViewModel.LocalImportState.Copying
+                LinearProgressIndicator(
+                    progress = {
+                        if (copying.totalBytes > 0) {
+                            (copying.copiedBytes.toFloat() / copying.totalBytes).coerceIn(0f, 1f)
+                        } else 0.15f
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = s.localImporting + " " +
+                            formatBytes(copying.copiedBytes) +
+                            if (copying.totalBytes > 0) " / " + formatBytes(copying.totalBytes) else "",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = onCancelImport) { Text(s.localCancelImport) }
+                }
+            } else {
+                Button(
+                    enabled = supported && !importing,
+                    onClick = onImportModel,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(s.localImportButton) }
+            }
+        }
+    }
+
+    Spacer(Modifier.height(10.dp))
+
+    // ===== 模型列表 =====
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Text(
+                text = s.localModelListTitle,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(6.dp))
+            if (models.isEmpty()) {
+                Text(
+                    text = s.localNoModels,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                models.forEach { model ->
+                    val isSelected = model.id == selectedModelId
+                    val fileMissing = deviceStatus?.missingFileIds?.contains(model.id) == true
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelectModel(model.id) }
+                            .padding(vertical = 6.dp),
+                    ) {
+                        RadioButton(selected = isSelected, onClick = { onSelectModel(model.id) })
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = model.displayName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                if (isSelected) {
+                                    Spacer(Modifier.width(6.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+                                    ) {
+                                        Text(
+                                            text = s.localModelCurrent,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = listOfNotNull(
+                                    s.localMetaArch + " " + model.architecture,
+                                    s.localMetaQuant + " " + model.quantization,
+                                    model.parameterSize.takeIf { it.isNotBlank() },
+                                    s.localMetaCtx + " " + (model.contextLength.takeIf { it > 0 }?.toString() ?: "?"),
+                                    s.localMetaSize + " " + formatBytes(model.sizeBytes),
+                                ).joinToString(" · "),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = s.localMetaImportedAt + " " +
+                                        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+                                            .format(Date(model.importedAt)),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = s.localMetaTemplate + " " +
+                                        if (model.hasChatTemplate) s.localChatTemplateBuiltin
+                                        else s.localChatTemplateNone,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (fileMissing) {
+                                    Text(
+                                        text = s.localModelFileMissing,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                        }
+                        TextButton(onClick = { deletingModel = model }) {
+                            Text(
+                                text = s.localModelDelete,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Spacer(Modifier.height(10.dp))
+
+    // ===== 上下文长度 =====
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Text(
+                text = s.localCtxSizeTitle,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val options = listOf(0, 2048, 4096, 8192)
+                options.forEach { opt ->
+                    val label = if (opt == 0) s.localCtxAuto else opt.toString()
+                    val selected = contextSize == opt
+                    OutlinedButton(
+                        onClick = { onSetContextSize(opt) },
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (selected) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                            } else Color.Transparent,
+                        ),
+                    ) { Text(label) }
+                }
+            }
+        }
+    }
+
+    Spacer(Modifier.height(10.dp))
+
+    // ===== 设备状态 =====
+    if (deviceStatus != null) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(14.dp)) {
+                Text(
+                    text = s.localDeviceInfoTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = listOf(
+                        "CPU " + deviceStatus.cpuAbi.ifBlank { "?" },
+                        "RAM " + formatBytes(deviceStatus.availableRamBytes) + " / " +
+                            formatBytes(deviceStatus.totalRamBytes),
+                        "SD " + formatBytes(deviceStatus.freeStorageBytes),
+                    ).joinToString(" · "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                models.firstOrNull { it.id == selectedModelId }?.let { selected ->
+                    Text(
+                        text = s.localEstRam(formatBytes(selected.sizeBytes * 5 / 4)),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+    }
+
+    // ===== Agent 降级说明 =====
+    Text(
+        text = s.localAgentNote,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 4.dp),
+    )
+
+    // 删除二次确认
+    deletingModel?.let { model ->
+        GlassAlertDialog(
+            onDismissRequest = { deletingModel = null },
+            title = { Text(s.localModelDelete) },
+            text = { Text(s.localDeleteConfirm(model.displayName)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDeleteModel(model.id)
+                    deletingModel = null
+                }) { Text(s.delete, color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingModel = null }) { Text(s.cancel) }
+            },
+        )
+    }
+}
+
+/** 引擎状态 → 展示文案。 */
+private fun engineStateLabel(state: LocalEngineState?, s: com.bamboomosaic.llmchat.feature.chat.i18n.AppStrings): String =
+    when (state) {
+        is LocalEngineState.Ready -> s.localEngineStateReady
+        is LocalEngineState.Generating -> s.localEngineStateGenerating
+        is LocalEngineState.Loading -> s.localEngineStateLoading
+        is LocalEngineState.Error -> s.localEngineStateError
+        else -> s.localEngineStateIdle
+    }
+
+/** 字节 → 人类可读（KB/MB/GB，一位小数）。 */
+internal fun formatBytes(bytes: Long): String {
+    if (bytes <= 0) return "0 MB"
+    val kb = bytes / 1024.0
+    val mb = kb / 1024.0
+    val gb = mb / 1024.0
+    return when {
+        gb >= 1.0 -> String.format(Locale.US, "%.2f GB", gb)
+        mb >= 1.0 -> String.format(Locale.US, "%.1f MB", mb)
+        else -> String.format(Locale.US, "%.1f KB", kb)
+    }
+}

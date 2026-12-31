@@ -1,0 +1,236 @@
+package com.bamboomosaic.llmchat.core.localllm
+
+import android.app.ActivityManager
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.os.StatFs
+import android.provider.OpenableColumns
+import com.bamboomosaic.llmchat.core.domain.LocalModelInfo
+import com.bamboomosaic.llmchat.core.domain.LocalLlmErrorKind
+import com.bamboomosaic.llmchat.core.domain.LocalLlmException
+import com.bamboomosaic.llmchat.core.domain.SettingsRepository
+import com.bamboomosaic.llmchat.core.localllm.arm.gguf.GgufMetadataReader
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * 62 轮：本地模型文件仓库——SAF 导入（复制到应用私有目录）、注册表读写、删除、
+ * 设备能力检测（内存/存储/架构）。文件为用户数据：只写在 filesDir/localmodels/，
+ * 只删自己创建的文件，绝不触碰其他目录。
+ */
+@Singleton
+class LocalModelStore @Inject constructor(
+    @ApplicationContext private val appContext: Context,
+    private val settingsRepository: SettingsRepository,
+) {
+    private val ggufReader: GgufMetadataReader = GgufMetadataReader.create()
+
+    /** 模型目录（应用私有；卸载应用即随之清除，属规格允许的明确处理）。 */
+    fun modelsDir(): File = File(appContext.filesDir, LocalLlmConstants.MODEL_DIR_NAME)
+
+    /** 存储剩余空间（模型目录所在分区）。 */
+    fun freeStorageBytes(): Long = runCatching {
+        StatFs(modelsDir().apply { mkdirs() }.absolutePath).availableBytes
+    }.getOrDefault(0L)
+
+    /** 可用内存（ActivityManager 口径）。 */
+    fun availableRamBytes(): Long = runCatching {
+        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val info = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        info.availMem
+    }.getOrDefault(0L)
+
+    /** 总内存。 */
+    fun totalRamBytes(): Long = runCatching {
+        val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val info = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        info.totalMem
+    }.getOrDefault(0L)
+
+    /** CPU 架构（首选项）。 */
+    fun cpuAbi(): String = Build.SUPPORTED_ABIS?.firstOrNull().orEmpty()
+
+    /** 内存占用估算（字节）：文件大小 × 1.25（含激活/KV 余量）。仅用于不足拦截。 */
+    fun estimateRamBytes(model: LocalModelInfo): Long =
+        (model.sizeBytes * LocalLlmConstants.RAM_ESTIMATE_FACTOR).toLong()
+
+    /** 模型文件是否真实存在（注册表状态即时核对，UI 红字提示用）。 */
+    fun fileExists(model: LocalModelInfo): Boolean =
+        File(modelsDir(), model.fileName).let { it.exists() && it.length() == model.sizeBytes }
+
+    /**
+     * SAF 导入：复制 → 校验 GGUF → 读元数据 → 注册。可取消（ensureActive）。
+     * @param onProgress (已复制字节, 总字节；总未知时为 -1)
+     * @throws LocalLlmException 非扩展名/非 GGUF/空间不足/复制失败
+     */
+    suspend fun importModel(uri: Uri, onProgress: (Long, Long) -> Unit = { _, _ -> }): LocalModelInfo =
+        withContext(Dispatchers.IO) {
+            val resolver = appContext.contentResolver
+
+            // 1. 展示名 + 大小探测（SIZE 可能不可用）
+            var displayName = "model"
+            var declaredSize = -1L
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        displayName = cursor.getString(0) ?: displayName
+                        if (!cursor.isNull(1)) declaredSize = cursor.getLong(1)
+                    }
+                }
+            displayName = displayName.substringAfterLast('/')
+            if (!displayName.endsWith(LocalLlmConstants.GGUF_EXTENSION, ignoreCase = true)) {
+                throw LocalLlmException(
+                    LocalLlmErrorKind.UNSUPPORTED_ARCH,
+                    "Not a .gguf file: $displayName",
+                )
+            }
+
+            modelsDir().mkdirs()
+            val id = UUID.randomUUID().toString()
+            val target = File(modelsDir(), "$id${LocalLlmConstants.GGUF_EXTENSION}")
+
+            // 2. 空间预检（SIZE 可用且 > 剩余空间 ×0.98 时直接拒绝）
+            if (declaredSize > 0) {
+                val free = freeStorageBytes()
+                if (free > 0 && declaredSize > free * 98 / 100) {
+                    throw LocalLlmException(
+                        LocalLlmErrorKind.OUT_OF_MEMORY,
+                        "Insufficient storage: need $declaredSize bytes, free $free bytes",
+                    )
+                }
+            }
+
+            // 3. 流式复制（64KB 缓冲；每 8MB 上报一次进度，避免高频回调卡 UI）
+            try {
+                resolver.openInputStream(uri)?.use { input ->
+                    target.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var copied = 0L
+                        var lastReport = 0L
+                        while (true) {
+                            ensureActive()
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                            copied += read
+                            if (copied - lastReport >= 8L * 1024 * 1024) {
+                                lastReport = copied
+                                onProgress(copied, declaredSize)
+                            }
+                        }
+                        onProgress(copied, if (declaredSize > 0) declaredSize else copied)
+                    }
+                } ?: throw LocalLlmException(
+                    LocalLlmErrorKind.MODEL_FILE_MISSING,
+                    "Cannot open source stream (provider unavailable)",
+                )
+            } catch (e: LocalLlmException) {
+                target.delete()
+                throw e
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                target.delete()
+                throw e
+            } catch (e: Exception) {
+                target.delete()
+                throw LocalLlmException(
+                    LocalLlmErrorKind.MODEL_FILE_MISSING,
+                    "Copy failed: ${e.message ?: e.javaClass.simpleName}",
+                )
+            }
+
+            // 4. 校验 + 元数据（从本地文件读，随机访问快；失败即删文件回滚）
+            val info = runCatching {
+                target.inputStream().use { input ->
+                    ggufReader.readStructuredMetadata(input)
+                }
+            }.getOrElse {
+                target.delete()
+                throw LocalLlmException(
+                    LocalLlmErrorKind.UNSUPPORTED_ARCH,
+                    "Invalid GGUF (magic/metadata unreadable): ${it.message ?: it.javaClass.simpleName}",
+                )
+            }
+            val sizeBytes = target.length()
+            if (sizeBytes == 0L) {
+                target.delete()
+                throw LocalLlmException(LocalLlmErrorKind.UNSUPPORTED_ARCH, "Copied file is empty")
+            }
+
+            // 5. 注册（id/文件名/展示名 + GGUF 元数据映射）
+            val arch = info.architecture
+            val model = LocalModelInfo(
+                id = id,
+                displayName = displayName.removeSuffix(LocalLlmConstants.GGUF_EXTENSION),
+                fileName = target.name,
+                sizeBytes = sizeBytes,
+                architecture = arch?.architecture ?: "unknown",
+                quantization = arch?.fileType?.let { quantLabel(it) } ?: "unknown",
+                parameterSize = info.basic?.sizeLabel ?: "",
+                contextLength = info.dimensions?.contextLength ?: 0,
+                hasChatTemplate = info.tokenizer?.chatTemplate?.isNotBlank() == true,
+                chatTemplatePreview = info.tokenizer?.chatTemplate?.take(96) ?: "",
+                importedAt = System.currentTimeMillis(),
+                modelDesc = buildString {
+                    append(arch?.architecture ?: "unknown")
+                    info.basic?.sizeLabel?.takeIf { it.isNotBlank() }?.let { append(' ').append(it) }
+                    arch?.fileType?.let { append(' ').append(quantLabel(it)) }
+                },
+            )
+            val registry = settingsRepository.observeLocalModels().first()
+            settingsRepository.setLocalModels(registry + model)
+            // 首个导入的模型自动设为当前（后续导入不抢当前选择）
+            if (settingsRepository.observeSettings().first().localLlmModelId.isBlank()) {
+                settingsRepository.setLocalLlmModelId(model.id)
+            }
+            model
+        }
+
+    /** 删除模型（文件 + 注册表条目；若删除的是当前选中模型，清空选择）。 */
+    suspend fun deleteModel(id: String) = withContext(Dispatchers.IO) {
+        val registry = settingsRepository.observeLocalModels().first()
+        val target = registry.firstOrNull { it.id == id } ?: return@withContext
+        runCatching { File(modelsDir(), target.fileName).delete() }
+        settingsRepository.setLocalModels(registry.filter { it.id != id })
+        if (settingsRepository.observeSettings().first().localLlmModelId == id) {
+            settingsRepository.setLocalLlmModelId("")
+            settingsRepository.setLocalLlmEnabled(false)
+        }
+    }
+
+    /** 重新导入 = 删除旧条目后由上层再次发起导入（提示语引导用户重新选择文件）。 */
+    suspend fun removeRegistryEntry(id: String) {
+        settingsRepository.setLocalModels(
+            settingsRepository.observeLocalModels().first().filter { it.id != id },
+        )
+    }
+
+    /** general.file_type 数值 → 量化标签（对齐 llama.cpp constants.py 常用档位）。 */
+    private fun quantLabel(fileType: Int): String = when (fileType) {
+        0 -> "F32"
+        1 -> "F16"
+        2 -> "Q4_0"
+        3 -> "Q4_1"
+        7 -> "Q8_0"
+        8 -> "Q5_0"
+        9 -> "Q5_1"
+        10 -> "Q2_K"
+        12 -> "Q3_K_M"
+        14 -> "Q4_K_S"
+        15 -> "Q4_K_M"
+        17 -> "Q5_K_M"
+        18 -> "Q6_K"
+        30 -> "IQ4_XS"
+        32 -> "BF16"
+        else -> "type$fileType"
+    }
+}

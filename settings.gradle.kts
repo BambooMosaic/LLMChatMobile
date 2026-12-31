@@ -29,6 +29,9 @@ include(":core:network")
 // 37 轮（Agent 试点）：独立 Android 库模块——引擎/工具注册表/内置工具全部隔离在此，
 // 桌面端复合构建不引用（Agent 本轮仅移动端），不影响现有模块构建
 include(":core:agent")
+// 62 轮（本地 LLM）：llama.cpp JNI 引擎 + GGUF 模型仓库——独立 Android 库模块（NDK/CMake），
+// 桌面端复合构建不引用；上游源码快照见 extern/llama.cpp/PINNED.md
+include(":core:localllm")
 include(":feature:chat")
 
 // 23 轮：桌面端子项目占位（见 LLMChatDesktop/README.md）。

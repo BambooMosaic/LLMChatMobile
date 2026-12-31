@@ -1,0 +1,95 @@
+package com.bamboomosaic.llmchat.core.localllm.nativebridge
+
+/**
+ * 62 轮：llama.cpp JNI 薄门面（core/localllm 专用）。
+ *
+ * C++ 侧为 [ai_chat.cpp]（源自 llama.cpp v1.3.0 官方 examples/llama.android/lib，
+ * JNI 符号前缀按本类全限定名适配）。上游 10 个函数语义不变；62 轮新增扩展函数
+ * （全量对话渲染 / 上下文参数化 / 采样参数 / usage / 思考标签）见文件尾部。
+ *
+ * 线程约定：所有方法都必须在单线程派发器（Llama llamaDispatcher）上调用——
+ * C++ 层静态资源无锁保护。System.loadLibrary 只发生一次（[getInstance]）。
+ */
+class LlamaNative private constructor(nativeLibDir: String) {
+
+    companion object {
+        @Volatile
+        private var instance: LlamaNative? = null
+
+        /**
+         * 创建或获取单例；首次调用执行 System.loadLibrary + native init（加载 GGML 后端）。
+         * @throws UnsatisfiedLinkError so 缺失或 ABI 不匹配（调用方应先做 isSupported 检查）
+         */
+        fun getInstance(nativeLibDir: String): LlamaNative =
+            instance ?: synchronized(this) {
+                instance ?: LlamaNative(nativeLibDir).also { instance = it }
+            }
+    }
+
+    // ===== 上游 JNI（ai_chat.cpp 同名函数，符号前缀按本类适配）=====
+
+    private external fun init(nativeLibDir: String)
+    private external fun load(modelPath: String): Int
+    private external fun prepare(): Int
+    private external fun systemInfo(): String
+    private external fun processSystemPrompt(systemPrompt: String): Int
+    private external fun processUserPrompt(userPrompt: String, predictLength: Int): Int
+    private external fun generateNextToken(): String?
+    private external fun unload()
+    private external fun shutdown()
+
+    init {
+        System.loadLibrary("llmchat-native")
+        init(nativeLibDir)
+    }
+
+    /** 暴露给模块内部（LocalLlmServiceImpl 单线程派发器上调用）。 */
+    internal fun nativeLoad(path: String): Int = load(path)
+    internal fun nativePrepare(): Int = prepare()
+    internal fun nativeSystemInfo(): String = systemInfo()
+    internal fun nativeGenerateNextToken(): String? = generateNextToken()
+    internal fun nativeUnload() = unload()
+    internal fun nativeShutdown() = shutdown()
+
+    // ===== 62 轮扩展（ai_chat.cpp 尾部新增函数）=====
+
+    /** 设置请求上下文长度（0 = 自动）；load() 时按 n_ctx_train 收敛生效。 */
+    external fun setRequestedContextSize(nCtx: Int)
+
+    /** 设置本轮采样参数（top_p <= 0 表示不设置）。 */
+    external fun setSamplingParams(temp: Float, topP: Float)
+
+    /** 模型训练上下文长度（未加载返回 0）。 */
+    external fun nCtxTrain(): Int
+
+    /** 实际生效上下文长度（load 收敛后的值）。 */
+    external fun effectiveContextSize(): Int
+
+    /** 上一轮全量对话渲染后的真实 prompt token 数（usage 统计数据源）。 */
+    external fun lastPromptTokens(): Int
+
+    /** 模型描述（llama_model_desc，如 "qwen3 0.6B Q8_0"；未加载返回空串）。 */
+    external fun modelDesc(): String
+
+    /**
+     * 全量对话渲染 + 预填充。
+     * @param systemPrompt 系统提示词（可空串 = 无 system）
+     * @param roles 历史消息角色（user/assistant，与 contents 一一对应；不含 system）
+     * @param contents 历史消息内容
+     * @param nPredict 本轮最大生成 token 数（<=0 取 1024；内部与剩余上下文取小）
+     * @return 0 成功 / 1 无模型或消息为空 / 2 超上下文 / 3 decode 或采样器失败
+     */
+    external fun processFullConversation(
+        systemPrompt: String?,
+        roles: Array<String>,
+        contents: Array<String>,
+        nPredict: Int,
+    ): Int
+
+    /** 本轮 jinja 模板识别出的思考起始/结束标签（如 "<think>"/"</think>"；空串 = 无）。 */
+    fun thinkTags(): Pair<String, String> =
+        nativeThinkStartTag() to nativeThinkEndTag()
+
+    private external fun nativeThinkStartTag(): String
+    private external fun nativeThinkEndTag(): String
+}

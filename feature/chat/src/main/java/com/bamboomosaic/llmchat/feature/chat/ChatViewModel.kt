@@ -242,6 +242,9 @@ class ChatViewModel @Inject constructor(
     private val agentScheduleManager: AgentScheduleManager,
     // 58 轮：有头浏览器控制器（应用级单例；agent browser_read 桥 + 附件试运行载体）
     private val headedBrowserController: HeadedBrowserController,
+    // 62 轮：本地 LLM 引擎（Lazy 注入——ABI 不支持时永不初始化 native 库）+ 模型仓库
+    private val localLlmEngine: dagger.Lazy<com.bamboomosaic.llmchat.core.domain.LocalLlmEngine>,
+    private val localModelStore: com.bamboomosaic.llmchat.core.localllm.LocalModelStore,
 ) : ViewModel() {
 
     /** 新建对话的初始标题（发送首条消息后被占位标题逻辑替换）。 */
@@ -1575,6 +1578,12 @@ class ChatViewModel @Inject constructor(
                 _error.value = ApiError(ApiError.Kind.UNKNOWN, agentTierDisabledHint(currentSettings))
                 return false
             }
+            // 62 轮：本地模型不支持工具调用/Agent 多步循环——开始任务前明确拒绝（规格 §五.5），
+            // 绝不静默把本地普通回答误判为 Agent 执行结果
+            if (isLocalEngineActive()) {
+                _error.value = ApiError(ApiError.Kind.UNKNOWN, agentLocalModelHint(currentSettings))
+                return false
+            }
             if (conversationId in launchingAgentIds || agentCoordinator.isRunning(conversationId)) {
                 return false
             }
@@ -1685,6 +1694,11 @@ class ChatViewModel @Inject constructor(
             }
             if (currentSettings.tokenSavingLevel >= 1) {
                 _error.value = ApiError(ApiError.Kind.UNKNOWN, agentTierDisabledHint(currentSettings))
+                return
+            }
+            // 62 轮：重生成同发送口径——本地模型下 Agent 分支拒绝
+            if (isLocalEngineActive()) {
+                _error.value = ApiError(ApiError.Kind.UNKNOWN, agentLocalModelHint(currentSettings))
                 return
             }
             if (conversationId in launchingAgentIds || agentCoordinator.isRunning(conversationId)) {
@@ -2165,6 +2179,10 @@ class ChatViewModel @Inject constructor(
     private fun agentTierDisabledHint(settings: AppSettings): String =
         com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.language).agentTierDisabledHint
 
+    /** 62 轮：Agent 模式 + 本地模型生效时的降级拒绝提示（本地不支持工具调用）。 */
+    private fun agentLocalModelHint(settings: AppSettings): String =
+        com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.language).agentLocalModelHint
+
     private fun agentUnsupportedHint(settings: AppSettings): String =
         com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.language).agentUnsupportedHint
 
@@ -2436,6 +2454,12 @@ class ChatViewModel @Inject constructor(
                 while (true) {
                     attempt++
                     val err = streamError
+                    // 62 轮：本地引擎异常不重试（OOM/架构不支持/上下文溢出重试只会再失败一次），
+                    // 直接用三语分类文案透出
+                    if (err is com.bamboomosaic.llmchat.core.domain.LocalLlmException) {
+                        _error.value = ApiError(ApiError.Kind.UNKNOWN, localLlmErrorHint(err, currentSettings))
+                        break
+                    }
                     val apiErr = ApiError.from(err?.message)
                     val retryable = err is java.io.IOException ||
                         apiErr.kind == ApiError.Kind.RATE_LIMIT ||
@@ -3231,6 +3255,194 @@ class ChatViewModel @Inject constructor(
     /** 60 轮：按钮点击震动反馈开关（偏好设置页）。 */
     fun setHapticFeedbackEnabled(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setHapticFeedbackEnabled(enabled) }
+    }
+
+    // ===== 62 轮：本地 LLM =====
+
+    /** 本地引擎是否已生效（开关开 + 已选模型 + 已加载）——Agent 门禁与状态徽标共用。 */
+    fun isLocalEngineActive(): Boolean = runCatching {
+        settings.value.localLlmEnabled &&
+            settings.value.localLlmModelId == localLlmEngine.get().loadedModelId.value &&
+            localLlmEngine.get().loadedModelId.value != null
+    }.getOrDefault(false)
+
+    /** 本地模型注册表（导入记录；文件状态由 UI 层即时核对）。 */
+    val localModels: StateFlow<List<com.bamboomosaic.llmchat.core.domain.LocalModelInfo>> =
+        settingsRepository.observeLocalModels()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** 设备是否支持本地引擎（ABI 预判；不支持时设置页隐藏本地入口）。 */
+    val localEngineSupported: Boolean = runCatching { localLlmEngine.get().isSupported() }.getOrDefault(false)
+
+    /** 本地引擎状态流（加载中/就绪/生成中/错误）。 */
+    val localEngineState: StateFlow<com.bamboomosaic.llmchat.core.domain.LocalEngineState> =
+        localLlmEngine.get().state
+
+    /** 本地引擎已加载模型 id。 */
+    val localLoadedModelId: StateFlow<String?> = localLlmEngine.get().loadedModelId
+
+    /** 本地引擎已加载模型信息。 */
+    val localLoadedModel: StateFlow<com.bamboomosaic.llmchat.core.domain.LocalModelInfo?> =
+        localLlmEngine.get().loadedModel
+
+    /** 本地分流开关（StateFlow 化，设置页 Switch 用）。 */
+    val localLlmEnabled: StateFlow<Boolean> = settings
+        .map { it.localLlmEnabled }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    /** 当前选中的本地模型 id（StateFlow 化）。 */
+    val localLlmModelId: StateFlow<String> = settings
+        .map { it.localLlmModelId }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
+
+    /** 请求上下文长度（0 = 自动）。 */
+    val localLlmContextSize: StateFlow<Int> = settings
+        .map { it.localLlmContextSize }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    /** 本地模型导入进行态（null = 空闲）。 */
+    sealed interface LocalImportState {
+        data class Copying(val copiedBytes: Long, val totalBytes: Long) : LocalImportState
+        data class Done(val displayName: String) : LocalImportState
+    }
+
+    private val _localImportState = MutableStateFlow<LocalImportState?>(null)
+    val localImportState: StateFlow<LocalImportState?> = _localImportState.asStateFlow()
+
+    private var localImportJob: kotlinx.coroutines.Job? = null
+
+    /** SAF 导入本地模型（复制→校验→注册；取消/失败自动清理半成品文件）。 */
+    fun importLocalModel(uri: android.net.Uri) {
+        if (localImportJob?.isActive == true) return
+        localImportJob = viewModelScope.launch {
+            _localImportState.value = LocalImportState.Copying(0, -1)
+            try {
+                val model = localModelStore.importModel(uri) { copied, total ->
+                    _localImportState.value = LocalImportState.Copying(copied, total)
+                }
+                _localImportState.value = LocalImportState.Done(model.displayName)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _localImportState.value = null
+                throw e
+            } catch (e: com.bamboomosaic.llmchat.core.domain.LocalLlmException) {
+                _localImportState.value = null
+                _error.value = ApiError(ApiError.Kind.UNKNOWN, localLlmErrorHint(e, settings.value))
+            } catch (e: Exception) {
+                _localImportState.value = null
+                _error.value = ApiError(
+                    ApiError.Kind.UNKNOWN,
+                    when (settings.value.language) {
+                        AppLanguage.TRADITIONAL_CHINESE -> "本地模型導入失敗：${e.message?.take(120)}"
+                        AppLanguage.ENGLISH -> "Local model import failed: ${e.message?.take(120)}"
+                        else -> "本地模型导入失败：${e.message?.take(120)}"
+                    },
+                )
+            }
+        }
+    }
+
+    /** 取消进行中的导入（已复制半文件由 LocalModelStore 回滚删除）。 */
+    fun cancelLocalImport() {
+        localImportJob?.cancel()
+        localImportJob = null
+        _localImportState.value = null
+    }
+
+    /** 导入完成态消费（UI 展示成功提示后调用复位）。 */
+    fun clearLocalImportDone() {
+        if (_localImportState.value is LocalImportState.Done) _localImportState.value = null
+    }
+
+    fun setLocalLlmEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setLocalLlmEnabled(enabled) }
+    }
+
+    fun selectLocalModel(id: String) {
+        viewModelScope.launch { settingsRepository.setLocalLlmModelId(id) }
+    }
+
+    fun setLocalLlmContextSize(value: Int) {
+        viewModelScope.launch { settingsRepository.setLocalLlmContextSize(value) }
+    }
+
+    /** 加载当前选中的本地模型（幂等；失败透出三语横幅）。 */
+    fun loadLocalModel() {
+        viewModelScope.launch {
+            val model = localModels.value.firstOrNull {
+                it.id == settings.value.localLlmModelId
+            } ?: localModels.value.firstOrNull() ?: return@launch
+            runCatching { localLlmEngine.get().load(model, localLlmContextSize.value) }
+                .onFailure { e ->
+                    _error.value = ApiError(
+                        ApiError.Kind.UNKNOWN,
+                        if (e is com.bamboomosaic.llmchat.core.domain.LocalLlmException) {
+                            localLlmErrorHint(e, settings.value)
+                        } else {
+                            e.message?.take(120) ?: e.javaClass.simpleName
+                        },
+                    )
+                }
+        }
+    }
+
+    /** 卸载本地模型（生成中先请求取消）。 */
+    fun unloadLocalModel() {
+        viewModelScope.launch { runCatching { localLlmEngine.get().unload() } }
+    }
+
+    /** 删除本地模型（文件 + 注册表；是当前选中时清空选择并关分流）。 */
+    fun deleteLocalModel(id: String) {
+        viewModelScope.launch {
+            runCatching { localModelStore.deleteModel(id) }
+                .onFailure { e ->
+                    _error.value = ApiError(
+                        ApiError.Kind.UNKNOWN,
+                        e.message?.take(120) ?: e.javaClass.simpleName,
+                    )
+                }
+        }
+    }
+
+    /** 62 轮：设备能力快照（模型管理页「设备状态」卡数据源）。 */
+    data class LocalDeviceStatus(
+        val totalRamBytes: Long = 0,
+        val availableRamBytes: Long = 0,
+        val freeStorageBytes: Long = 0,
+        val cpuAbi: String = "",
+        /** 注册表里文件已丢失的模型 id（UI 红字提示）。 */
+        val missingFileIds: List<String> = emptyList(),
+    )
+
+    /** 构建设备状态快照（ChatScreen 对 localModels remember 调用，避免每帧读 StatFs）。 */
+    fun localDeviceStatusSnapshot(models: List<com.bamboomosaic.llmchat.core.domain.LocalModelInfo>): LocalDeviceStatus =
+        runCatching {
+            LocalDeviceStatus(
+                totalRamBytes = localModelStore.totalRamBytes(),
+                availableRamBytes = localModelStore.availableRamBytes(),
+                freeStorageBytes = localModelStore.freeStorageBytes(),
+                cpuAbi = localModelStore.cpuAbi(),
+                missingFileIds = models.filter { !localModelStore.fileExists(it) }.map { it.id },
+            )
+        }.getOrDefault(LocalDeviceStatus())
+
+    /** 62 轮：本地引擎异常 → 三语分类文案（横幅/导入失败共用）。 */
+    private fun localLlmErrorHint(
+        e: com.bamboomosaic.llmchat.core.domain.LocalLlmException,
+        settings: AppSettings,
+    ): String {
+        val s = com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.language)
+        val detail = e.message?.take(100)
+        return when (e.kind) {
+            com.bamboomosaic.llmchat.core.domain.LocalLlmErrorKind.LOAD_FAILED ->
+                s.localErrLoadFailed + (detail?.let { "：$it" } ?: "")
+            com.bamboomosaic.llmchat.core.domain.LocalLlmErrorKind.UNSUPPORTED_ARCH ->
+                s.localErrUnsupportedArch + (detail?.let { "：$it" } ?: "")
+            com.bamboomosaic.llmchat.core.domain.LocalLlmErrorKind.CONTEXT_OVERFLOW -> s.localErrContextOverflow
+            com.bamboomosaic.llmchat.core.domain.LocalLlmErrorKind.OUT_OF_MEMORY -> s.localErrOutOfMemory
+            com.bamboomosaic.llmchat.core.domain.LocalLlmErrorKind.MODEL_FILE_MISSING -> s.localErrFileMissing
+            com.bamboomosaic.llmchat.core.domain.LocalLlmErrorKind.CANCELLED -> s.localErrCancelled
+            else -> s.localErrUnknown + (detail?.let { "：$it" } ?: "")
+        }
     }
 
     fun setAgentMaxIterations(value: Int) {

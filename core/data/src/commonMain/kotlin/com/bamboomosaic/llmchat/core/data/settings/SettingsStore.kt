@@ -13,6 +13,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import com.bamboomosaic.llmchat.core.data.ApiKeyCrypto
 import com.bamboomosaic.llmchat.core.domain.AppLanguage
 import com.bamboomosaic.llmchat.core.domain.AppSettings
+import com.bamboomosaic.llmchat.core.domain.LocalModelInfo
 import com.bamboomosaic.llmchat.core.domain.SettingsRepository
 import com.bamboomosaic.llmchat.core.domain.SshHostConfig
 import com.bamboomosaic.llmchat.core.domain.ThemeMode
@@ -89,6 +90,11 @@ class SettingsStore(
     private val headedBrowserAutoShowKey = booleanPreferencesKey("headed_browser_auto_show")
     // 60 轮：按钮点击震动反馈（默认开）
     private val hapticFeedbackEnabledKey = booleanPreferencesKey("haptic_feedback_enabled")
+    // 62 轮：本地 LLM——分流开关 / 当前模型 id / 请求上下文 / 模型注册表（JSON，模式同 ssh_hosts_json）
+    private val localLlmEnabledKey = booleanPreferencesKey("local_llm_enabled")
+    private val localLlmModelIdKey = stringPreferencesKey("local_llm_model_id")
+    private val localLlmContextSizeKey = intPreferencesKey("local_llm_context_size")
+    private val localModelsJsonKey = stringPreferencesKey("local_models_json")
     // 37 轮：智能体工作区——全局默认 + 会话级绑定（agent_ws_conv_<id>，不新增数据库迁移）
     private val agentWorkspaceKey = stringPreferencesKey("agent_workspace")
     // 40 轮：智能体工作区存储位置（"private" = 应用私有 / "public" = 设备存储根 /workspace）
@@ -159,6 +165,10 @@ class SettingsStore(
             headedBrowserAutoShow = prefs[headedBrowserAutoShowKey] ?: false,
             // 60 轮：按钮点击震动反馈（默认开）
             hapticFeedbackEnabled = prefs[hapticFeedbackEnabledKey] ?: true,
+            // 62 轮：本地 LLM（默认关 + 未选模型 + 上下文自动）
+            localLlmEnabled = prefs[localLlmEnabledKey] ?: false,
+            localLlmModelId = prefs[localLlmModelIdKey] ?: "",
+            localLlmContextSize = prefs[localLlmContextSizeKey] ?: 0,
         )
     }
 
@@ -366,6 +376,94 @@ class SettingsStore(
     /** 60 轮：按钮点击震动反馈开关（偏好设置页）。 */
     override suspend fun setHapticFeedbackEnabled(enabled: Boolean) {
         dataStore.edit { it[hapticFeedbackEnabledKey] = enabled }
+    }
+
+    // ===== 62 轮：本地 LLM =====
+
+    override suspend fun setLocalLlmEnabled(enabled: Boolean) {
+        dataStore.edit { it[localLlmEnabledKey] = enabled }
+    }
+
+    override suspend fun setLocalLlmModelId(id: String) {
+        dataStore.edit { it[localLlmModelIdKey] = id }
+    }
+
+    /** 上下文长度钳制 256~32768（0 = 自动，原样保留）。 */
+    override suspend fun setLocalLlmContextSize(value: Int) {
+        dataStore.edit {
+            it[localLlmContextSizeKey] = if (value == 0) 0 else value.coerceIn(256, 32768)
+        }
+    }
+
+    /** LocalModelInfo 的 JSON DTO（core/domain 无序列化插件，DTO 收敛在此，模式同 SshHostDto）。 */
+    @Serializable
+    private data class LocalModelDto(
+        val id: String,
+        val displayName: String,
+        val fileName: String,
+        val sizeBytes: Long = 0,
+        val architecture: String = "",
+        val quantization: String = "",
+        val parameterSize: String = "",
+        val contextLength: Int = 0,
+        val hasChatTemplate: Boolean = false,
+        val chatTemplatePreview: String = "",
+        val importedAt: Long = 0,
+        val modelDesc: String = "",
+    )
+
+    private val localModelsJson = Json { ignoreUnknownKeys = true }
+
+    /** 空键或 JSON 损坏 → emptyList()（不抛异常，观察流保持安全）。 */
+    override fun observeLocalModels(): Flow<List<LocalModelInfo>> = dataStore.data.map { prefs ->
+        prefs[localModelsJsonKey]
+            ?.let { stored ->
+                runCatching {
+                    localModelsJson.decodeFromString(ListSerializer(LocalModelDto.serializer()), stored)
+                }.getOrNull()
+            }
+            ?.map {
+                LocalModelInfo(
+                    id = it.id,
+                    displayName = it.displayName,
+                    fileName = it.fileName,
+                    sizeBytes = it.sizeBytes,
+                    architecture = it.architecture,
+                    quantization = it.quantization,
+                    parameterSize = it.parameterSize,
+                    contextLength = it.contextLength,
+                    hasChatTemplate = it.hasChatTemplate,
+                    chatTemplatePreview = it.chatTemplatePreview,
+                    importedAt = it.importedAt,
+                    modelDesc = it.modelDesc,
+                )
+            }
+            ?: emptyList()
+    }
+
+    /** 整表覆写（导入/删除时调用；文件本体不入备份，注册表随备份走）。 */
+    override suspend fun setLocalModels(models: List<LocalModelInfo>) {
+        dataStore.edit { prefs ->
+            prefs[localModelsJsonKey] = localModelsJson.encodeToString(
+                ListSerializer(LocalModelDto.serializer()),
+                models.map {
+                    LocalModelDto(
+                        id = it.id,
+                        displayName = it.displayName,
+                        fileName = it.fileName,
+                        sizeBytes = it.sizeBytes,
+                        architecture = it.architecture,
+                        quantization = it.quantization,
+                        parameterSize = it.parameterSize,
+                        contextLength = it.contextLength,
+                        hasChatTemplate = it.hasChatTemplate,
+                        chatTemplatePreview = it.chatTemplatePreview,
+                        importedAt = it.importedAt,
+                        modelDesc = it.modelDesc,
+                    )
+                },
+            )
+        }
     }
 
     // ===== 37 轮：智能体工作区 =====

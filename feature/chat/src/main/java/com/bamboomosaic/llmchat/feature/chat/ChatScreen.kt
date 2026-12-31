@@ -569,6 +569,10 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     val importBackupLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
     ) { uri -> uri?.let(viewModel::importAllData) }
+    // 62 轮：本地 GGUF 模型导入（SAF OpenDocument；扩展名校验/复制/注册在 LocalModelStore）
+    val importLocalModelLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri -> uri?.let(viewModel::importLocalModel) }
     // 44 轮：Android 13+ 后台 Agent 通知权限轻量请求器（本进程仅请求一次，拒绝不影响前台服务保活）
     val notifPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
@@ -591,6 +595,14 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
 
     // ===== 40 轮：工作区存储位置设置 =====
     val workspaceLocation by viewModel.workspaceLocation.collectAsState()
+
+    // ===== 62 轮：本地 LLM 状态 =====
+    val localModels by viewModel.localModels.collectAsState()
+    val localEngineState by viewModel.localEngineState.collectAsState()
+    val localLoadedModelId by viewModel.localLoadedModelId.collectAsState()
+    val localImportState by viewModel.localImportState.collectAsState()
+    // 设备状态快照随注册表变化重建（StatFs/ActivityManager 读数不能每帧跑）
+    val localDeviceStatus = remember(localModels) { viewModel.localDeviceStatusSnapshot(localModels) }
     // public 档授权状态：从系统授权页返回（ON_RESUME）时刷新，设置弹窗据此显隐「未授权」入口
     var publicStorageGranted by remember { mutableStateOf(viewModel.publicStorageGranted()) }
     val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
@@ -1289,6 +1301,24 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             onTestSshHost = viewModel::testSshHost,
             onOpenTermux = viewModel::openTermux,
             onTestTermux = viewModel::testTermux,
+            // 62 轮：本地模型管理页
+            localEngineSupported = viewModel.localEngineSupported,
+            localModels = localModels,
+            localEngineState = localEngineState,
+            localLoadedModelId = localLoadedModelId,
+            localImportState = localImportState,
+            localDeviceStatus = localDeviceStatus,
+            onImportLocalModel = {
+                importLocalModelLauncher.launch(arrayOf("*/*"))
+            },
+            onCancelLocalImport = viewModel::cancelLocalImport,
+            onSetLocalLlmEnabled = viewModel::setLocalLlmEnabled,
+            onSelectLocalModel = viewModel::selectLocalModel,
+            onSetLocalLlmContextSize = viewModel::setLocalLlmContextSize,
+            onLoadLocalModel = viewModel::loadLocalModel,
+            onUnloadLocalModel = viewModel::unloadLocalModel,
+            onDeleteLocalModel = viewModel::deleteLocalModel,
+            onClearLocalImportDone = viewModel::clearLocalImportDone,
             onDownloadLatest = viewModel::downloadLatestApk,
             onSetColorPreset = viewModel::setColorPreset,
             onSetFollowSystemTheme = viewModel::setFollowSystemTheme,

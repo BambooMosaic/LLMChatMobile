@@ -163,6 +163,13 @@ data class AppSettings(
     val headedBrowserAutoShow: Boolean = false,
     /** 60 轮：按钮点击震动反馈（发送/输入栏工具行/状态栏 chips/附件卡/有头浏览器控件/ask_user 选项），默认开。 */
     val hapticFeedbackEnabled: Boolean = true,
+    // ===== 62 轮：本地 LLM（llama.cpp CPU 推理，导入制 GGUF）=====
+    /** 本地模型分流开关（开 + 已选模型 + 已加载时普通对话走本地引擎，否则照常云端）。 */
+    val localLlmEnabled: Boolean = false,
+    /** 当前选中的本地模型注册 id（空 = 未选）。 */
+    val localLlmModelId: String = "",
+    /** 请求上下文长度（0 = 自动 min(模型训练上下文, 8192)）。 */
+    val localLlmContextSize: Int = 0,
 ) {
     companion object {
         const val DEFAULT_MODEL = "deepseek-flash"
@@ -281,6 +288,24 @@ interface SettingsRepository {
      * 接口层给默认空实现，同 setHeadedBrowserEnabled 口径（兼容 core/agent 测试 Fake）。
      */
     suspend fun setHapticFeedbackEnabled(enabled: Boolean) { /* no-op 默认，见 KDoc */ }
+
+    // ===== 62 轮：本地 LLM（全部 no-op 默认，口径同上——真实现只在 SettingsStore）=====
+
+    /** 本地模型分流开关。 */
+    suspend fun setLocalLlmEnabled(enabled: Boolean) { /* no-op 默认，见 KDoc */ }
+
+    /** 当前选中的本地模型 id（空串 = 未选）。 */
+    suspend fun setLocalLlmModelId(id: String) { /* no-op 默认，见 KDoc */ }
+
+    /** 请求上下文长度（0 = 自动）。 */
+    suspend fun setLocalLlmContextSize(value: Int) { /* no-op 默认，见 KDoc */ }
+
+    /** 本地模型注册表（导入记录；文件状态在 UI 层即时核对）。 */
+    fun observeLocalModels(): kotlinx.coroutines.flow.Flow<List<LocalModelInfo>> =
+        kotlinx.coroutines.flow.flowOf(emptyList())
+
+    /** 覆盖保存本地模型注册表（导入/删除时整表覆写）。 */
+    suspend fun setLocalModels(models: List<LocalModelInfo>) { /* no-op 默认，见 KDoc */ }
 
     // ===== 37 轮：智能体工作区 =====
     /** 全局默认工作区名（空 = 尚未创建，首次使用智能体时自动建「工作区1」）。 */

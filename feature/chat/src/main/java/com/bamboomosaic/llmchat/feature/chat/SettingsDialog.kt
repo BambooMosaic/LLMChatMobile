@@ -73,11 +73,13 @@ import com.bamboomosaic.llmchat.core.domain.Conversation
 import com.bamboomosaic.llmchat.core.domain.Providers
 import com.bamboomosaic.llmchat.feature.chat.i18n.LocalAppStrings
 
-private enum class SettingsPage { HOME, API, PREFERENCES, EXEC_ENV, WORKSPACES, APPEARANCE, LANGUAGE, AGENT, SKILL_MANAGE, MODE_MANAGE, OTHER, TTS, ARCHIVED, TUTORIAL, ABOUT }
+private enum class SettingsPage { HOME, API, PREFERENCES, EXEC_ENV, WORKSPACES, APPEARANCE, LANGUAGE, AGENT, SKILL_MANAGE, MODE_MANAGE, OTHER, TTS, ARCHIVED, TUTORIAL, ABOUT, LOCAL_MODEL }
 
 private fun SettingsPage.parentPage(): SettingsPage = when (this) {
     // 47 轮：工作区管理 / 执行环境改为「智能体设置」子页；48 轮：技能 / 模式管理同级子页
     SettingsPage.EXEC_ENV -> SettingsPage.AGENT
+    // 62 轮：本地模型是 HOME 同级页
+    SettingsPage.LOCAL_MODEL -> SettingsPage.HOME
     SettingsPage.WORKSPACES -> SettingsPage.AGENT
     SettingsPage.SKILL_MANAGE -> SettingsPage.AGENT
     SettingsPage.MODE_MANAGE -> SettingsPage.AGENT
@@ -172,6 +174,25 @@ fun SettingsDialog(
     onTestSshHost: (com.bamboomosaic.llmchat.core.domain.SshHostConfig) -> Unit = {},
     onOpenTermux: () -> Unit = {},
     onTestTermux: () -> Unit = {},
+    // ===== 62 轮：本地模型管理页 =====
+    /** 设备是否支持本地引擎（ABI 预判；不支持时隐藏菜单行）。 */
+    localEngineSupported: Boolean = false,
+    /** 本地模型注册表。 */
+    localModels: List<com.bamboomosaic.llmchat.core.domain.LocalModelInfo> = emptyList(),
+    /** 本地引擎状态（null = 无引擎绑定）。 */
+    localEngineState: com.bamboomosaic.llmchat.core.domain.LocalEngineState? = null,
+    localLoadedModelId: String? = null,
+    localImportState: ChatViewModel.LocalImportState? = null,
+    localDeviceStatus: ChatViewModel.LocalDeviceStatus? = null,
+    onImportLocalModel: () -> Unit = {},
+    onCancelLocalImport: () -> Unit = {},
+    onSetLocalLlmEnabled: (Boolean) -> Unit = {},
+    onSelectLocalModel: (String) -> Unit = {},
+    onSetLocalLlmContextSize: (Int) -> Unit = {},
+    onLoadLocalModel: () -> Unit = {},
+    onUnloadLocalModel: () -> Unit = {},
+    onDeleteLocalModel: (String) -> Unit = {},
+    onClearLocalImportDone: () -> Unit = {},
     onSetCompressSummaryLimit: (Int) -> Unit,
     onSetGlassLevel: (Int) -> Unit,
     onSetTtsEnabled: (Boolean) -> Unit,
@@ -227,6 +248,7 @@ fun SettingsDialog(
         SettingsPage.MODE_MANAGE -> s.agentModeManageTitle
         SettingsPage.PREFERENCES -> s.preferencesSetting
         SettingsPage.EXEC_ENV -> s.execEnvTitle
+        SettingsPage.LOCAL_MODEL -> s.localModelTitle
         SettingsPage.WORKSPACES -> s.workspaceManageTitle
         SettingsPage.OTHER -> s.otherSettings
         SettingsPage.TTS -> s.ttsSection
@@ -244,6 +266,8 @@ fun SettingsDialog(
                 onApi = { go(SettingsPage.API) },
                 onAppearance = { go(SettingsPage.APPEARANCE) },
                 onLanguage = { go(SettingsPage.LANGUAGE) },
+                localModelEntryVisible = localEngineSupported,
+                onLocalModel = { go(SettingsPage.LOCAL_MODEL) },
                 onAgent = { go(SettingsPage.AGENT) },
                 onPreferences = { go(SettingsPage.PREFERENCES) },
                 onOther = { go(SettingsPage.OTHER) },
@@ -323,6 +347,28 @@ fun SettingsDialog(
                 onSaveHost = onSaveSshHost,
                 onDeleteHost = onDeleteSshHost,
                 onTestHost = onTestSshHost,
+            )
+
+            // 62 轮：本地模型管理页
+            SettingsPage.LOCAL_MODEL -> LocalModelPage(
+                supported = localEngineSupported,
+                models = localModels,
+                enabled = settings.localLlmEnabled,
+                selectedModelId = settings.localLlmModelId,
+                contextSize = settings.localLlmContextSize,
+                engineState = localEngineState,
+                loadedModelId = localLoadedModelId,
+                importState = localImportState,
+                deviceStatus = localDeviceStatus,
+                onImportModel = onImportLocalModel,
+                onCancelImport = onCancelLocalImport,
+                onSetEnabled = onSetLocalLlmEnabled,
+                onSelectModel = onSelectLocalModel,
+                onSetContextSize = onSetLocalLlmContextSize,
+                onLoadModel = onLoadLocalModel,
+                onUnloadModel = onUnloadLocalModel,
+                onDeleteModel = onDeleteLocalModel,
+                onClearImportDone = onClearLocalImportDone,
             )
 
                         SettingsPage.APPEARANCE -> AppearancePage(
@@ -548,6 +594,9 @@ fun SettingsDialog(
 @Composable
 private fun HomePage(
     s: com.bamboomosaic.llmchat.feature.chat.i18n.AppStrings,
+    /** 62 轮：本地模型菜单行可见性（ABI 不支持时隐藏入口）。 */
+    localModelEntryVisible: Boolean = true,
+    onLocalModel: () -> Unit = {},
     selected: SettingsPage? = null,
     onApi: () -> Unit,
     onAppearance: () -> Unit,
@@ -563,6 +612,10 @@ private fun HomePage(
     MenuRow(s.apiConfig, onApi, selected == SettingsPage.API)
     MenuRow(s.appearance, onAppearance, selected == SettingsPage.APPEARANCE)
     MenuRow(s.languageSetting, onLanguage, selected == SettingsPage.LANGUAGE)
+    // 62 轮：本地模型（1.2.0 本地 LLM 入口；ABI 不支持时隐藏）
+    if (localModelEntryVisible) {
+        MenuRow(s.localModelTitle, onLocalModel, selected == SettingsPage.LOCAL_MODEL)
+    }
     // 47 轮：智能体设置——语言设置与偏好设置之间
     MenuRow(s.agentSettingsTitle, onAgent, selected == SettingsPage.AGENT)
     MenuRow(s.preferencesSetting, onPreferences, selected == SettingsPage.PREFERENCES)

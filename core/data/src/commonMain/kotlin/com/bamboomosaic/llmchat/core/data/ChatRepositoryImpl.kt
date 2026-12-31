@@ -6,6 +6,9 @@ import com.bamboomosaic.llmchat.core.domain.ApiConfig
 import com.bamboomosaic.llmchat.core.domain.ChatMessage
 import com.bamboomosaic.llmchat.core.domain.ChatRepository
 import com.bamboomosaic.llmchat.core.domain.ConfigRepository
+import com.bamboomosaic.llmchat.core.domain.LocalChatChunk
+import com.bamboomosaic.llmchat.core.domain.LocalChatRequest
+import com.bamboomosaic.llmchat.core.domain.LocalChatRouter
 import com.bamboomosaic.llmchat.core.domain.MessageRole
 import com.bamboomosaic.llmchat.core.network.GlmWebSearchService
 import com.bamboomosaic.llmchat.core.network.OpenAiSseClient
@@ -24,6 +27,8 @@ class ChatRepositoryImpl(
     private val latestReleaseUrlFetcher: suspend () -> String? = { null },
     // 42 轮：GLM web_search 直连客户端（默认实例兜底——桌面手写 DI 无需改动即自动具备 GLM 搜索）
     private val glmWebSearchService: GlmWebSearchService = GlmWebSearchService(),
+    // 62 轮：本地 LLM 分流决策器（null/返回 null = 云端；桌面端手写 DI 不传即恒云端）
+    private val localChatRouter: LocalChatRouter? = null,
 ) : ChatRepository {
 
     override fun sendChatStream(
@@ -38,6 +43,44 @@ class ChatRepositoryImpl(
         temperature: Float?,
         topP: Float?,
     ): Flow<String> = flow {
+        // 62 轮：本地分流——路由器返回引擎即走本地（未启用/未加载/设备不支持时路由器返回 null，
+        // 云端链路字节级不变；本地错误以 LocalLlmException 抛出，由上层重试/横幅体系消费）
+        val localEngine = localChatRouter?.activeEngine()
+        if (localEngine != null) {
+            val localModel = localEngine.loadedModel.value
+            emitAll(
+                localEngine.stream(
+                    LocalChatRequest(
+                        messages = messages,
+                        maxTokens = maxTokens,
+                        temperature = temperature,
+                        topP = topP,
+                    ),
+                ).transform { chunk ->
+                    when (chunk) {
+                        is LocalChatChunk.Delta -> emit(chunk.text)
+                        is LocalChatChunk.Reasoning -> onReasoning(chunk.chunk)
+                        is LocalChatChunk.Completed -> {
+                            // 本地用量与云端同表分桶：模型名固定 "local:" 前缀（Token 统计按模型
+                            // 名聚合天然隔离，不与云端输入/输出混淆）；本地 token 计数为引擎
+                            // 真实计数（llama.cpp tokenize/生成计数），非估算
+                            tokenUsageDao.insert(
+                                TokenUsageRecordEntity(
+                                    sessionId = sessionId,
+                                    model = LOCAL_MODEL_PREFIX +
+                                        (localModel?.displayName ?: "model"),
+                                    promptTokens = chunk.promptTokens.toLong(),
+                                    completionTokens = chunk.completionTokens.toLong(),
+                                    timestamp = kotlin.time.Clock.System.now().toEpochMilliseconds(),
+                                ),
+                            )
+                        }
+                    }
+                },
+            )
+            return@flow
+        }
+
         // 从「当前选中的 API 配置」读取 URL/Key，不再读单条固定 DataStore 配置
         val config = configRepository.getCurrentConfig()
         val baseUrl = config?.baseUrl.orEmpty()
@@ -185,5 +228,8 @@ class ChatRepositoryImpl(
         /** 最新发布版查询端点（Latest 不含 prerelease）。 */
         const val LATEST_RELEASE_API =
             "https://api.github.com/repos/BambooMosaic/LLMChatMobile/releases/latest"
+
+        /** 62 轮：本地模型用量记录的模型名前缀（Token 统计按模型名分桶，与云端天然隔离）。 */
+        const val LOCAL_MODEL_PREFIX = "local:"
     }
 }

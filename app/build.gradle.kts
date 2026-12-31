@@ -86,6 +86,8 @@ dependencies {
     implementation(project(":core:domain"))
     implementation(project(":core:data"))
     implementation(project(":core:network"))
+    // 62 轮：本地 LLM 引擎（llama.cpp JNI + Hilt 绑定；release 仅 arm64-v8a，debug 含 x86_64）
+    implementation(project(":core:localllm"))
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

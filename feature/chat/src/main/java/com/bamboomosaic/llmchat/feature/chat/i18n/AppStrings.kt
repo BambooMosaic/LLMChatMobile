@@ -369,6 +369,60 @@ interface AppStrings {
     val agentUnsupportedHint: String
     /** 设置总开关关闭时，智能体模式发送被拒的提示。 */
     val agentDisabledHint: String
+    // ===== 62 轮：本地 LLM =====
+    /** Agent 模式 + 本地模型生效时发送被拒的降级提示（本地不支持工具调用）。 */
+    val agentLocalModelHint: String
+    /** 本地模型页标题 / 菜单行。 */
+    val localModelTitle: String
+    /** 本地模型分流开关行。 */
+    val localLlmEnableSwitch: String
+    val localLlmEnableHint: String
+    val localImportButton: String
+    /** 支持格式与体积说明（空状态）。 */
+    val localImportHint: String
+    val localImporting: String
+    val localImportDone: (String) -> String
+    val localCancelImport: String
+    val localModelListTitle: String
+    val localNoModels: String
+    val localModelCurrent: String
+    val localModelSelect: String
+    val localModelLoad: String
+    val localModelUnload: String
+    val localModelDelete: String
+    val localEngineStateIdle: String
+    val localEngineStateReady: String
+    val localEngineStateLoading: String
+    val localEngineStateGenerating: String
+    val localEngineStateError: String
+    val localModelFileMissing: String
+    /** 元数据行标签。 */
+    val localMetaArch: String
+    val localMetaQuant: String
+    val localMetaCtx: String
+    val localMetaSize: String
+    val localMetaTemplate: String
+    val localMetaImportedAt: String
+    /** 上下文长度设置。 */
+    val localCtxSizeTitle: String
+    val localCtxAuto: String
+    /** 设备状态卡。 */
+    val localDeviceInfoTitle: String
+    /** 预估内存占用（参数为格式化后的字节串）。 */
+    val localEstRam: (String) -> String
+    /** Agent 降级固定说明（模型管理页底部）。 */
+    val localAgentNote: String
+    val localDeleteConfirm: (String) -> String
+    val localChatTemplateBuiltin: String
+    val localChatTemplateNone: String
+    /** 本地引擎错误文案（后端原始错误拼在冒号后）。 */
+    val localErrLoadFailed: String
+    val localErrUnsupportedArch: String
+    val localErrContextOverflow: String
+    val localErrOutOfMemory: String
+    val localErrFileMissing: String
+    val localErrCancelled: String
+    val localErrUnknown: String
     // ===== 41 轮：智能体步骤时间线 =====
     /** 时间线折叠头：已执行 N 步。 */
     fun agentStepsHeader(count: Int): String
@@ -916,6 +970,51 @@ private val ZhCN = object : AppStrings {
     override val agentTierDisabledHint = "省 Token 档位开启期间智能体不可用：请先到 设置 → 其他设置 关闭省钱档位，或改用对话模式"
     override val agentUnsupportedHint = "当前模型似乎不支持工具调用（Function Calling），智能体循环已中止。请更换支持的模型，或在模式弹窗切回对话模式继续。"
     override val agentDisabledHint = "Agent 功能总开关已关闭：请到 设置 → 智能体设置 → 启用 Agent 打开后再使用智能体模式"
+
+    // ===== 62 轮：本地 LLM =====
+    override val agentLocalModelHint = "智能体模式需要工具调用能力，本地模型暂不支持：请切换云端模型，或到模式弹窗切回对话模式"
+    override val localModelTitle = "本地模型"
+    override val localLlmEnableSwitch = "启用本地模型"
+    override val localLlmEnableHint = "开启后普通对话使用本地模型（需先导入并加载）；智能体模式不可用"
+    override val localImportButton = "导入 GGUF 模型"
+    override val localImportHint = "从设备选择 .gguf 模型文件（Qwen3 / Gemma / LLaMA 等 llama.cpp 支持的架构）。模型仅存于应用私有目录，不会上传；0.6B~4B 参数的小模型在手机 CPU 上速度可接受，建议 Q4/Q8 量化。"
+    override val localImporting = "导入中…"
+    override val localImportDone: (String) -> String = { n -> "导入成功：$n" }
+    override val localCancelImport = "取消导入"
+    override val localModelListTitle = "模型列表"
+    override val localNoModels = "尚未导入本地模型。点击上方按钮从设备选择 .gguf 文件导入。"
+    override val localModelCurrent = "当前"
+    override val localModelSelect = "设为当前"
+    override val localModelLoad = "加载"
+    override val localModelUnload = "卸载"
+    override val localModelDelete = "删除"
+    override val localEngineStateIdle = "未加载"
+    override val localEngineStateReady = "已加载"
+    override val localEngineStateLoading = "加载中"
+    override val localEngineStateGenerating = "生成中"
+    override val localEngineStateError = "出错"
+    override val localModelFileMissing = "文件缺失"
+    override val localMetaArch = "架构"
+    override val localMetaQuant = "量化"
+    override val localMetaCtx = "上下文"
+    override val localMetaSize = "大小"
+    override val localMetaTemplate = "聊天模板"
+    override val localMetaImportedAt = "导入时间"
+    override val localCtxSizeTitle = "上下文长度"
+    override val localCtxAuto = "自动"
+    override val localDeviceInfoTitle = "设备状态"
+    override val localEstRam: (String) -> String = { v -> "预估内存占用 ~$v" }
+    override val localAgentNote = "注意：本地模型不支持工具调用，智能体模式下不可用；联网搜索仍走云端配置。"
+    override val localDeleteConfirm: (String) -> String = { n -> "删除模型「$n」？文件将从设备移除，不可恢复。" }
+    override val localChatTemplateBuiltin = "内置"
+    override val localChatTemplateNone = "无"
+    override val localErrLoadFailed = "本地模型加载失败"
+    override val localErrUnsupportedArch = "模型文件无法识别（损坏或架构不支持）"
+    override val localErrContextOverflow = "内容超出本地模型上下文窗口：请缩短对话或调低上下文长度"
+    override val localErrOutOfMemory = "设备内存不足：请使用更小的量化模型或调低上下文长度"
+    override val localErrFileMissing = "模型文件丢失：请重新导入"
+    override val localErrCancelled = "已停止生成"
+    override val localErrUnknown = "本地推理出错"
     // ===== 41 轮：智能体步骤时间线 =====
     override fun agentStepsHeader(count: Int) = "已执行 $count 步"
     override fun agentStepsElapsed(seconds: Int): String {
@@ -1375,6 +1474,51 @@ private val ZhTW = object : AppStrings {
     override val agentTierDisabledHint = "省 Token 檔位開啟期間智能體不可用：請先到 設定 → 其他設定 關閉省錢檔位，或改用對話模式"
     override val agentUnsupportedHint = "當前模型似乎不支援工具調用（Function Calling），智能體循環已中止。請更換支援的模型，或在模式彈窗切回對話模式繼續。"
     override val agentDisabledHint = "Agent 功能總開關已關閉：請到 設定 → 智能體設置 → 啟用 Agent 開啟後再使用智能體模式"
+
+    // ===== 62 輪：本地 LLM =====
+    override val agentLocalModelHint = "智能體模式需要工具調用能力，本地模型暫不支援：請切換雲端模型，或到模式彈窗切回對話模式"
+    override val localModelTitle = "本地模型"
+    override val localLlmEnableSwitch = "啟用本地模型"
+    override val localLlmEnableHint = "開啟後普通對話使用本地模型（需先匯入並載入）；智能體模式不可用"
+    override val localImportButton = "匯入 GGUF 模型"
+    override val localImportHint = "從裝置選擇 .gguf 模型檔案（Qwen3 / Gemma / LLaMA 等 llama.cpp 支援的架構）。模型僅存於應用私有目錄，不會上傳；0.6B~4B 參數的小模型在手機 CPU 上速度可接受，建議 Q4/Q8 量化。"
+    override val localImporting = "匯入中…"
+    override val localImportDone: (String) -> String = { n -> "匯入成功：$n" }
+    override val localCancelImport = "取消匯入"
+    override val localModelListTitle = "模型列表"
+    override val localNoModels = "尚未匯入本地模型。點擊上方按鈕從裝置選擇 .gguf 檔案匯入。"
+    override val localModelCurrent = "當前"
+    override val localModelSelect = "設為當前"
+    override val localModelLoad = "載入"
+    override val localModelUnload = "卸載"
+    override val localModelDelete = "刪除"
+    override val localEngineStateIdle = "未載入"
+    override val localEngineStateReady = "已載入"
+    override val localEngineStateLoading = "載入中"
+    override val localEngineStateGenerating = "生成中"
+    override val localEngineStateError = "出錯"
+    override val localModelFileMissing = "檔案遺失"
+    override val localMetaArch = "架構"
+    override val localMetaQuant = "量化"
+    override val localMetaCtx = "上下文"
+    override val localMetaSize = "大小"
+    override val localMetaTemplate = "聊天模板"
+    override val localMetaImportedAt = "匯入時間"
+    override val localCtxSizeTitle = "上下文長度"
+    override val localCtxAuto = "自動"
+    override val localDeviceInfoTitle = "裝置狀態"
+    override val localEstRam: (String) -> String = { v -> "預估記憶體佔用 ~$v" }
+    override val localAgentNote = "注意：本地模型不支援工具調用，智能體模式下不可用；聯網搜尋仍走雲端配置。"
+    override val localDeleteConfirm: (String) -> String = { n -> "刪除模型「$n」？檔案將從裝置移除，不可復原。" }
+    override val localChatTemplateBuiltin = "內建"
+    override val localChatTemplateNone = "無"
+    override val localErrLoadFailed = "本地模型載入失敗"
+    override val localErrUnsupportedArch = "模型檔案無法識別（損壞或架構不支援）"
+    override val localErrContextOverflow = "內容超出本地模型上下文視窗：請縮短對話或調低上下文長度"
+    override val localErrOutOfMemory = "裝置記憶體不足：請使用更小的量化模型或調低上下文長度"
+    override val localErrFileMissing = "模型檔案遺失：請重新匯入"
+    override val localErrCancelled = "已停止生成"
+    override val localErrUnknown = "本地推理出錯"
     // ===== 41 輪：智能體步驟時間線 =====
     override fun agentStepsHeader(count: Int) = "已執行 $count 步"
     override fun agentStepsElapsed(seconds: Int): String {
@@ -1834,6 +1978,51 @@ private val EnUS = object : AppStrings {
     override val agentTierDisabledHint = "Agent is unavailable while any token-saving tier is on — turn it off in Settings → Other, or switch back to Chat mode"
     override val agentUnsupportedHint = "The current model doesn't seem to support tool calls (Function Calling); the agent loop has stopped. Switch to a supporting model, or switch back to Chat mode in the mode dialog."
     override val agentDisabledHint = "The Agent master switch is off — enable it in Settings → Agent → Enable Agent before using Agent mode"
+
+    // ===== Round 62: Local LLM =====
+    override val agentLocalModelHint = "Agent mode requires tool calling, which local models don't support yet — switch to a cloud model, or switch back to Chat mode in the mode dialog"
+    override val localModelTitle = "Local models"
+    override val localLlmEnableSwitch = "Use local model"
+    override val localLlmEnableHint = "Routes regular chats to the local model once imported and loaded; unavailable in Agent mode"
+    override val localImportButton = "Import GGUF model"
+    override val localImportHint = "Pick a .gguf model file on the device (Qwen3 / Gemma / LLaMA and other llama.cpp-supported architectures). Models stay in the app's private storage and are never uploaded. 0.6B–4B models run acceptably on phone CPUs; Q4/Q8 quants recommended."
+    override val localImporting = "Importing…"
+    override val localImportDone: (String) -> String = { n -> "Imported: $n" }
+    override val localCancelImport = "Cancel import"
+    override val localModelListTitle = "Models"
+    override val localNoModels = "No local models yet. Tap the button above to pick a .gguf file from the device."
+    override val localModelCurrent = "Current"
+    override val localModelSelect = "Set as current"
+    override val localModelLoad = "Load"
+    override val localModelUnload = "Unload"
+    override val localModelDelete = "Delete"
+    override val localEngineStateIdle = "Not loaded"
+    override val localEngineStateReady = "Loaded"
+    override val localEngineStateLoading = "Loading"
+    override val localEngineStateGenerating = "Generating"
+    override val localEngineStateError = "Error"
+    override val localModelFileMissing = "File missing"
+    override val localMetaArch = "Architecture"
+    override val localMetaQuant = "Quant"
+    override val localMetaCtx = "Context"
+    override val localMetaSize = "Size"
+    override val localMetaTemplate = "Chat template"
+    override val localMetaImportedAt = "Imported"
+    override val localCtxSizeTitle = "Context length"
+    override val localCtxAuto = "Auto"
+    override val localDeviceInfoTitle = "Device"
+    override val localEstRam: (String) -> String = { v -> "Estimated RAM ~$v" }
+    override val localAgentNote = "Note: local models don't support tool calling and are unavailable in Agent mode; web search still uses your cloud config."
+    override val localDeleteConfirm: (String) -> String = { n -> "Delete model \"$n\"? The file will be removed from the device and cannot be recovered." }
+    override val localChatTemplateBuiltin = "Built-in"
+    override val localChatTemplateNone = "None"
+    override val localErrLoadFailed = "Failed to load local model"
+    override val localErrUnsupportedArch = "Unrecognized model file (corrupt or unsupported architecture)"
+    override val localErrContextOverflow = "Content exceeds the local model's context window — shorten the conversation or lower the context size"
+    override val localErrOutOfMemory = "Not enough memory — try a smaller quant or lower context size"
+    override val localErrFileMissing = "Model file missing — please re-import"
+    override val localErrCancelled = "Generation stopped"
+    override val localErrUnknown = "Local inference error"
     // ===== Round 41: agent steps timeline =====
     override fun agentStepsHeader(count: Int) = "$count steps executed"
     override fun agentStepsElapsed(seconds: Int): String {
