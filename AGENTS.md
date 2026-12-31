@@ -352,9 +352,12 @@
   用户否决 LiteRT-LM（**只吃 .litertlm 不支持 GGUF**，官方工具链无 GGUF 直转，社区 gguf-to-litertlm
   需 Python 工具链逐模型转）；集成路线三选一评估：Llamatik（com.llamatik:core Maven Central 2.7.0、
   MIT、263 星活跃【昨日仍有提交】、KMP）**实测 AAR 88MB 全 ABI，arm64 内 libllama_jni.so 未 strip
-  39MB**——体积不达标；llama.kt（tensai-app）仅 3 星太小众；**定=官方 examples/llama.android 样板
-  基座自维护**（git submodule 锁版本 + externalNativeBuild，只编 CPU 后端 .so 合计 ~5-8MB；Liquid AI
-  弃自家 LEAP SDK 转直接用 llama.cpp 佐证此路线；Cyera 披露的 JNI 边界 10 漏洞=跟进项非阻塞）。
+  39MB**——体积不达标；llama.kt（tensai-app）仅 3 星太小众；**定=官方 examples/llama.android 的
+  lib/ 模块嫁接自维护**（gh api 核实：lib=独立 Android library 模块，含 CMakeLists+ai_chat.cpp JNI+
+  Kotlin 门面 AiChat/InferenceEngine/GgufMetadataReader【GGUF 元数据可直接从 SAF Uri 读】+ Flow
+  流式 + R8 consumer rules + 自动硬件内核选择【ARM SME2→老设备全覆盖，与 Arm 官方团队合作，
+  Google Play 的 Arm AI Chat 即基于它】；llama.cpp 以 submodule 锁版本 + NDK 构建，CPU-only 后端
+  .so 合计估 ~6-10MB；Cyera 披露的 JNI 边界 10 漏洞=跟进项非阻塞）。
   默认模型档 Qwen3 0.6B~1.7B GGUF（CPU 15~30 tok/s），RAM 门禁复用；MLC/MediaPipe/Piper(GPL)/
   ExecuTorch/ORT 不做。
   **TTS=sherpa-onnx AAR 进 libs**（无 Maven 坐标）+ Kokoro 中文包 int8 ~190MB / vits-zh int8 39.9MB
