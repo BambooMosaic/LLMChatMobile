@@ -58,7 +58,7 @@ static common_sampler                   * g_sampler;
 
 extern "C"
 JNIEXPORT void JNICALL
-Java_com_bamboomosaic_llmchat_core_localllm_native_LlamaNative_init(JNIEnv *env, jobject /*unused*/, jstring nativeLibDir) {
+Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_init(JNIEnv *env, jobject /*unused*/, jstring nativeLibDir) {
     // Set llama log handler to Android
     llama_log_set(aichat_android_log_callback, nullptr);
 
@@ -75,7 +75,7 @@ Java_com_bamboomosaic_llmchat_core_localllm_native_LlamaNative_init(JNIEnv *env,
 
 extern "C"
 JNIEXPORT jint JNICALL
-Java_com_bamboomosaic_llmchat_core_localllm_native_LlamaNative_load(JNIEnv *env, jobject, jstring jmodel_path) {
+Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_load(JNIEnv *env, jobject, jstring jmodel_path) {
     llama_model_params model_params = llama_model_default_params();
 
     const auto *model_path = env->GetStringUTFChars(jmodel_path, 0);
@@ -151,7 +151,7 @@ static common_sampler *new_sampler_with(float temp, float top_p) {
 
 extern "C"
 JNIEXPORT jint JNICALL
-Java_com_bamboomosaic_llmchat_core_localllm_native_LlamaNative_prepare(JNIEnv * /*env*/, jobject /*unused*/) {
+Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_prepare(JNIEnv * /*env*/, jobject /*unused*/) {
     auto *context = init_context(g_model);
     if (!context) { return 1; }
     g_context = context;
@@ -175,13 +175,13 @@ static std::string get_backend() {
 
 extern "C"
 JNIEXPORT jstring JNICALL
-Java_com_bamboomosaic_llmchat_core_localllm_native_LlamaNative_systemInfo(JNIEnv *env, jobject /*unused*/) {
+Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_systemInfo(JNIEnv *env, jobject /*unused*/) {
     return env->NewStringUTF(llama_print_system_info());
 }
 
 extern "C"
 JNIEXPORT jstring JNICALL
-Java_com_bamboomosaic_llmchat_core_localllm_native_LlamaNative_benchModel(JNIEnv *env, jobject /*unused*/, jint pp, jint tg,
+Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_benchModel(JNIEnv *env, jobject /*unused*/, jint pp, jint tg,
                                                       jint pl, jint nr) {
     auto *context = init_context(g_model, pp);
     if (!context) {
@@ -391,7 +391,7 @@ static int decode_tokens_in_batches(
 
 extern "C"
 JNIEXPORT jint JNICALL
-Java_com_bamboomosaic_llmchat_core_localllm_native_LlamaNative_processSystemPrompt(
+Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_processSystemPrompt(
         JNIEnv *env,
         jobject /*unused*/,
         jstring jsystem_prompt
@@ -440,7 +440,7 @@ Java_com_bamboomosaic_llmchat_core_localllm_native_LlamaNative_processSystemProm
 
 extern "C"
 JNIEXPORT jint JNICALL
-Java_com_bamboomosaic_llmchat_core_localllm_native_LlamaNative_processUserPrompt(
+Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_processUserPrompt(
         JNIEnv *env,
         jobject /*unused*/,
         jstring juser_prompt,
@@ -524,7 +524,7 @@ static bool is_valid_utf8(const char *string) {
 
 extern "C"
 JNIEXPORT jstring JNICALL
-Java_com_bamboomosaic_llmchat_core_localllm_native_LlamaNative_generateNextToken(
+Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_generateNextToken(
         JNIEnv *env,
         jobject /*unused*/
 ) {
@@ -584,7 +584,7 @@ Java_com_bamboomosaic_llmchat_core_localllm_native_LlamaNative_generateNextToken
 
 extern "C"
 JNIEXPORT void JNICALL
-Java_com_bamboomosaic_llmchat_core_localllm_native_LlamaNative_unload(JNIEnv * /*unused*/, jobject /*unused*/) {
+Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_unload(JNIEnv * /*unused*/, jobject /*unused*/) {
     // Reset long-term & short-term states
     reset_long_term_states();
     reset_short_term_states();
@@ -599,7 +599,7 @@ Java_com_bamboomosaic_llmchat_core_localllm_native_LlamaNative_unload(JNIEnv * /
 
 extern "C"
 JNIEXPORT void JNICALL
-Java_com_bamboomosaic_llmchat_core_localllm_native_LlamaNative_shutdown(JNIEnv *, jobject /*unused*/) {
+Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_shutdown(JNIEnv *, jobject /*unused*/) {
     llama_backend_free();
 }
 
@@ -612,14 +612,14 @@ Java_com_bamboomosaic_llmchat_core_localllm_native_LlamaNative_shutdown(JNIEnv *
 
 extern "C"
 JNIEXPORT void JNICALL
-Java_com_bamboomosaic_llmchat_core_localllm_native_LlamaNative_setRequestedContextSize(
+Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_setRequestedContextSize(
         JNIEnv * /*unused*/, jobject /*unused*/, jint n_ctx) {
     g_requested_context_size = n_ctx;
 }
 
 extern "C"
 JNIEXPORT void JNICALL
-Java_com_bamboomosaic_llmchat_core_localllm_native_LlamaNative_setSamplingParams(
+Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_setSamplingParams(
         JNIEnv * /*unused*/, jobject /*unused*/, jfloat temp, jfloat top_p) {
     g_sampling_temp = temp;
     g_sampling_top_p = top_p;
@@ -627,26 +627,26 @@ Java_com_bamboomosaic_llmchat_core_localllm_native_LlamaNative_setSamplingParams
 
 extern "C"
 JNIEXPORT jint JNICALL
-Java_com_bamboomosaic_llmchat_core_localllm_native_LlamaNative_nCtxTrain(JNIEnv * /*unused*/, jobject /*unused*/) {
+Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_nCtxTrain(JNIEnv * /*unused*/, jobject /*unused*/) {
     if (!g_model) { return 0; }
     return (jint) llama_model_n_ctx_train(g_model);
 }
 
 extern "C"
 JNIEXPORT jint JNICALL
-Java_com_bamboomosaic_llmchat_core_localllm_native_LlamaNative_effectiveContextSize(JNIEnv * /*unused*/, jobject /*unused*/) {
+Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_effectiveContextSize(JNIEnv * /*unused*/, jobject /*unused*/) {
     return g_context_size;
 }
 
 extern "C"
 JNIEXPORT jint JNICALL
-Java_com_bamboomosaic_llmchat_core_localllm_native_LlamaNative_lastPromptTokens(JNIEnv * /*unused*/, jobject /*unused*/) {
+Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_lastPromptTokens(JNIEnv * /*unused*/, jobject /*unused*/) {
     return (jint) g_last_prompt_tokens;
 }
 
 extern "C"
 JNIEXPORT jstring JNICALL
-Java_com_bamboomosaic_llmchat_core_localllm_native_LlamaNative_modelDesc(JNIEnv *env, jobject /*unused*/) {
+Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_modelDesc(JNIEnv *env, jobject /*unused*/) {
     if (!g_model) { return env->NewStringUTF(""); }
     char desc[160];
     llama_model_desc(g_model, desc, sizeof(desc));
@@ -655,13 +655,13 @@ Java_com_bamboomosaic_llmchat_core_localllm_native_LlamaNative_modelDesc(JNIEnv 
 
 extern "C"
 JNIEXPORT jstring JNICALL
-Java_com_bamboomosaic_llmchat_core_localllm_native_LlamaNative_nativeThinkStartTag(JNIEnv *env, jobject /*unused*/) {
+Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_nativeThinkStartTag(JNIEnv *env, jobject /*unused*/) {
     return env->NewStringUTF(g_think_start_tag.c_str());
 }
 
 extern "C"
 JNIEXPORT jstring JNICALL
-Java_com_bamboomosaic_llmchat_core_localllm_native_LlamaNative_nativeThinkEndTag(JNIEnv *env, jobject /*unused*/) {
+Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_nativeThinkEndTag(JNIEnv *env, jobject /*unused*/) {
     return env->NewStringUTF(g_think_end_tag.c_str());
 }
 
@@ -671,7 +671,7 @@ Java_com_bamboomosaic_llmchat_core_localllm_native_LlamaNative_nativeThinkEndTag
  */
 extern "C"
 JNIEXPORT jint JNICALL
-Java_com_bamboomosaic_llmchat_core_localllm_native_LlamaNative_processFullConversation(
+Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_processFullConversation(
         JNIEnv *env,
         jobject /*unused*/,
         jstring jsystem_prompt,

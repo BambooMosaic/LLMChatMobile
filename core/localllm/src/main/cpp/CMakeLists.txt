@@ -20,6 +20,15 @@ set(CMAKE_CXX_STANDARD_REQUIRED true)
 get_filename_component(LLAMA_SRC_DEFAULT "${CMAKE_CURRENT_LIST_DIR}/../../../../../extern/llama.cpp" ABSOLUTE)
 set(LLAMA_SRC "${LLAMA_SRC_DEFAULT}" CACHE PATH "Path to vendored llama.cpp snapshot")
 
+# KleidiAI 本地供给：ggml 的 GGML_CPU_KLEIDIAI 走 FetchContent 从 github.com 拉取（本机被断），
+# 用 FETCHCONTENT_SOURCE_DIR_<name> 覆盖为 vendored 快照（extern/kleidiai，v1.32.0 固定 tag），
+# 完全离线可复现。目录缺失时回退上游 FetchContent（有网环境仍走原逻辑）。
+get_filename_component(KLEIDIAI_LOCAL_DEFAULT "${LLAMA_SRC}/../kleidiai" ABSOLUTE)
+if(EXISTS "${KLEIDIAI_LOCAL_DEFAULT}/CMakeLists.txt")
+    set(FETCHCONTENT_SOURCE_DIR_KLEIDIAI "${KLEIDIAI_LOCAL_DEFAULT}" CACHE PATH "Local kleidiai snapshot")
+    message(STATUS "KleidiAI vendored at: ${FETCHCONTENT_SOURCE_DIR_KLEIDIAI}")
+endif()
+
 if(NOT EXISTS "${LLAMA_SRC}/CMakeLists.txt")
     message(FATAL_ERROR "LLAMA_SRC not found: ${LLAMA_SRC} (vendored llama.cpp snapshot missing)")
 endif()
@@ -58,6 +67,11 @@ set(GGML_BACKEND_DL       OFF CACHE BOOL "" FORCE)
 set(GGML_CPU_ALL_VARIANTS OFF CACHE BOOL "" FORCE)
 set(GGML_LLAMAFILE        OFF CACHE BOOL "" FORCE)
 set(GGML_OPENMP           ${GGML_OPENMP} CACHE BOOL "" FORCE)
+
+# 62 轮体积门禁：链接期剥离符号表（-s）。实测 AGP release 的 stripReleaseDebugSymbols
+# 对本项目产出未生效（out 目录空，APK 打进未剥离 .so，libllama 56MB 级），改为构建期直接剥离；
+# 代价是 native 崩溃栈无符号名（与 AGP strip 后行为一致，可接受）。
+set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -s")
 
 add_subdirectory(${LLAMA_SRC} build-llama)
 

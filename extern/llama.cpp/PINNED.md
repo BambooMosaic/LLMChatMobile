@@ -33,6 +33,14 @@
 3. 回归 `core/localllm` 编译 + 本地对话 e2e；
 4. 更新本文件的版本号与 commit 哈希。
 
+## 相邻快照：extern/kleidiai
+
+`extern/kleidiai/` 是 **ARM KleidiAI v1.32.0**（tag 固定）的源码快照：
+ggml 开启 `GGML_CPU_KLEIDIAI`（arm64 优化内核）时经 CMake FetchContent 拉取
+`github.com/ARM-software/kleidiai`，本机网络不通故 vendored 本地供给
+（构建时以 `FETCHCONTENT_SOURCE_DIR_KLEIDIAI` 指向，见 core/localllm 的 CMakeLists）。
+获取方式：`curl -L https://codeload.github.com/ARM-software/kleidiai/tar.gz/refs/tags/v1.32.0`。
+
 ## 约定
 
 - **绝不**把 GGUF 模型文件放进本目录（或仓库任何位置）；

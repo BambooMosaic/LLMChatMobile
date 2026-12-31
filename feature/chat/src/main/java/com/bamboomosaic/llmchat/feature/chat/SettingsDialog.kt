@@ -476,6 +476,10 @@ fun SettingsDialog(
                                 onApi = { go(SettingsPage.API) },
                                 onAppearance = { go(SettingsPage.APPEARANCE) },
                                 onLanguage = { go(SettingsPage.LANGUAGE) },
+                                // 62 轮：宽屏侧栏同款入口（漏传会静默退化为 no-op 默认参数——
+                                // 行可见但点击无响应，首装 e2e 实锤过）
+                                localModelEntryVisible = localEngineSupported,
+                                onLocalModel = { go(SettingsPage.LOCAL_MODEL) },
                                 onAgent = { go(SettingsPage.AGENT) },
                                 onPreferences = { go(SettingsPage.PREFERENCES) },
                                 onOther = { go(SettingsPage.OTHER) },

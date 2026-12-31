@@ -43,7 +43,7 @@ import javax.inject.Singleton
 @OptIn(ExperimentalCoroutinesApi::class)
 @Singleton
 class LocalLlmServiceImpl @Inject constructor(
-    private val appContext: Context,
+    @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: Context,
 ) : LocalLlmEngine {
 
     companion object {

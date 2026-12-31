@@ -23,7 +23,10 @@
 #endif
 
 static inline int ai_should_log(int prio) {
-    return __android_log_is_loggable(prio, LOG_TAG, LOG_MIN_LEVEL);
+    /* 62 轮适配（LLMChatMobile）：上游用 __android_log_is_loggable（API 30+ 才可用，
+     * 官方示例 minSdk 33；本模块 minSdk 24）→ 改为纯阈值判断（不再支持系统属性
+     * 动态调级，日志开关语义与上游 LOG_MIN_LEVEL 档位一致）。 */
+    return prio >= LOG_MIN_LEVEL;
 }
 
 #if LOG_MIN_LEVEL <= ANDROID_LOG_VERBOSE
