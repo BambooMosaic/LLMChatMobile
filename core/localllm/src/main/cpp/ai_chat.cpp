@@ -39,8 +39,10 @@ constexpr float DEFAULT_SAMPLER_TEMP    = 0.3f;
  * 上游函数内所有 DEFAULT_CONTEXT_SIZE 判定点已机械替换为 g_context_size（见下方各处）。
  */
 static int g_context_size = DEFAULT_CONTEXT_SIZE;
-/* 用户请求的上下文长度（0 = 自动），load() 时按 n_ctx_train 收敛到 g_context_size。 */
+/* 用户请求的上下文长度（0 = llama.cpp 默认语义：模型训练上下文全量），load() 时收敛到 g_context_size。 */
 static int g_requested_context_size = 0;
+/* 64 轮：用户请求的推理线程数（0 = 自动 hardware_concurrency 收敛），init_context 时生效。 */
+static int g_requested_threads = 0;
 /* 采样参数（默认沿用上游 0.3 温度；Kotlin 侧 setSamplingParams 每轮覆写）。 */
 static float g_sampling_temp = DEFAULT_SAMPLER_TEMP;
 static float g_sampling_top_p = 0.0f;
@@ -87,14 +89,15 @@ Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_load(JNIEnv
         return 1;
     }
     g_model = model;
-    // 62 轮适配：按用户请求与模型训练上下文收敛实际生效上下文（0 = 自动取 min(默认, 训练值)）
+    // 64 轮适配：上下文语义对齐 llama.cpp（common_params.n_ctx 默认 0 == 训练上下文全量）。
+    // - 显式值：原样生效（不再压回训练上下文，62 轮 min(8192, trained) 自动钳制废弃；
+    //   超训练值由 init_context 打警告日志，内存风险由 Kotlin 侧加载前 KV 预检拦）；
+    // - 0（未指定）：模型训练上下文全量（训练值未知时保守回退 4096）。
     const int trained = (int) llama_model_n_ctx_train(g_model);
     if (g_requested_context_size > 0) {
-        g_context_size = trained > 0 ? std::min(g_requested_context_size, trained)
-                                     : g_requested_context_size;
+        g_context_size = g_requested_context_size;
     } else {
-        g_context_size = trained > 0 ? std::min(DEFAULT_CONTEXT_SIZE, trained)
-                                     : DEFAULT_CONTEXT_SIZE;
+        g_context_size = trained > 0 ? trained : 4096;
     }
     if (g_context_size < 256) { g_context_size = 256; }  // 硬下限防误配
     LOGi("%s: effective context size = %d (requested %d, trained %d)",
@@ -112,7 +115,11 @@ static llama_context *init_context(llama_model *model, const int n_ctx = 0) {
     const int n_threads = std::max(N_THREADS_MIN, std::min(N_THREADS_MAX,
                                                      (int) sysconf(_SC_NPROCESSORS_ONLN) -
                                                      N_THREADS_HEADROOM));
-    LOGi("%s: Using %d threads", __func__, n_threads);
+    // 64 轮适配：用户显式线程数（g_requested_threads > 0）优先于自动收敛值
+    //（Kotlin 侧已按 1~核数校验；0 = 保持自动口径）
+    const int effective_threads =
+            g_requested_threads > 0 ? g_requested_threads : n_threads;
+    LOGi("%s: Using %d threads (auto %d)", __func__, effective_threads, n_threads);
 
     // Context parameters setup
     llama_context_params ctx_params = llama_context_default_params();
@@ -126,8 +133,8 @@ static llama_context *init_context(llama_model *model, const int n_ctx = 0) {
     ctx_params.n_ctx = effective_n_ctx;
     ctx_params.n_batch = BATCH_SIZE;
     ctx_params.n_ubatch = BATCH_SIZE;
-    ctx_params.n_threads = n_threads;
-    ctx_params.n_threads_batch = n_threads;
+    ctx_params.n_threads = effective_threads;
+    ctx_params.n_threads_batch = effective_threads;
     auto *context = llama_init_from_model(g_model, ctx_params);
     if (context == nullptr) {
         LOGe("%s: llama_init_from_model() returned null)", __func__);
@@ -615,6 +622,14 @@ JNIEXPORT void JNICALL
 Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_setRequestedContextSize(
         JNIEnv * /*unused*/, jobject /*unused*/, jint n_ctx) {
     g_requested_context_size = n_ctx;
+}
+
+/* 64 轮适配：设置推理线程数（0 = 自动 hardware_concurrency 收敛；init_context 时生效）。 */
+extern "C"
+JNIEXPORT void JNICALL
+Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_setRequestedThreads(
+        JNIEnv * /*unused*/, jobject /*unused*/, jint n_threads) {
+    g_requested_threads = n_threads;
 }
 
 extern "C"

@@ -51,20 +51,24 @@ class DefaultLocalChatRouterTest {
         modelDesc = "qwen3 0.6B Q8_0",
     )
 
-    /** 内存 Fake 引擎：load 可配置成败/挂起。 */
+    /** 内存 Fake 引擎：load 可配置成败/挂起，并录制 64 轮逐模型 ctx/threads 透传值。 */
     private class FakeEngine : LocalLlmEngine {
         val _state = MutableStateFlow<LocalEngineState>(LocalEngineState.Idle)
         val _loadedId = MutableStateFlow<String?>(null)
         var loadCalls = 0
         var unloadCalls = 0
+        var lastLoadedCtx = -1
+        var lastLoadedThreads = -1
         var loadBehavior: (suspend () -> Unit)? = null
 
         override val state: StateFlow<LocalEngineState> get() = _state
         override val loadedModelId: StateFlow<String?> get() = _loadedId
         override val loadedModel = MutableStateFlow<LocalModelInfo?>(null)
         override fun isSupported(): Boolean = true
-        override suspend fun load(model: LocalModelInfo, contextSize: Int) {
+        override suspend fun load(model: LocalModelInfo, contextSize: Int, threads: Int) {
             loadCalls++
+            lastLoadedCtx = contextSize
+            lastLoadedThreads = threads
             loadBehavior?.invoke()
             _loadedId.value = model.id
             _state.value = LocalEngineState.Ready
@@ -144,6 +148,26 @@ class DefaultLocalChatRouterTest {
         assertNotNull(result)
         assertEquals(1, engine.loadCalls)
         assertEquals("m1", engine._loadedId.value)
+    }
+
+    @Test
+    fun autoLoadPassesPerModelCtxAndThreads() = runBlocking {
+        // 64 轮：ctx/threads 逐模型透传；null = 0 哨兵（llama.cpp 默认 / 自动）
+        val engine = FakeEngine()
+        val tuned = model("m2").copy(ctxOverride = 4096, threads = 4)
+        val r = router(engine, settings(enabled = true, modelId = "m2"), listOf(tuned))
+        assertNotNull(r.activeEngine())
+        assertEquals(4096, engine.lastLoadedCtx)
+        assertEquals(4, engine.lastLoadedThreads)
+    }
+
+    @Test
+    fun autoLoadPassesZeroSentinelsForNullParams() = runBlocking {
+        val engine = FakeEngine()
+        val r = router(engine, settings(enabled = true, modelId = "m1"), listOf(model()))
+        assertNotNull(r.activeEngine())
+        assertEquals(0, engine.lastLoadedCtx)
+        assertEquals(0, engine.lastLoadedThreads)
     }
 
     @Test

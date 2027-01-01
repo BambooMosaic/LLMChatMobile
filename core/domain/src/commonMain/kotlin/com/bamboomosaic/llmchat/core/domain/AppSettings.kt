@@ -166,10 +166,8 @@ data class AppSettings(
     // ===== 62 轮：本地 LLM（llama.cpp CPU 推理，导入制 GGUF）=====
     /** 本地模型分流开关（开 + 已选模型 + 已加载时普通对话走本地引擎，否则照常云端）。 */
     val localLlmEnabled: Boolean = false,
-    /** 当前选中的本地模型注册 id（空 = 未选）。 */
+    /** 当前选中的本地模型注册 id（空 = 未选）。64 轮：上下文/线程改存 LocalModelInfo 逐模型字段。 */
     val localLlmModelId: String = "",
-    /** 请求上下文长度（0 = 自动 min(模型训练上下文, 8192)）。 */
-    val localLlmContextSize: Int = 0,
 ) {
     companion object {
         const val DEFAULT_MODEL = "deepseek-flash"
@@ -297,14 +295,15 @@ interface SettingsRepository {
     /** 当前选中的本地模型 id（空串 = 未选）。 */
     suspend fun setLocalLlmModelId(id: String) { /* no-op 默认，见 KDoc */ }
 
-    /** 请求上下文长度（0 = 自动）。 */
-    suspend fun setLocalLlmContextSize(value: Int) { /* no-op 默认，见 KDoc */ }
+    // 64 轮：62 轮的全局 localLlmContextSize 随「按模型编辑上下文/线程」制移除——
+    // 上下文改为 LocalModelInfo.ctxOverride 逐模型管理（null = llama.cpp 默认=训练上下文全量），
+    // DataStore 残留键 local_llm_context_size 无人读写无副作用
 
     /** 本地模型注册表（导入记录；文件状态在 UI 层即时核对）。 */
     fun observeLocalModels(): kotlinx.coroutines.flow.Flow<List<LocalModelInfo>> =
         kotlinx.coroutines.flow.flowOf(emptyList())
 
-    /** 覆盖保存本地模型注册表（导入/删除时整表覆写）。 */
+    /** 覆盖保存本地模型注册表（导入/删除/改名改参数时整表覆写）。 */
     suspend fun setLocalModels(models: List<LocalModelInfo>) { /* no-op 默认，见 KDoc */ }
 
     // ===== 37 轮：智能体工作区 =====

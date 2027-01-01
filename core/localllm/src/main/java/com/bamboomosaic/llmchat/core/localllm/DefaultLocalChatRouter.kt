@@ -66,7 +66,9 @@ class DefaultLocalChatRouter @Inject constructor(
         }
         try {
             withTimeout(autoLoadTimeoutMs) {
-                engine.load(model, settings.localLlmContextSize)
+                // 64 轮：上下文/线程逐模型管理（LocalModelInfo.ctxOverride/threads，
+                // null = llama.cpp 默认 / 自动 → 引擎层 0 哨兵）
+                engine.load(model, model.ctxOverride ?: 0, model.threads ?: 0)
             }
         } catch (e: LocalLlmException) {
             throw e

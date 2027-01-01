@@ -90,10 +90,10 @@ class SettingsStore(
     private val headedBrowserAutoShowKey = booleanPreferencesKey("headed_browser_auto_show")
     // 60 轮：按钮点击震动反馈（默认开）
     private val hapticFeedbackEnabledKey = booleanPreferencesKey("haptic_feedback_enabled")
-    // 62 轮：本地 LLM——分流开关 / 当前模型 id / 请求上下文 / 模型注册表（JSON，模式同 ssh_hosts_json）
+    // 62 轮：本地 LLM——分流开关 / 当前模型 id / 模型注册表（JSON，模式同 ssh_hosts_json）
+    // 64 轮：local_llm_context_size 键废弃（上下文/线程改存 LocalModelInfo 逐模型字段；残留键无人读写无副作用）
     private val localLlmEnabledKey = booleanPreferencesKey("local_llm_enabled")
     private val localLlmModelIdKey = stringPreferencesKey("local_llm_model_id")
-    private val localLlmContextSizeKey = intPreferencesKey("local_llm_context_size")
     private val localModelsJsonKey = stringPreferencesKey("local_models_json")
     // 37 轮：智能体工作区——全局默认 + 会话级绑定（agent_ws_conv_<id>，不新增数据库迁移）
     private val agentWorkspaceKey = stringPreferencesKey("agent_workspace")
@@ -165,10 +165,9 @@ class SettingsStore(
             headedBrowserAutoShow = prefs[headedBrowserAutoShowKey] ?: false,
             // 60 轮：按钮点击震动反馈（默认开）
             hapticFeedbackEnabled = prefs[hapticFeedbackEnabledKey] ?: true,
-            // 62 轮：本地 LLM（默认关 + 未选模型 + 上下文自动）
+            // 62 轮：本地 LLM（默认关 + 未选模型）；64 轮起上下文/线程在 LocalModelInfo 逐模型管理
             localLlmEnabled = prefs[localLlmEnabledKey] ?: false,
             localLlmModelId = prefs[localLlmModelIdKey] ?: "",
-            localLlmContextSize = prefs[localLlmContextSizeKey] ?: 0,
         )
     }
 
@@ -388,13 +387,6 @@ class SettingsStore(
         dataStore.edit { it[localLlmModelIdKey] = id }
     }
 
-    /** 上下文长度钳制 256~32768（0 = 自动，原样保留）。 */
-    override suspend fun setLocalLlmContextSize(value: Int) {
-        dataStore.edit {
-            it[localLlmContextSizeKey] = if (value == 0) 0 else value.coerceIn(256, 32768)
-        }
-    }
-
     /** LocalModelInfo 的 JSON DTO（core/domain 无序列化插件，DTO 收敛在此，模式同 SshHostDto）。 */
     @Serializable
     private data class LocalModelDto(
@@ -410,6 +402,11 @@ class SettingsStore(
         val chatTemplatePreview: String = "",
         val importedAt: Long = 0,
         val modelDesc: String = "",
+        // 64 轮：原始文件名追溯 + 逐模型推理参数（默认值兼容旧 JSON——旧条目 decode 缺省即回旧行为）
+        val sourceFileName: String = "",
+        val ctxOverride: Int? = null,
+        val threads: Int? = null,
+        val kvBytesPerToken: Long = 0,
     )
 
     private val localModelsJson = Json { ignoreUnknownKeys = true }
@@ -436,6 +433,10 @@ class SettingsStore(
                     chatTemplatePreview = it.chatTemplatePreview,
                     importedAt = it.importedAt,
                     modelDesc = it.modelDesc,
+                    sourceFileName = it.sourceFileName,
+                    ctxOverride = it.ctxOverride,
+                    threads = it.threads,
+                    kvBytesPerToken = it.kvBytesPerToken,
                 )
             }
             ?: emptyList()
@@ -460,6 +461,10 @@ class SettingsStore(
                         chatTemplatePreview = it.chatTemplatePreview,
                         importedAt = it.importedAt,
                         modelDesc = it.modelDesc,
+                        sourceFileName = it.sourceFileName,
+                        ctxOverride = it.ctxOverride,
+                        threads = it.threads,
+                        kvBytesPerToken = it.kvBytesPerToken,
                     )
                 },
             )

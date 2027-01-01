@@ -44,12 +44,17 @@ import javax.inject.Singleton
 @Singleton
 class LocalLlmServiceImpl @Inject constructor(
     @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: Context,
+    private val modelStore: LocalModelStore,
 ) : LocalLlmEngine {
 
     companion object {
         private const val TAG = "LocalLlmService"
 
-        /** 自动上下文上限（模型训练上下文更大时也压到该值，控内存）。 */
+        /**
+         * 防御回退：正常路径下 load 已把 g_context_size 收敛到 ≥256（64 轮起为
+         * 「override ?: 训练上下文全量」，不再有 8192 钳制），此值只在引擎未按预期
+         * 汇报生效上下文时兜底。
+         */
         private const val AUTO_CONTEXT_CAP = 8192
 
         /** 未显式指定时的默认最大生成 token 数。 */
@@ -120,7 +125,7 @@ class LocalLlmServiceImpl @Inject constructor(
         }
     }
 
-    override suspend fun load(model: LocalModelInfo, contextSize: Int) =
+    override suspend fun load(model: LocalModelInfo, contextSize: Int, threads: Int) =
         withContext(llamaDispatcher) {
             val engine = ensureNative()
             if (_loadedModelId.value == model.id &&
@@ -140,9 +145,29 @@ class LocalLlmServiceImpl @Inject constructor(
                         "Model file missing: ${file.absolutePath}",
                     )
                 }
+                // 64 轮：加载前内存预检——模型体积×1.25 + KV cache（每 token 字节×有效上下文，
+                // fp16 保守口径）与可用 RAM 比对；不足抛 OUT_OF_MEMORY 走三语横幅，绝不静默 OOM。
+                // 有效上下文口径 = 显式覆盖 ?: 模型训练上下文 ?: 4096（与 C++ 收敛一致）。
+                val effectiveCtx = KvCacheEstimate.effectiveContext(
+                    contextSize.takeIf { it > 0 },
+                    model.contextLength,
+                )
+                val estimated = modelStore.estimateRamBytes(model, effectiveCtx)
+                val available = modelStore.availableRamBytes()
+                if (available > 0 && estimated > available) {
+                    val estGb = String.format(java.util.Locale.US, "%.2f", estimated / 1.0e9)
+                    val availGb = String.format(java.util.Locale.US, "%.2f", available / 1.0e9)
+                    throw LocalLlmException(
+                        LocalLlmErrorKind.OUT_OF_MEMORY,
+                        "Estimated memory ${estGb}GB (model ×1.25 + KV cache @ctx=$effectiveCtx) " +
+                            "exceeds available RAM ${availGb}GB. " +
+                            "Lower the context size in the model editor.",
+                    )
+                }
                 cancelRequested.set(false)
                 _state.value = LocalEngineState.Loading
                 engine.setRequestedContextSize(contextSize)
+                engine.setRequestedThreads(threads)
                 if (engine.nativeLoad(file.absolutePath) != 0) {
                     throw LocalLlmException(
                         LocalLlmErrorKind.UNSUPPORTED_ARCH,
@@ -162,7 +187,7 @@ class LocalLlmServiceImpl @Inject constructor(
                 Log.i(
                     TAG,
                     "Model loaded: ${engine.modelDesc()}, ctx=${engine.effectiveContextSize()}" +
-                        " (train=${engine.nCtxTrain()})",
+                        " (train=${engine.nCtxTrain()}), threads=$threads",
                 )
             } catch (e: CancellationException) {
                 _state.value = LocalEngineState.Error(
@@ -225,7 +250,9 @@ class LocalLlmServiceImpl @Inject constructor(
         _state.value = LocalEngineState.Generating
         val startedAt = System.currentTimeMillis()
         try {
-            // 上下文预算与历史裁剪（纯函数，可 JVM 测试）
+            // 上下文预算与历史裁剪（纯函数，可 JVM 测试）。64 轮口径：load 收敛后的
+            // 生效上下文 = 显式覆盖 ?: 模型训练上下文全量（不再有 8192 钳制）；
+            // 裁剪预算随之，超限溢出由引擎侧硬校验透出（CONTEXT_OVERFLOW 横幅）
             val effectiveCtx = engine.effectiveContextSize().takeIf { it > 0 } ?: AUTO_CONTEXT_CAP
             val nPredict = (request.maxTokens?.takeIf { it > 0 } ?: DEFAULT_N_PREDICT)
                 .coerceAtMost(effectiveCtx / 2)

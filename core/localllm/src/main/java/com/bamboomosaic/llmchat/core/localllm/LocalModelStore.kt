@@ -60,9 +60,44 @@ class LocalModelStore @Inject constructor(
     /** CPU 架构（首选项）。 */
     fun cpuAbi(): String = Build.SUPPORTED_ABIS?.firstOrNull().orEmpty()
 
-    /** 内存占用估算（字节）：文件大小 × 1.25（含激活/KV 余量）。仅用于不足拦截。 */
-    fun estimateRamBytes(model: LocalModelInfo): Long =
-        (model.sizeBytes * LocalLlmConstants.RAM_ESTIMATE_FACTOR).toLong()
+    /**
+     * 64 轮：SoC 型号（设备状态卡展示，无新权限）。
+     * 取值优先级：`Build.SOC_MODEL`（API 31+ 官方，如 "SM8250"）→ 系统属性
+     * `ro.soc.model`（getprop）→ `ro.board.platform`（老平台代号如 "kona"）→ 空串（UI 显示「未知」）。
+     */
+    fun socModel(): String = runCatching {
+        if (Build.VERSION.SDK_INT >= 31) {
+            val soc = Build.SOC_MODEL
+            if (!soc.isNullOrBlank()) return@runCatching soc
+        }
+        readSystemProperty("ro.soc.model").takeIf { it.isNotBlank() }
+            ?: readSystemProperty("ro.board.platform").takeIf { it.isNotBlank() }
+            ?: ""
+    }.getOrDefault("")
+
+    /** getprop 轻量读取（1s 超时兜底；getprop 输出极小，无缓冲死锁风险）。 */
+    private fun readSystemProperty(key: String): String = runCatching {
+        val proc = ProcessBuilder("getprop", key).start()
+        try {
+            if (!proc.waitFor(1, java.util.concurrent.TimeUnit.SECONDS)) {
+                proc.destroyForcibly()
+                return@runCatching ""
+            }
+            proc.inputStream.bufferedReader().readText().trim()
+        } finally {
+            proc.destroy()
+        }
+    }.getOrDefault("")
+
+    /**
+     * 内存占用估算（字节）：文件大小 × 1.25（含激活余量）+ KV cache
+     * （每 token 字节 × 有效上下文，fp16 保守口径；kvBytesPerToken=0 时跳过 KV 分项）。
+     * 仅用于加载前「明显不足」拦截与设备卡展示，非精确值。
+     */
+    fun estimateRamBytes(model: LocalModelInfo, effectiveContextTokens: Int = 0): Long {
+        val base = (model.sizeBytes * LocalLlmConstants.RAM_ESTIMATE_FACTOR).toLong()
+        return base + KvCacheEstimate.totalBytes(model.kvBytesPerToken, effectiveContextTokens)
+    }
 
     /** 模型文件是否真实存在（注册表状态即时核对，UI 红字提示用）。 */
     fun fileExists(model: LocalModelInfo): Boolean =
@@ -94,6 +129,9 @@ class LocalModelStore @Inject constructor(
                     "Not a .gguf file: $displayName",
                 )
             }
+            // 64 轮：原始文件名另存（追溯用）；展示名剥离末尾量化档位后缀（Q8_0/Q4_K_M/Q4KM…）
+            val sourceFileName = displayName
+            val displayBase = displayName.dropLast(LocalLlmConstants.GGUF_EXTENSION.length)
 
             modelsDir().mkdirs()
             val id = UUID.randomUUID().toString()
@@ -166,17 +204,31 @@ class LocalModelStore @Inject constructor(
                 throw LocalLlmException(LocalLlmErrorKind.UNSUPPORTED_ARCH, "Copied file is empty")
             }
 
-            // 5. 注册（id/文件名/展示名 + GGUF 元数据映射）
+            // 5. 注册（id/文件名/展示名 + GGUF 元数据映射；64 轮：剥量化展示名 +
+            // 原始文件名 + 每 token KV 字节供内存预检）
             val arch = info.architecture
+            val dims = info.dimensions
+            val attn = info.attention
+            val nEmb = dims?.embeddingSize ?: 0
+            val headCount = attn?.headCount ?: 0
+            val headCountKv = attn?.headCountKv ?: 0
+            val keyLength = attn?.keyLength ?: 0
+            // GQA 每层 KV 维度：优先 key_length × n_head_kv，退化 n_emb × n_head_kv / n_head，
+            // 再退化全 n_emb（无注意力元数据时偏高估，保守方向）
+            val nEmbGqa = when {
+                keyLength > 0 && headCountKv > 0 -> keyLength * headCountKv
+                nEmb > 0 && headCount > 0 && headCountKv > 0 -> nEmb * headCountKv / headCount
+                else -> nEmb
+            }
             val model = LocalModelInfo(
                 id = id,
-                displayName = displayName.removeSuffix(LocalLlmConstants.GGUF_EXTENSION),
+                displayName = QuantNaming.stripQuantSuffix(displayBase),
                 fileName = target.name,
                 sizeBytes = sizeBytes,
                 architecture = arch?.architecture ?: "unknown",
                 quantization = arch?.fileType?.let { quantLabel(it) } ?: "unknown",
                 parameterSize = info.basic?.sizeLabel ?: "",
-                contextLength = info.dimensions?.contextLength ?: 0,
+                contextLength = dims?.contextLength ?: 0,
                 hasChatTemplate = info.tokenizer?.chatTemplate?.isNotBlank() == true,
                 chatTemplatePreview = info.tokenizer?.chatTemplate?.take(96) ?: "",
                 importedAt = System.currentTimeMillis(),
@@ -185,6 +237,8 @@ class LocalModelStore @Inject constructor(
                     info.basic?.sizeLabel?.takeIf { it.isNotBlank() }?.let { append(' ').append(it) }
                     arch?.fileType?.let { append(' ').append(quantLabel(it)) }
                 },
+                sourceFileName = sourceFileName,
+                kvBytesPerToken = KvCacheEstimate.perTokenBytes(dims?.blockCount ?: 0, nEmbGqa),
             )
             val registry = settingsRepository.observeLocalModels().first()
             settingsRepository.setLocalModels(registry + model)
@@ -211,6 +265,32 @@ class LocalModelStore @Inject constructor(
     suspend fun removeRegistryEntry(id: String) {
         settingsRepository.setLocalModels(
             settingsRepository.observeLocalModels().first().filter { it.id != id },
+        )
+    }
+
+    /**
+     * 64 轮：编辑模型参数（改名 / 上下文覆盖 / 线程数），整表覆写注册表。
+     * 防御性钳制：displayName 空白保持原名；ctx 非空时下限 256（null = 跟随 llama.cpp 默认）；
+     * threads 非正视为 null（自动）、上限设备核数。UI 层已有同口径校验，此处兜底。
+     * id 不存在时静默返回（并发删除竞态）。
+     */
+    suspend fun updateModelParams(id: String, displayName: String, ctxOverride: Int?, threads: Int?) {
+        val registry = settingsRepository.observeLocalModels().first()
+        val index = registry.indexOfFirst { it.id == id }
+        if (index < 0) return
+        val target = registry[index]
+        val newName = displayName.trim().takeIf { it.isNotEmpty() } ?: target.displayName
+        val newCtx = ctxOverride?.takeIf { it > 0 }?.coerceAtLeast(LocalLlmConstants.MIN_CONTEXT_SIZE)
+        val newThreads = threads?.takeIf { it > 0 }
+            ?.coerceAtMost(Runtime.getRuntime().availableProcessors().coerceAtLeast(1))
+        settingsRepository.setLocalModels(
+            registry.toMutableList().also {
+                it[index] = target.copy(
+                    displayName = newName,
+                    ctxOverride = newCtx,
+                    threads = newThreads,
+                )
+            },
         )
     }
 

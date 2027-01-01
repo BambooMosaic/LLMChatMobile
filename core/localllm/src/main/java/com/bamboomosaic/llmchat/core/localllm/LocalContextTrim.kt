@@ -12,10 +12,14 @@ internal object LocalLlmConstants {
     const val GGUF_EXTENSION = ".gguf"
 
     /**
-     * 内存占用估算系数：模型文件全量 mmap 后 + 运行时激活/KV 开销。
+     * 内存占用估算系数：模型文件全量 mmap 后 + 运行时激活开销。
      * 估算值仅用于「资源明显不足」的加载前拦截（规格 §六.5），非精确值。
+     * 64 轮：KV 开销不再折在系数里，按 kvBytesPerToken × 有效上下文单列（见 KvCacheEstimate）。
      */
     const val RAM_ESTIMATE_FACTOR = 1.25
+
+    /** 64 轮：上下文显式值下限（与 C++ 侧硬下限一致；编辑对话框同口径校验）。 */
+    const val MIN_CONTEXT_SIZE = 256
 }
 
 /**

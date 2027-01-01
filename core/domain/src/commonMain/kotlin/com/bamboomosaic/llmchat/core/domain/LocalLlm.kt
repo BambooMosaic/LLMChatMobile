@@ -31,6 +31,24 @@ data class LocalModelInfo(
     val importedAt: Long,
     /** 文件描述（llama_model_desc 同源的静态元数据组合，仅展示）。 */
     val modelDesc: String,
+    /**
+     * 64 轮：导入时的原始文件名（含 .gguf 扩展）。displayName 自 64 轮起为剥离量化
+     * 后缀的派生名，原始名另存于此供追溯；旧注册表条目无此字段（decode 默认空串），
+     * 此时 displayName 已含量化后缀，不做强制迁移（用户可在编辑对话框自行改名）。
+     */
+    val sourceFileName: String = "",
+    /**
+     * 64 轮：上下文长度覆盖（null = 跟随 llama.cpp 默认语义 n_ctx=0 == 模型训练
+     * 上下文全量；显式值原样透传 JNI，不再有 62 轮的 8192 自动钳制）。
+     */
+    val ctxOverride: Int? = null,
+    /** 64 轮：推理线程数（null = 自动 hardware_concurrency）。 */
+    val threads: Int? = null,
+    /**
+     * 64 轮：每 context token 的 KV cache 字节（fp16 保守口径，导入时按 GGUF 元数据
+     * 算一次：2×n_layer×n_emb_gqa×2B；0 = 元数据缺失/旧条目，预检跳过 KV 分项）。
+     */
+    val kvBytesPerToken: Long = 0,
 )
 
 /** 62 轮：本地引擎状态（UI 在模型管理页与错误横幅消费）。 */
@@ -133,10 +151,12 @@ interface LocalLlmEngine {
 
     /**
      * 加载模型（幂等：已加载同一模型直接返回）。加载期间再调用会挂起排队。
-     * @param contextSize 请求上下文长度（0 = 自动：min(模型训练上下文, 8192)）
-     * @throws LocalLlmException 加载失败（含内存预检查不足）
+     * @param contextSize 请求上下文长度（0 = llama.cpp 默认语义：模型训练上下文全量；
+     *   64 轮起不再有 min(8192, 训练值) 自动钳制——64 轮内存预检按有效 ctx 估 KV cache）
+     * @param threads 推理线程数（0 = 自动 hardware_concurrency）
+     * @throws LocalLlmException 加载失败（含内存预检查不足：模型体积×1.25 + KV cache 估算）
      */
-    suspend fun load(model: LocalModelInfo, contextSize: Int = 0)
+    suspend fun load(model: LocalModelInfo, contextSize: Int = 0, threads: Int = 0)
 
     /** 卸载当前模型（生成中先取消再卸载）。幂等。 */
     suspend fun unload()

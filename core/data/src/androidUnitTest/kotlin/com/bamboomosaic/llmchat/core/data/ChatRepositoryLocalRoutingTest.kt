@@ -92,7 +92,7 @@ class ChatRepositoryLocalRoutingTest {
         override val loadedModel = MutableStateFlow<LocalModelInfo?>(model)
         override fun isSupported() = true
         var lastRequest: LocalChatRequest? = null
-        override suspend fun load(model: LocalModelInfo, contextSize: Int) {}
+        override suspend fun load(model: LocalModelInfo, contextSize: Int, threads: Int) {}
         override suspend fun unload() {}
         override suspend fun cancel() {}
         override fun stream(request: LocalChatRequest): Flow<LocalChatChunk> = flow {

@@ -53,8 +53,11 @@ class LlamaNative private constructor(nativeLibDir: String) {
 
     // ===== 62 轮扩展（ai_chat.cpp 尾部新增函数）=====
 
-    /** 设置请求上下文长度（0 = 自动）；load() 时按 n_ctx_train 收敛生效。 */
+    /** 设置请求上下文长度（0 = llama.cpp 默认语义：模型训练上下文全量；64 轮起无 8192 钳制）。 */
     external fun setRequestedContextSize(nCtx: Int)
+
+    /** 64 轮：设置推理线程数（0 = 自动 hardware_concurrency 收敛）；prepare() 建 context 时生效。 */
+    external fun setRequestedThreads(nThreads: Int)
 
     /** 设置本轮采样参数（top_p <= 0 表示不设置）。 */
     external fun setSamplingParams(temp: Float, topP: Float)
