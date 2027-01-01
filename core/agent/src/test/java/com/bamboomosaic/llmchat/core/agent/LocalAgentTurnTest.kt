@@ -38,7 +38,7 @@ class LocalAgentTurnTest {
         override val loadedModelId: StateFlow<String?> = MutableStateFlow("model-1")
         override val loadedModel: StateFlow<LocalModelInfo?> = MutableStateFlow(null)
         override fun isSupported(): Boolean = true
-        override suspend fun load(model: LocalModelInfo, contextSize: Int) = Unit
+        override suspend fun load(model: LocalModelInfo, contextSize: Int, threads: Int) = Unit
         override suspend fun unload() = Unit
         override suspend fun cancel() = Unit
         override fun stream(request: LocalChatRequest): Flow<LocalChatChunk> {
