@@ -665,6 +665,200 @@ Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_nativeThink
     return env->NewStringUTF(g_think_end_tag.c_str());
 }
 
+/* 63 轮适配：渲染产物 → token 化 + 上下文硬校验 + 采样器重建 + 批量预填充 + 位置推进。
+ * 从 processFullConversation 尾部抽取共用（行为逐字节一致），供带工具渲染路径复用。
+ * 返回值：0 成功 / 2 token 超出上下文 / 3 decode 失败。
+ */
+static jint prefill_and_arm(const std::string &formatted, jint n_predict) {
+    // Tokenize：显式模板产物已含特殊 token（add_special=false）；
+    // 无显式模板的通用渲染交由 vocab 默认的 BOS 语义（add_special=true）。
+    const bool has_chat_template = common_chat_templates_was_explicit(g_chat_templates.get());
+    const auto tokens = common_tokenize(g_context, formatted, !has_chat_template, true);
+
+    // 上下文硬校验（Kotlin 侧已按 budget 裁剪历史，此处兜底防溢出）
+    const int max_tokens = g_context_size - OVERFLOW_HEADROOM;
+    if ((int) tokens.size() > max_tokens) {
+        LOGe("%s: prompt %d tokens exceeds context %d", __func__, (int) tokens.size(), g_context_size);
+        return 2;
+    }
+
+    // 重建采样器（应用本轮温度/top_p）
+    common_sampler_free(g_sampler);
+    g_sampler = new_sampler_with(g_sampling_temp, g_sampling_top_p);
+    if (!g_sampler) { return 3; }
+
+    // 批量预填充（最后一位取 logit 供采样）
+    if (decode_tokens_in_batches(g_context, g_batch, tokens, current_position, true)) {
+        LOGe("%s: decode failed", __func__);
+        return 3;
+    }
+
+    current_position = (int) tokens.size();
+    system_prompt_position = 0;
+    g_last_prompt_tokens = (long) tokens.size();
+
+    // 生成长度收敛：请求值与剩余上下文取小（至少留 2 位余量）
+    int predict = n_predict > 0 ? n_predict : 1024;
+    const int remaining = g_context_size - OVERFLOW_HEADROOM - current_position;
+    if (remaining <= 0) { return 2; }
+    stop_generation_position = current_position + std::min(predict, remaining);
+    LOGi("%s: prompt %d tokens, n_predict %d, stop at %d",
+         __func__, (int) tokens.size(), predict, stop_generation_position);
+    return 0;
+}
+
+/* =========================================================================
+ * 63 轮适配（LLMChatMobile core/localllm）——智能体本地路径的工具声明透传。
+ * 新增独立 JNI 函数，不改上游函数体；改动全部隔离在本适配层。
+ *
+ * messagesJson = OpenAI chat 格式消息数组（role/content/tool_calls/tool_call_id，
+ * 由 Kotlin 侧 LocalWireJson 构造，与云端 wire 层同构）；
+ * toolsJson = OpenAI tools 数组（type=function + function{name,description,parameters}）。
+ *
+ * 渲染走 jinja（llama.cpp minja 模板原生支持 tools 透传：Qwen3 等模板会在 system
+ * 内声明工具并教学 <tool_call> 输出约定——这是本地 Agent 工具调用的提示侧基础）。
+ * jinja 失败（罕见模板不支持）时回退纯文本渲染，并把工具清单以文本追加到 system
+ * 末尾，保证模型至少仍能从提示词得知可用工具（解析靠 Kotlin 侧 <tool_call> 块解析器）。
+ * 返回值：0 成功 / 1 无模型/JSON 解析失败 / 2 超上下文 / 3 decode 失败。
+ * ========================================================================= */
+
+/* 工具清单 → 纯文本（jinja 回退路径用；schema 压缩成单行防超长）。 */
+static std::string tools_as_plain_text(const std::vector<common_chat_tool> &tools) {
+    if (tools.empty()) { return ""; }
+    std::string out = "\n\n[可用工具] 调用方式：在回复中输出 <tool_call>{\"name\":\"工具名\",\"arguments\":{...参数}}</tool_call>，每个调用一个块。可用工具：";
+    for (const auto &t : tools) {
+        out += "\n- " + t.name + ": " + t.description;
+        if (!t.parameters.empty()) { out += "（参数 JSON Schema: " + t.parameters + "）"; }
+    }
+    return out;
+}
+
+extern "C"
+JNIEXPORT jint JNICALL
+Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_processFullConversationWithTools(
+        JNIEnv *env,
+        jobject /*unused*/,
+        jstring jsystem_prompt,
+        jstring jmessages_json,
+        jstring jtools_json,
+        jint n_predict) {
+    if (!g_model || !g_context) { return 1; }
+
+    // 重置长短期状态（每轮全量重渲染语义，与 processFullConversation 相同）
+    reset_long_term_states();
+    reset_short_term_states();
+    g_think_start_tag.clear();
+    g_think_end_tag.clear();
+
+    // 组装消息序列（system 置首；会话消息从 OpenAI 格式 JSON 解析，含 tool_calls/tool 结果）
+    std::vector<common_chat_msg> msgs;
+    if (jsystem_prompt != nullptr) {
+        const auto *sys = env->GetStringUTFChars(jsystem_prompt, nullptr);
+        if (sys != nullptr && sys[0] != '\0') {
+            common_chat_msg sys_msg;
+            sys_msg.role = ROLE_SYSTEM;
+            sys_msg.content = sys;
+            msgs.push_back(std::move(sys_msg));
+        }
+        if (sys != nullptr) { env->ReleaseStringUTFChars(jsystem_prompt, sys); }
+    }
+
+    // 解析消息数组：解析失败按无消息处理（返回 1，Kotlin 侧映射本地异常不重试）
+    {
+        const auto *messages_json = env->GetStringUTFChars(jmessages_json, nullptr);
+        bool parsed_ok = false;
+        try {
+            const auto parsed = common_json::parse(messages_json ? messages_json : "[]");
+            if (!parsed.is_discarded() && parsed.is_array()) {
+                auto conversation = common_chat_msgs_parse_oaicompat(parsed);
+                for (auto &m : conversation) {
+                    if (m.role != ROLE_SYSTEM) { msgs.push_back(std::move(m)); }
+                }
+                parsed_ok = true;
+            }
+        } catch (const std::exception &e) {
+            LOGw("%s: messages parse failed: %s", __func__, e.what());
+        } catch (...) {
+            LOGw("%s: messages parse failed (unknown)", __func__);
+        }
+        if (messages_json != nullptr) { env->ReleaseStringUTFChars(jmessages_json, messages_json); }
+        if (!parsed_ok) { return 1; }
+    }
+    if (msgs.empty()) { return 1; }
+
+    // 解析工具声明数组（解析失败按无工具处理——模型退化为纯文本回复，不崩）
+    std::vector<common_chat_tool> tools;
+    if (jtools_json != nullptr) {
+        const auto *tools_json = env->GetStringUTFChars(jtools_json, nullptr);
+        try {
+            const auto parsed = common_json::parse(tools_json ? tools_json : "[]");
+            if (!parsed.is_discarded() && parsed.is_array()) {
+                tools = common_chat_tools_parse_oaicompat(parsed);
+            }
+        } catch (const std::exception &e) {
+            LOGw("%s: tools parse failed: %s", __func__, e.what());
+            tools.clear();
+        } catch (...) {
+            LOGw("%s: tools parse failed (unknown)", __func__);
+            tools.clear();
+        }
+        if (tools_json != nullptr) { env->ReleaseStringUTFChars(jtools_json, tools_json); }
+    }
+
+    // 渲染：优先 jinja + tools 透传（minja 原生支持）；失败回退纯文本 + 工具清单文本。
+    std::string formatted;
+    bool rendered = false;
+    try {
+        common_chat_templates_inputs inputs;
+        inputs.messages = msgs;
+        inputs.add_generation_prompt = true;
+        inputs.use_jinja = true;
+        inputs.tools = tools;
+        auto params = common_chat_templates_apply(g_chat_templates.get(), inputs);
+        formatted = params.prompt.str();
+        if (!formatted.empty()) {
+            g_think_start_tag = params.thinking_start_tag;
+            if (params.thinking_end_tags.empty()) {
+                g_think_end_tag.clear();
+            } else {
+                g_think_end_tag = params.thinking_end_tags.front();
+            }
+            rendered = true;
+        }
+    } catch (const std::exception &e) {
+        LOGw("%s: jinja render with tools failed (%s), fallback to plain text", __func__, e.what());
+    } catch (...) {
+        LOGw("%s: jinja render with tools failed (unknown), fallback to plain text", __func__);
+    }
+    if (!rendered) {
+        g_think_start_tag.clear();
+        g_think_end_tag.clear();
+        // 纯文本兜底：工具清单追加到 system（msgs[0]），逐条 format_single 增量渲染
+        const std::string tools_text = tools_as_plain_text(tools);
+        if (!tools_text.empty() && !msgs.empty() && msgs.front().role == ROLE_SYSTEM) {
+            msgs.front().content += tools_text;
+        }
+        std::vector<common_chat_msg> past;
+        for (size_t i = 0; i < msgs.size(); ++i) {
+            const bool add_ass = (i == msgs.size() - 1);  // 末条补 generation prompt
+            formatted += common_chat_format_single(
+                    g_chat_templates.get(), past, msgs[i], add_ass, /* use_jinja */ false);
+            past.push_back(msgs[i]);
+        }
+    }
+    // 渲染产物为空且无显式模板 → 兜底纯文本拼接（与 processFullConversation 同款）
+    if (formatted.empty()) {
+        for (const auto &m : msgs) {
+            formatted += m.role;
+            formatted += ": ";
+            formatted += m.content;
+            formatted += "\n";
+        }
+    }
+
+    return prefill_and_arm(formatted, n_predict);
+}
+
 /* 全量对话渲染 + 预填充。
  * 返回值：0 成功 / 1 无模型或上下文未初始化 / 2 token 超出上下文 / 3 decode 失败。
  * roles/contents 与 Kotlin 侧 List<String> 一一对应（已过滤 system 角色，system 单独传）。
@@ -763,39 +957,6 @@ Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_processFull
         }
     }
 
-    // Tokenize：显式模板产物已含特殊 token（add_special=false）；
-    // 无显式模板的通用渲染交由 vocab 默认的 BOS 语义（add_special=true）。
-    const bool has_chat_template = common_chat_templates_was_explicit(g_chat_templates.get());
-    const auto tokens = common_tokenize(g_context, formatted, !has_chat_template, true);
-
-    // 上下文硬校验（Kotlin 侧已按 budget 裁剪历史，此处兜底防溢出）
-    const int max_tokens = g_context_size - OVERFLOW_HEADROOM;
-    if ((int) tokens.size() > max_tokens) {
-        LOGe("%s: prompt %d tokens exceeds context %d", __func__, (int) tokens.size(), g_context_size);
-        return 2;
-    }
-
-    // 重建采样器（应用本轮温度/top_p）
-    common_sampler_free(g_sampler);
-    g_sampler = new_sampler_with(g_sampling_temp, g_sampling_top_p);
-    if (!g_sampler) { return 3; }
-
-    // 批量预填充（最后一位取 logit 供采样）
-    if (decode_tokens_in_batches(g_context, g_batch, tokens, current_position, true)) {
-        LOGe("%s: decode failed", __func__);
-        return 3;
-    }
-
-    current_position = (int) tokens.size();
-    system_prompt_position = 0;
-    g_last_prompt_tokens = (long) tokens.size();
-
-    // 生成长度收敛：请求值与剩余上下文取小（至少留 2 位余量）
-    int predict = n_predict > 0 ? n_predict : 1024;
-    const int remaining = g_context_size - OVERFLOW_HEADROOM - current_position;
-    if (remaining <= 0) { return 2; }
-    stop_generation_position = current_position + std::min(predict, remaining);
-    LOGi("%s: prompt %d tokens, n_predict %d, stop at %d",
-         __func__, (int) tokens.size(), predict, stop_generation_position);
-    return 0;
+    // 63 轮适配：token 化 + 预填充 + 位置推进收敛到共用尾部（行为与原内联实现一致）
+    return prefill_and_arm(formatted, n_predict);
 }

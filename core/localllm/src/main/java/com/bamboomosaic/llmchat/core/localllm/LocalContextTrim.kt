@@ -34,24 +34,41 @@ internal object LocalContextTrim {
     fun estimateTokens(text: String): Int = (text.length / 2).coerceAtLeast(1)
 
     /**
+     * 63 轮：单条消息成本（Agent 工具轮的参数 JSON 与工具结果内嵌在 toolCalls 里，
+     * 只算 content 会大幅低估；按「content + 各调用的参数与结果」合计，估算口径同 estimateTokens）。
+     */
+    private fun costOf(m: ChatMessage): Int {
+        var chars = m.content.length
+        for (c in m.toolCalls) {
+            chars += c.argumentsJson.length
+            chars += c.result?.length ?: 0
+        }
+        return (chars / 2).coerceAtLeast(1)
+    }
+
+    /**
      * @param budget prompt 可用 token 预算（ctx - nPredict - headroom）
+     * @param fixedCost 63 轮：历史之外的固定渲染成本估算（system + 工具 schema 透传渲染，
+     *   两者永不裁剪但占预算——Agent 本地路径 23 个工具 schema 实际渲染成千 token，
+     *   不计入会把历史放得过多导致引擎侧上下文溢出）
      * @return 裁剪后的消息列表（含 system，顺序不变；不会为空除非输入本身为空）
      */
-    fun trim(messages: List<ChatMessage>, budget: Int): List<ChatMessage> {
+    fun trim(messages: List<ChatMessage>, budget: Int, fixedCost: Int = 0): List<ChatMessage> {
         if (messages.isEmpty() || budget <= 0) return messages
         val system = messages.lastOrNull { it.role == MessageRole.SYSTEM }
         val systemCost = system?.let { estimateTokens(it.content) } ?: 0
-        if (systemCost > budget) {
-            // system 本身超预算：只剩 system（引擎侧会因超限报错，比静默丢 system 更明确）
+        val overhead = systemCost + fixedCost.coerceAtLeast(0)
+        if (overhead >= budget) {
+            // system(+工具) 本身吃满预算：只剩 system（引擎侧会因超限报错，比静默丢 system 更明确）
             return listOfNotNull(system)
         }
         val conversation = messages.filter { it.role != MessageRole.SYSTEM }
-        var remaining = budget - systemCost
+        var remaining = budget - overhead
         var start = 0
         // 成对丢弃：从最旧开始，直到剩余消息估算放得下
         while (start < conversation.size &&
             conversation.subList(start, conversation.size)
-                .sumOf { estimateTokens(it.content) } > remaining
+                .sumOf { costOf(it) } > remaining
         ) {
             start++
         }

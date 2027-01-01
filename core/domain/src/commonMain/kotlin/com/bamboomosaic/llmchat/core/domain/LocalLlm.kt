@@ -75,6 +75,13 @@ enum class LocalLlmErrorKind {
     UNKNOWN,
 }
 
+/** 63 轮：本地 Agent 路径的工具声明（OpenAI function calling 语义；parametersJson = JSON Schema 字符串）。 */
+data class LocalToolSpec(
+    val name: String,
+    val description: String,
+    val parametersJson: String,
+)
+
 /** 62 轮：本地一轮对话请求（与云端 sendChatStream 参数语义对齐的子集）。 */
 data class LocalChatRequest(
     /** 完整历史（含 system；引擎自行裁剪到上下文预算内）。 */
@@ -83,6 +90,12 @@ data class LocalChatRequest(
     val maxTokens: Int? = null,
     val temperature: Float? = null,
     val topP: Float? = null,
+    /**
+     * 63 轮：Agent 本地路径的工具声明；null/空 = 普通聊天不透传（62 轮渲染路径字节不变）。
+     * 非 null 时引擎走 jinja tools 透传渲染（minja 模板支持），模型按 <tool_call> 约定输出，
+     * 解析在 core/agent 适配层（LocalAgentTurn）完成，domain 保持纯数据。
+     */
+    val tools: List<LocalToolSpec>? = null,
 )
 
 /** 62 轮：本地流式块（Delta 正文流；Reasoning 思考流与正文分开，模式同云端 SseEvent）。 */

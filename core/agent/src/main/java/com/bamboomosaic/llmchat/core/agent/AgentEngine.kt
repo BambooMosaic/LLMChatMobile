@@ -2,6 +2,7 @@ package com.bamboomosaic.llmchat.core.agent
 
 import com.bamboomosaic.llmchat.core.domain.ApiError
 import com.bamboomosaic.llmchat.core.domain.ChatMessage
+import com.bamboomosaic.llmchat.core.domain.LocalChatRouter
 import com.bamboomosaic.llmchat.core.domain.MessageRole
 import com.bamboomosaic.llmchat.core.domain.ToolCallInfo
 import com.bamboomosaic.llmchat.core.network.OpenAiSseClient
@@ -22,10 +23,16 @@ import javax.inject.Inject
  * 2. 累计 token 预算（tokenBudget）
  * 3. 相同工具+相同参数的重复调用直接复用上次结果（杀循环）
  * 4. 协程取消（停止按钮）在每轮开始 / 每次工具执行前检查
+ *
+ * 63 轮：本地模型开放——每轮模型调用前先问 [LocalChatRouter]（返回 null = 云端，行为与
+ * 62 轮前逐字节一致）；返回引擎时走 [LocalAgentTurn]（本地流 + <tool_call> 块解析 → 同构
+ * SseEvent），循环/工具执行/结果回传/熔断全部复用，对本地模型零特殊分支。
+ * Hilt 注入非空绑定（LocalLlmModule @Binds）；JVM 测试直接构造时缺省 null = 恒云端。
  */
 class AgentEngine @Inject constructor(
     private val sseClient: OpenAiSseClient,
     private val toolRegistry: ToolRegistry,
+    private val localChatRouter: LocalChatRouter? = null,
 ) {
 
     fun run(params: AgentRunParams): Flow<AgentEvent> = flow {
@@ -121,19 +128,37 @@ class AgentEngine @Inject constructor(
                 roundCacheHit = 0L
                 roundReasoningTokens = 0L
                 try {
-                    sseClient.stream(
-                        baseUrl = params.baseUrl,
-                        apiKey = params.apiKey,
-                        model = params.model,
-                        messages = working,
-                        thinkingEnabled = params.thinkingEnabled,
-                        // 56 轮：API 思考强度覆盖（非 null 时接管 thinking/reasoning_effort 构造）
-                        thinkingEffort = params.thinkingEffort,
-                        maxTokens = params.maxTokens,
-                        temperature = params.temperature,
-                        topP = params.topP,
-                        tools = allowedSpecs,
-                    ).collect { event ->
+                    // 63 轮：本地模型路由（用户显式选中本地模型 = 明确意图，router 侧按需自动加载）。
+                    // 返回 null → 云端 SSE 路径（62 轮前行为逐字节不变）；非 null → 本地流 +
+                    // <tool_call> 块解析，产出与云端同构的 SseEvent（下方 when 消费零分支差异）。
+                    // router 抛 LocalLlmException（自动加载失败/超时）直接落 roundError——
+                    // 非限流/超时/IOException 类异常不满足重试条件，快速失败透出横幅。
+                    val localEngine = localChatRouter?.activeEngine()
+                    val modelEvents = if (localEngine != null) {
+                        LocalAgentTurn.stream(
+                            engine = localEngine,
+                            messages = working,
+                            tools = allowedSpecs,
+                            maxTokens = params.maxTokens,
+                            temperature = params.temperature,
+                            topP = params.topP,
+                        )
+                    } else {
+                        sseClient.stream(
+                            baseUrl = params.baseUrl,
+                            apiKey = params.apiKey,
+                            model = params.model,
+                            messages = working,
+                            thinkingEnabled = params.thinkingEnabled,
+                            // 56 轮：API 思考强度覆盖（非 null 时接管 thinking/reasoning_effort 构造）
+                            thinkingEffort = params.thinkingEffort,
+                            maxTokens = params.maxTokens,
+                            temperature = params.temperature,
+                            topP = params.topP,
+                            tools = allowedSpecs,
+                        )
+                    }
+                    modelEvents.collect { event ->
                         when (event) {
                             is SseEvent.Text -> {
                                 roundText.append(event.chunk)

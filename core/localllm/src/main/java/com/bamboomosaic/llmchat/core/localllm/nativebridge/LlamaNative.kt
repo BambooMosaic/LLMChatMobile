@@ -92,4 +92,18 @@ class LlamaNative private constructor(nativeLibDir: String) {
 
     private external fun nativeThinkStartTag(): String
     private external fun nativeThinkEndTag(): String
+
+    /**
+     * 63 轮：带工具声明的全量对话渲染 + 预填充（智能体本地路径）。
+     * messagesJson = OpenAI chat 格式消息数组（role/content/tool_calls/tool_call_id，
+     * 由 [com.bamboomosaic.llmchat.core.localllm.LocalWireJson] 构造，与云端 wire 层同构）；
+     * toolsJson = OpenAI tools 数组。jinja（minja）模板原生支持 tools 透传。
+     * 返回值同 [processFullConversation]（0 成功 / 1 无模型或 JSON 解析失败 / 2 超上下文 / 3 decode 失败）。
+     */
+    external fun processFullConversationWithTools(
+        systemPrompt: String?,
+        messagesJson: String,
+        toolsJson: String,
+        nPredict: Int,
+    ): Int
 }

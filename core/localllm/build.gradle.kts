@@ -73,6 +73,8 @@ dependencies {
     // Hilt 绑定在 app 图聚合（core:data 提供 SettingsRepository 实现）
     implementation(project(":core:domain"))
     implementation(libs.kotlinx.coroutines.android)
+    // 63 轮：LocalWireJson 构造 OpenAI 格式 messages/tools JSON（Agent 本地路径）
+    implementation(libs.kotlinx.serialization.json)
     // Hilt（@Module/@Binds/@Inject/@Singleton + dagger.Lazy；与全应用同一 SingletonComponent 图）
     implementation(libs.hilt.android)
     ksp(libs.hilt.android.compiler)

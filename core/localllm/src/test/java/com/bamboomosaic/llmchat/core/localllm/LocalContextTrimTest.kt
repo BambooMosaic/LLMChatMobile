@@ -79,6 +79,24 @@ class LocalContextTrimTest {
     }
 
     @Test
+    fun `fixedCost shrinks history budget`() {
+        // 63 轮：工具 schema 透传渲染固定成本计入预算——历史被裁得更紧
+        val msgs = listOf(
+            ChatMessage(MessageRole.SYSTEM, "sys"),
+            user("one"),
+            user("two"),
+            user("three four five six seven eight nine ten eleven twelve"),
+        )
+        val withoutFixed = LocalContextTrim.trim(msgs, budget = 6)
+        val withFixed = LocalContextTrim.trim(msgs, budget = 6, fixedCost = 5)
+        assertTrue(withFixed.size <= withoutFixed.size)
+        // 极端：固定成本吃满预算 → 只剩 system
+        val onlySystem = LocalContextTrim.trim(msgs, budget = 6, fixedCost = 100)
+        assertEquals(1, onlySystem.size)
+        assertTrue(onlySystem.first().role == MessageRole.SYSTEM)
+    }
+
+    @Test
     fun `estimate tokens conservative`() {
         assertTrue(LocalContextTrim.estimateTokens("") >= 1)
         assertEquals(5, LocalContextTrim.estimateTokens("1234567890"))

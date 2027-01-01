@@ -57,6 +57,12 @@ class LocalLlmServiceImpl @Inject constructor(
 
         /** 上下文预算保留（渲染开销/采样余量）。 */
         private const val CONTEXT_HEADROOM = 64
+
+        /**
+         * 63 轮：工具透传渲染的脚手架固定成本（jinja 把工具声明包进 <tool_call> 约定
+         * 教学/分隔标记的额外 token，估算值取保守常数；仅在带工具请求时计入）。
+         */
+        private const val TOOLS_RENDER_SCAFFOLD_TOKENS = 256
     }
 
     private val _state = MutableStateFlow<LocalEngineState>(LocalEngineState.Idle)
@@ -224,21 +230,43 @@ class LocalLlmServiceImpl @Inject constructor(
             val nPredict = (request.maxTokens?.takeIf { it > 0 } ?: DEFAULT_N_PREDICT)
                 .coerceAtMost(effectiveCtx / 2)
             val budget = effectiveCtx - nPredict - CONTEXT_HEADROOM
-            val trimmed = LocalContextTrim.trim(request.messages, budget)
+            // 63 轮：工具 schema 透传渲染是固定成本（jinja 把全部工具声明渲染进 prompt），
+            // 计入裁剪预算防历史挤爆上下文（e2e 实锤：23 工具未计入 → Prompt tokens exceed context）
+            val toolsFixedCost = request.tools?.sumOf { tool ->
+                LocalContextTrim.estimateTokens(tool.name + tool.description + tool.parametersJson)
+            } ?: 0
+            val scaffold = if (toolsFixedCost > 0) TOOLS_RENDER_SCAFFOLD_TOKENS else 0
+            val trimmed = LocalContextTrim.trim(
+                request.messages,
+                budget,
+                fixedCost = toolsFixedCost + scaffold,
+            )
 
             val systemPrompt = trimmed.firstOrNull { it.role == MessageRole.SYSTEM }
                 ?.content.orEmpty()
             val history = trimmed.filter { it.role != MessageRole.SYSTEM }
-            val roles = history.map { it.role.wireName() }.toTypedArray()
-            val contents = history.map { it.content }.toTypedArray()
 
             engine.setSamplingParams(request.temperature ?: 0.3f, request.topP ?: 0.0f)
-            val resultCode = engine.processFullConversation(
-                systemPrompt.ifBlank { null },
-                roles,
-                contents,
-                nPredict,
-            )
+            // 63 轮：Agent 本地路径（带工具声明）走 jinja tools 透传渲染；普通聊天路径
+            // 逐字节走 62 轮老路径（tools 为 null 时行为完全不变）
+            val requestTools = request.tools
+            val resultCode = if (!requestTools.isNullOrEmpty()) {
+                engine.processFullConversationWithTools(
+                    systemPrompt.ifBlank { null },
+                    LocalWireJson.buildMessagesJson(history),
+                    LocalWireJson.buildToolsJson(requestTools),
+                    nPredict,
+                )
+            } else {
+                val roles = history.map { it.role.wireName() }.toTypedArray()
+                val contents = history.map { it.content }.toTypedArray()
+                engine.processFullConversation(
+                    systemPrompt.ifBlank { null },
+                    roles,
+                    contents,
+                    nPredict,
+                )
+            }
             if (resultCode != 0) {
                 throw mapProcessResult(resultCode, effectiveCtx)
             }
