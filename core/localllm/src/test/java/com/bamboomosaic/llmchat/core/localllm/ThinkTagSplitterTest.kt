@@ -103,4 +103,35 @@ class ThinkTagSplitterTest {
         assertTrue(parts.first() is ThinkTagSplitter.SplitPart.Reasoning)
         assertTrue(parts.last() is ThinkTagSplitter.SplitPart.Text)
     }
+
+    // ==================== 64 轮：模板预填开始标签（startInside 模式，MiniCPM5 等） ====================
+
+    @Test
+    fun `startInside mode folds reasoning until end tag`() {
+        // MiniCPM5 形态：prompt 尾部预填 <think> + 换行，模型输出只有思考正文 + </think> + 答案
+        val sp = ThinkTagSplitter(startTag = "", endTag = "</think>", startInside = true)
+        val (text, reasoning) = feedAll(
+            sp,
+            listOf("首先分析问题", "，然后给出结论。</think>", "结论是 42"),
+        )
+        assertEquals("首先分析问题，然后给出结论。", reasoning)
+        assertEquals("结论是 42", text)
+    }
+
+    @Test
+    fun `startInside mode unclosed flushes as reasoning`() {
+        val sp = ThinkTagSplitter(startTag = "", endTag = "</think>", startInside = true)
+        val (text, reasoning) = feedAll(sp, listOf("整段思考", "没有闭合"))
+        assertEquals("", text)
+        assertEquals("整段思考没有闭合", reasoning)
+    }
+
+    @Test
+    fun `end tag only without startInside stays disabled`() {
+        // 64 轮回归锚点：无开始标签且未声明预填 = 维持关闭（不误伤旧调用方）
+        val sp = ThinkTagSplitter(startTag = "", endTag = "</think>")
+        val (text, reasoning) = feedAll(sp, listOf("plain </think> text"))
+        assertEquals("plain </think> text", text)
+        assertEquals("", reasoning)
+    }
 }

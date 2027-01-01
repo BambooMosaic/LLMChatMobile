@@ -302,9 +302,14 @@ class LocalLlmServiceImpl @Inject constructor(
                 throw mapProcessResult(resultCode, effectiveCtx)
             }
 
-            // <think> 分流器（jinja 模板识别的标签；空 = 关闭分流）
+            // <think> 分流器（jinja 模板识别的标签；空 = 关闭分流）。
+            // 64 轮：模板预填开始标签（MiniCPM5 等）时以「已在思考内」启动，只等 </think> 闭合
             val tags = engine.thinkTags()
-            val splitter = ThinkTagSplitter(tags.first.takeIf { it.isNotBlank() }, tags.second.takeIf { it.isNotBlank() })
+            val splitter = ThinkTagSplitter(
+                tags.first.takeIf { it.isNotBlank() },
+                tags.second.takeIf { it.isNotBlank() },
+                startInside = engine.thinkStartsInside(),
+            )
 
             var genTokens = 0
             while (!cancelRequested.get()) {

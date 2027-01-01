@@ -52,6 +52,9 @@ static long g_last_prompt_tokens = 0;
 /* 全量渲染产生的思考标签（jinja 模板支持 thinking 时非空，供 Kotlin <think> 分流）。 */
 static std::string g_think_start_tag;
 static std::string g_think_end_tag;
+/* 64 轮适配：模板把开始标签预填进 prompt 尾部（MiniCPM5 等 enable_thinking 模板）时为 true
+ * ——模型输出不再含开始标签、只含 </think>，Kotlin 分流器以「已在思考内」状态启动。 */
+static bool g_think_starts_inside = false;
 
 /* =========================================================================
  * 64 轮补适配：高级 JSON 参数（逐模型 llama.cpp 加载期/采样覆盖层）
@@ -848,6 +851,30 @@ Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_nativeThink
     return env->NewStringUTF(g_think_start_tag.c_str());
 }
 
+/* 64 轮适配：预填检测——渲染完成后若 prompt 尾部（容差尾部空白）恰为开始标签，
+ * 即模板预填形态（MiniCPM5 等 enable_thinking 模板），模型流不含开始标签。 */
+static void update_think_prefill(const std::string &formatted) {
+    g_think_starts_inside = false;
+    if (g_think_start_tag.empty()) { return; }
+    std::string trimmed = formatted;
+    while (!trimmed.empty() && (trimmed.back() == '\n' || trimmed.back() == '\r' ||
+                                trimmed.back() == ' ' || trimmed.back() == '\t')) {
+        trimmed.pop_back();
+    }
+    if (trimmed.size() >= g_think_start_tag.size() &&
+        trimmed.compare(trimmed.size() - g_think_start_tag.size(),
+                        g_think_start_tag.size(), g_think_start_tag) == 0) {
+        g_think_starts_inside = true;
+        LOGi("%s: think start tag prefilled in prompt, stream starts inside think", __func__);
+    }
+}
+
+extern "C"
+JNIEXPORT jboolean JNICALL
+Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_nativeThinkStartsInside(JNIEnv *env, jobject /*unused*/) {
+    return g_think_starts_inside ? JNI_TRUE : JNI_FALSE;
+}
+
 extern "C"
 JNIEXPORT jstring JNICALL
 Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_nativeThinkEndTag(JNIEnv *env, jobject /*unused*/) {
@@ -938,6 +965,7 @@ Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_processFull
     reset_short_term_states();
     g_think_start_tag.clear();
     g_think_end_tag.clear();
+    g_think_starts_inside = false;
 
     // 组装消息序列（system 置首；会话消息从 OpenAI 格式 JSON 解析，含 tool_calls/tool 结果）
     std::vector<common_chat_msg> msgs;
@@ -1012,6 +1040,7 @@ Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_processFull
             } else {
                 g_think_end_tag = params.thinking_end_tags.front();
             }
+            update_think_prefill(formatted);
             rendered = true;
         }
     } catch (const std::exception &e) {
@@ -1068,6 +1097,7 @@ Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_processFull
     reset_short_term_states();
     g_think_start_tag.clear();
     g_think_end_tag.clear();
+    g_think_starts_inside = false;
 
     // 组装消息序列（system 置首）
     std::vector<common_chat_msg> msgs;
@@ -1116,6 +1146,7 @@ Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_processFull
             } else {
                 g_think_end_tag = params.thinking_end_tags.front();
             }
+            update_think_prefill(formatted);
             rendered = true;
         }
     } catch (const std::exception &e) {

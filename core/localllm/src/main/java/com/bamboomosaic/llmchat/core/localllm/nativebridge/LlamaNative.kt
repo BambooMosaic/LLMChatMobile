@@ -100,8 +100,13 @@ class LlamaNative private constructor(nativeLibDir: String) {
     fun thinkTags(): Pair<String, String> =
         nativeThinkStartTag() to nativeThinkEndTag()
 
+    /** 64 轮：本轮 prompt 尾部是否预填了思考开始标签（MiniCPM5 等 enable_thinking 模板）。 */
+    fun thinkStartsInside(): Boolean =
+        nativeThinkStartsInside()
+
     private external fun nativeThinkStartTag(): String
     private external fun nativeThinkEndTag(): String
+    private external fun nativeThinkStartsInside(): Boolean
 
     /**
      * 63 轮：带工具声明的全量对话渲染 + 预填充（智能体本地路径）。
