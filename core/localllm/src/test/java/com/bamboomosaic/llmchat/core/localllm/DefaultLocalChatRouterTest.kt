@@ -171,6 +171,30 @@ class DefaultLocalChatRouterTest {
     }
 
     @Test
+    fun advancedJsonNCtxAndThreadsOverrideSimpleFields() = runBlocking {
+        // 64 轮补：高级 JSON n_ctx/n_threads 覆盖编辑对话框简单字段（JSON = 高级覆盖层）
+        val engine = FakeEngine()
+        val tuned = model("m3")
+            .copy(ctxOverride = 4096, threads = 6, advancedParamsJson = """{"n_ctx": 8192, "n_threads": 2}""")
+        val r = router(engine, settings(enabled = true, modelId = "m3"), listOf(tuned))
+        assertNotNull(r.activeEngine())
+        assertEquals(8192, engine.lastLoadedCtx)
+        assertEquals(2, engine.lastLoadedThreads)
+    }
+
+    @Test
+    fun advancedJsonWithoutCtxKeysFallsBackToSimpleFields() = runBlocking {
+        // JSON 无 n_ctx/n_threads 键 → 简单字段原值；坏 JSON 同样宽松回退
+        val engine = FakeEngine()
+        val tuned = model("m4")
+            .copy(ctxOverride = 4096, threads = 3, advancedParamsJson = """{"mlock": true, "broken""")
+        val r = router(engine, settings(enabled = true, modelId = "m4"), listOf(tuned))
+        assertNotNull(r.activeEngine())
+        assertEquals(4096, engine.lastLoadedCtx)
+        assertEquals(3, engine.lastLoadedThreads)
+    }
+
+    @Test
     fun differentLoadedModelUnloadsOldThenLoads() = runBlocking {
         val engine = FakeEngine()
         engine._loadedId.value = "m0"

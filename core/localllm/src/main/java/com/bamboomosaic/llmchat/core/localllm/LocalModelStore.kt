@@ -91,12 +91,14 @@ class LocalModelStore @Inject constructor(
 
     /**
      * 内存占用估算（字节）：文件大小 × 1.25（含激活余量）+ KV cache
-     * （每 token 字节 × 有效上下文，fp16 保守口径；kvBytesPerToken=0 时跳过 KV 分项）。
+     * （每 token 字节 × 有效上下文；64 轮补起每 token 字节按高级 JSON 的 cache_type_k/v
+     * 量化折减，保守向上取整，无效 JSON 回退注册表 fp16 口径；kvBytesPerToken=0 时跳过 KV 分项）。
      * 仅用于加载前「明显不足」拦截与设备卡展示，非精确值。
      */
     fun estimateRamBytes(model: LocalModelInfo, effectiveContextTokens: Int = 0): Long {
         val base = (model.sizeBytes * LocalLlmConstants.RAM_ESTIMATE_FACTOR).toLong()
-        return base + KvCacheEstimate.totalBytes(model.kvBytesPerToken, effectiveContextTokens)
+        val kvPerToken = LocalAdvancedParams.effectiveKvPerToken(model)
+        return base + KvCacheEstimate.totalBytes(kvPerToken, effectiveContextTokens)
     }
 
     /** 模型文件是否真实存在（注册表状态即时核对，UI 红字提示用）。 */
@@ -290,6 +292,23 @@ class LocalModelStore @Inject constructor(
                     ctxOverride = newCtx,
                     threads = newThreads,
                 )
+            },
+        )
+    }
+
+    /**
+     * 64 轮补：保存高级 JSON 参数（原样存注册表；校验门禁在 UI 层 LocalAdvancedParams.validate，
+     * 存储层不二次校验——无效 JSON 在加载/预检路径按宽松解析回退，无副作用）。
+     * id 不存在时静默返回（并发删除竞态）。
+     */
+    suspend fun updateAdvancedParams(id: String, json: String) {
+        val registry = settingsRepository.observeLocalModels().first()
+        val index = registry.indexOfFirst { it.id == id }
+        if (index < 0) return
+        val target = registry[index]
+        settingsRepository.setLocalModels(
+            registry.toMutableList().also {
+                it[index] = target.copy(advancedParamsJson = json.trim())
             },
         )
     }

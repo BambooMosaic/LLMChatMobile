@@ -407,6 +407,8 @@ class SettingsStore(
         val ctxOverride: Int? = null,
         val threads: Int? = null,
         val kvBytesPerToken: Long = 0,
+        // 64 轮补：高级 JSON 参数（空串 = 未配置；旧条目 decode 缺省即兼容）
+        val advancedParamsJson: String = "",
     )
 
     private val localModelsJson = Json { ignoreUnknownKeys = true }
@@ -437,6 +439,7 @@ class SettingsStore(
                     ctxOverride = it.ctxOverride,
                     threads = it.threads,
                     kvBytesPerToken = it.kvBytesPerToken,
+                    advancedParamsJson = it.advancedParamsJson,
                 )
             }
             ?: emptyList()
@@ -465,6 +468,7 @@ class SettingsStore(
                         ctxOverride = it.ctxOverride,
                         threads = it.threads,
                         kvBytesPerToken = it.kvBytesPerToken,
+                        advancedParamsJson = it.advancedParamsJson,
                     )
                 },
             )

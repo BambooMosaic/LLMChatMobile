@@ -9,6 +9,7 @@
 #include "logging.h"
 #include "chat.h"
 #include "common.h"
+#include "json.h"
 #include "llama.h"
 
 template<class T>
@@ -52,6 +53,133 @@ static long g_last_prompt_tokens = 0;
 static std::string g_think_start_tag;
 static std::string g_think_end_tag;
 
+/* =========================================================================
+ * 64 轮补适配：高级 JSON 参数（逐模型 llama.cpp 加载期/采样覆盖层）
+ * Kotlin 侧白名单校验（core/localllm LocalAdvancedParams）通过后才下发原始 JSON；
+ * C++ 侧用 vendored common_json（与 63 轮 messages/tools 解析同款）逐键映射，
+ * 未知键/错型忽略（UI 已拦截，此处宽容兜底，绝不因坏 JSON 崩溃）。
+ * 空串/解析失败 = 全默认（同时清掉上一模型的残留配置）。
+ * n_ctx / n_threads 两键不在此处理——它们与编辑对话框简单字段的覆盖合并在
+ * Kotlin 侧完成（setRequestedContextSize / setRequestedThreads），避免双写口径分叉。
+ * 生效点：
+ * - load()：no_mmap/mlock 折算 load_mode（llama_model_params；NONE=纯读、
+ *   MLOCK=纯读+mlock、MMAP_MLOCK=mmap+mlock，映射对齐 llama-model-loader.cpp:570）
+ * - init_context()：n_batch/n_ubatch/flash_attn/cache_type_k/v/rope_*（llama_context_params）
+ * - new_sampler_with()：temperature/top_k/top_p/min_p/repeat_penalty（JSON 覆盖每轮请求值）
+ * ========================================================================= */
+struct advanced_params {
+    bool has = false;              /* JSON 解析成功为对象即 true（各键独立生效） */
+    int  n_batch = 0;              /* > 0 生效 */
+    int  n_ubatch = 0;             /* > 0 生效 */
+    int  flash_attn = -1;          /* >= 0 生效（0 disabled / 1 enabled） */
+    int  cache_type_k = -1;        /* ggml_type or -1 = 不覆盖 */
+    int  cache_type_v = -1;
+    int  load_mode = -1;           /* llama_load_mode or -1 = 默认 AUTO */
+    int  rope_scaling = -1;        /* llama_rope_scaling_type or -1 = 不覆盖 */
+    float rope_freq_base = 0.0f;   /* > 0 生效（llama.cpp 语义 0 = from model） */
+    float rope_freq_scale = 0.0f;  /* > 0 生效 */
+    float temp = -1.0f;            /* >= 0 生效（覆盖每轮请求温度） */
+    int  top_k = -1;               /* >= 0 生效（0 = vocab size，llama.cpp 语义） */
+    float top_p = -1.0f;           /* >= 0 生效 */
+    float min_p = -1.0f;           /* >= 0 生效 */
+    float penalty_repeat = -1.0f;  /* >= 0 生效 */
+};
+static advanced_params g_advanced;
+
+/* KV cache 量化档位名 → ggml_type（与 Kotlin 白名单 ALLOWED_CACHE_TYPES 一一对应）。 */
+static int ggml_type_from_name(const std::string & s) {
+    if (s == "f16")  { return (int) GGML_TYPE_F16;  }
+    if (s == "bf16") { return (int) GGML_TYPE_BF16; }
+    if (s == "q8_0") { return (int) GGML_TYPE_Q8_0; }
+    if (s == "q4_0") { return (int) GGML_TYPE_Q4_0; }
+    if (s == "q4_1") { return (int) GGML_TYPE_Q4_1; }
+    if (s == "q5_0") { return (int) GGML_TYPE_Q5_0; }
+    if (s == "q5_1") { return (int) GGML_TYPE_Q5_1; }
+    return -1;
+}
+
+/* 逐键解析 + 映射（宽容：未知键忽略、错型忽略、未知枚举值忽略）。 */
+static void apply_advanced_json(const std::string & json_text) {
+    g_advanced = advanced_params{};
+    if (json_text.empty()) { return; }  /* 空串 = 未配置（残留已随重置清掉） */
+    auto parsed = common_json::parse_no_throw(json_text);
+    if (parsed.is_discarded() || !parsed.is_object()) {
+        LOGw("%s: advanced params JSON invalid, all defaults apply", __func__);
+        return;
+    }
+    g_advanced.has = true;
+
+    auto int_key = [&](const char * key) -> long long {
+        return parsed.contains(key) && parsed.at(key).is_number_integer()
+            ? (long long) parsed.at(key).get<int>() : -1;
+    };
+    auto double_key = [&](const char * key) -> double {
+        return parsed.contains(key) && parsed.at(key).is_number()
+            ? parsed.at(key).get<double>() : -1.0;
+    };
+    auto bool_key = [&](const char * key) -> int {
+        return parsed.contains(key) && parsed.at(key).is_boolean()
+            ? (parsed.at(key).get<bool>() ? 1 : 0) : -1;
+    };
+    auto string_key = [&](const char * key) -> std::string {
+        return parsed.contains(key) && parsed.at(key).is_string()
+            ? parsed.at(key).get<std::string>() : std::string();
+    };
+
+    if (int_key("n_batch") > 0)   { g_advanced.n_batch = (int) int_key("n_batch"); }
+    if (int_key("n_ubatch") > 0)  { g_advanced.n_ubatch = (int) int_key("n_ubatch"); }
+
+    /* mmap/mlock → load_mode 折算（组合语义见结构体注释）。 */
+    const int no_mmap = bool_key("no_mmap");
+    const int mlock   = bool_key("mlock");
+    if (no_mmap == 1) {
+        g_advanced.load_mode = (mlock == 1) ? (int) LLAMA_LOAD_MODE_MLOCK : (int) LLAMA_LOAD_MODE_NONE;
+    } else if (mlock == 1) {
+        g_advanced.load_mode = (int) LLAMA_LOAD_MODE_MMAP_MLOCK;
+    }
+
+    const int fa = bool_key("flash_attn");
+    if (fa >= 0) { g_advanced.flash_attn = fa; }
+
+    const int ct_k = ggml_type_from_name(string_key("cache_type_k"));
+    if (ct_k >= 0) { g_advanced.cache_type_k = ct_k; }
+    const int ct_v = ggml_type_from_name(string_key("cache_type_v"));
+    if (ct_v >= 0) { g_advanced.cache_type_v = ct_v; }
+
+    const std::string rope_scaling = string_key("rope_scaling_type");
+    if      (rope_scaling == "none")   { g_advanced.rope_scaling = (int) LLAMA_ROPE_SCALING_TYPE_NONE; }
+    else if (rope_scaling == "linear") { g_advanced.rope_scaling = (int) LLAMA_ROPE_SCALING_TYPE_LINEAR; }
+    else if (rope_scaling == "yarn" || rope_scaling == "yaarn") {
+        g_advanced.rope_scaling = (int) LLAMA_ROPE_SCALING_TYPE_YARN;
+    }
+
+    const double rope_base  = double_key("rope_freq_base");
+    if (rope_base > 0.0)  { g_advanced.rope_freq_base = (float) rope_base; }
+    const double rope_scale = double_key("rope_freq_scale");
+    if (rope_scale > 0.0) { g_advanced.rope_freq_scale = (float) rope_scale; }
+
+    /* 采样覆盖（加载期不消费，每轮 new_sampler_with 重建采样器时套用）。 */
+    const double temp = double_key("temperature");
+    if (temp >= 0.0) { g_advanced.temp = (float) temp; }
+    const long long top_k = int_key("top_k");
+    if (top_k >= 0) { g_advanced.top_k = (int) top_k; }
+    const double top_p = double_key("top_p");
+    if (top_p >= 0.0) { g_advanced.top_p = (float) top_p; }
+    const double min_p = double_key("min_p");
+    if (min_p >= 0.0) { g_advanced.min_p = (float) min_p; }
+    const double rep = double_key("repeat_penalty");
+    if (rep >= 0.0) { g_advanced.penalty_repeat = (float) rep; }
+
+    LOGi("%s: advanced params applied (batch=%d ubatch=%d fa=%d type_k=%d type_v=%d "
+         "load_mode=%d rope=%d rope_base=%.1f rope_scale=%.3f temp=%.2f top_k=%d top_p=%.2f "
+         "min_p=%.2f rep=%.2f)",
+         __func__, g_advanced.n_batch, g_advanced.n_ubatch, g_advanced.flash_attn,
+         g_advanced.cache_type_k, g_advanced.cache_type_v, g_advanced.load_mode,
+         g_advanced.rope_scaling, g_advanced.rope_freq_base, g_advanced.rope_freq_scale,
+         g_advanced.temp, g_advanced.top_k, g_advanced.top_p, g_advanced.min_p,
+         g_advanced.penalty_repeat);
+}
+
 static llama_model                      * g_model;
 static llama_context                    * g_context;
 static common_batch                       g_batch;
@@ -79,6 +207,11 @@ extern "C"
 JNIEXPORT jint JNICALL
 Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_load(JNIEnv *env, jobject, jstring jmodel_path) {
     llama_model_params model_params = llama_model_default_params();
+    // 64 轮补适配：高级 JSON 的 no_mmap/mlock 折算 load_mode（AUTO=默认路径不变）
+    if (g_advanced.has && g_advanced.load_mode >= 0) {
+        model_params.load_mode = (enum llama_load_mode) g_advanced.load_mode;
+        LOGi("%s: advanced load_mode = %d", __func__, g_advanced.load_mode);
+    }
 
     const auto *model_path = env->GetStringUTFChars(jmodel_path, 0);
     LOGd("%s: Loading model from: \n%s\n", __func__, model_path);
@@ -135,6 +268,21 @@ static llama_context *init_context(llama_model *model, const int n_ctx = 0) {
     ctx_params.n_ubatch = BATCH_SIZE;
     ctx_params.n_threads = effective_threads;
     ctx_params.n_threads_batch = effective_threads;
+    // 64 轮补适配：高级 JSON 覆盖批大小/flash_attn/KV 量化/RoPE（加载前生效；
+    // 各键未配置时保持上方默认，flash_attn/KV 量化不被后端支持时 llama.cpp 报错经横幅透出）
+    if (g_advanced.has) {
+        if (g_advanced.n_batch > 0)      { ctx_params.n_batch = (uint32_t) g_advanced.n_batch; }
+        if (g_advanced.n_ubatch > 0)     { ctx_params.n_ubatch = (uint32_t) g_advanced.n_ubatch; }
+        if (g_advanced.flash_attn >= 0)  { ctx_params.flash_attn_type = (enum llama_flash_attn_type) g_advanced.flash_attn; }
+        if (g_advanced.cache_type_k >= 0){ ctx_params.type_k = (enum ggml_type) g_advanced.cache_type_k; }
+        if (g_advanced.cache_type_v >= 0){ ctx_params.type_v = (enum ggml_type) g_advanced.cache_type_v; }
+        if (g_advanced.rope_scaling >= 0){ ctx_params.rope_scaling_type = (enum llama_rope_scaling_type) g_advanced.rope_scaling; }
+        if (g_advanced.rope_freq_base > 0.0f)  { ctx_params.rope_freq_base = g_advanced.rope_freq_base; }
+        if (g_advanced.rope_freq_scale > 0.0f) { ctx_params.rope_freq_scale = g_advanced.rope_freq_scale; }
+        LOGi("%s: advanced overrides (batch=%d ubatch=%d fa=%d type_k=%d type_v=%d rope=%d)",
+             __func__, g_advanced.n_batch, g_advanced.n_ubatch, g_advanced.flash_attn,
+             g_advanced.cache_type_k, g_advanced.cache_type_v, g_advanced.rope_scaling);
+    }
     auto *context = llama_init_from_model(g_model, ctx_params);
     if (context == nullptr) {
         LOGe("%s: llama_init_from_model() returned null)", __func__);
@@ -148,9 +296,19 @@ static common_sampler *new_sampler(float temp) {
     return common_sampler_init(g_model, sparams);
 }
 
-/* 62 轮适配：带 top_p 的采样器构造（top_p <= 0 = 不设置，沿用 llama.cpp 默认）。 */
+/* 62 轮适配：带 top_p 的采样器构造（top_p <= 0 = 不设置，沿用 llama.cpp 默认）。
+ * 64 轮补适配：高级 JSON 采样覆盖（temperature/top_k/top_p/min_p/repeat_penalty），
+ * JSON 配置了对应键则覆盖每轮请求值（JSON = 高级覆盖层）；sparams 默认值
+ * temp 0.80 / top_k 40 / top_p 0.95 / min_p 0.05 / penalty_repeat 1.0 保持 llama.cpp 原样。 */
 static common_sampler *new_sampler_with(float temp, float top_p) {
     common_params_sampling sparams;
+    if (g_advanced.has) {
+        if (g_advanced.temp >= 0.0f)          { temp = g_advanced.temp; }
+        if (g_advanced.top_k >= 0)            { sparams.top_k = g_advanced.top_k; }
+        if (g_advanced.top_p >= 0.0f)         { top_p = g_advanced.top_p; }
+        if (g_advanced.min_p >= 0.0f)         { sparams.min_p = g_advanced.min_p; }
+        if (g_advanced.penalty_repeat >= 0.0f){ sparams.penalty_repeat = g_advanced.penalty_repeat; }
+    }
     sparams.temp = temp;
     if (top_p > 0.0f && top_p < 1.0f) { sparams.top_p = top_p; }
     return common_sampler_init(g_model, sparams);
@@ -638,6 +796,22 @@ Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_setSampling
         JNIEnv * /*unused*/, jobject /*unused*/, jfloat temp, jfloat top_p) {
     g_sampling_temp = temp;
     g_sampling_top_p = top_p;
+}
+
+/* 64 轮补适配：下发高级 JSON 参数（加载前调用；空串 = 清空回默认）。
+ * Kotlin 侧已过白名单校验门禁，此处宽容兜底（坏 JSON 只告警不崩）。 */
+extern "C"
+JNIEXPORT void JNICALL
+Java_com_bamboomosaic_llmchat_core_localllm_nativebridge_LlamaNative_setAdvancedParams(
+        JNIEnv *env, jobject /*unused*/, jstring jjson) {
+    if (jjson == nullptr) {
+        apply_advanced_json("");
+        return;
+    }
+    const auto *json = env->GetStringUTFChars(jjson, nullptr);
+    const std::string text = json ? json : "";
+    if (json != nullptr) { env->ReleaseStringUTFChars(jjson, json); }
+    apply_advanced_json(text);
 }
 
 extern "C"

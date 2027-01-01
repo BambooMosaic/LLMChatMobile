@@ -49,6 +49,13 @@ data class LocalModelInfo(
      * 算一次：2×n_layer×n_emb_gqa×2B；0 = 元数据缺失/旧条目，预检跳过 KV 分项）。
      */
     val kvBytesPerToken: Long = 0,
+    /**
+     * 64 轮补：高级 JSON 参数（llama.cpp 加载期/采样覆盖层，白名单见 core/localllm
+     * LocalAdvancedParams）。空串 = 未配置；非空经保存门禁校验（合法 JSON 对象 + 白名单
+     * 键 + 类型/范围），加载模型时 C++ 适配层逐键映射（n_ctx/n_threads 在 Kotlin 侧
+     * 先与简单字段合并，其余键原样透传）。
+     */
+    val advancedParamsJson: String = "",
 )
 
 /** 62 轮：本地引擎状态（UI 在模型管理页与错误横幅消费）。 */

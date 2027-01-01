@@ -59,6 +59,13 @@ class LlamaNative private constructor(nativeLibDir: String) {
     /** 64 轮：设置推理线程数（0 = 自动 hardware_concurrency 收敛）；prepare() 建 context 时生效。 */
     external fun setRequestedThreads(nThreads: Int)
 
+    /**
+     * 64 轮补：下发高级 JSON 参数（llama.cpp 加载期/采样覆盖层，白名单见
+     * LocalAdvancedParams）。加载模型前调用；空串 = 清空回默认（防上一模型残留）。
+     * n_ctx/n_threads 两键 C++ 侧跳过——与简单字段的合并在 Kotlin 侧完成。
+     */
+    external fun setAdvancedParams(json: String)
+
     /** 设置本轮采样参数（top_p <= 0 表示不设置）。 */
     external fun setSamplingParams(temp: Float, topP: Float)
 

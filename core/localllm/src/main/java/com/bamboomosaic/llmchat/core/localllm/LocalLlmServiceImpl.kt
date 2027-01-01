@@ -166,6 +166,10 @@ class LocalLlmServiceImpl @Inject constructor(
                 }
                 cancelRequested.set(false)
                 _state.value = LocalEngineState.Loading
+                // 64 轮补：先下发高级 JSON（覆盖层：no_mmap/mlock→load_mode、批大小/FA/KV 量化/
+                // rope→context 参数、采样键→采样器重建；n_ctx/n_threads 已在 Kotlin 侧与简单字段
+                // 合并进 contextSize/threads 传入，C++ 侧跳过这两键）；空串 = 清残留回默认
+                engine.setAdvancedParams(model.advancedParamsJson)
                 engine.setRequestedContextSize(contextSize)
                 engine.setRequestedThreads(threads)
                 if (engine.nativeLoad(file.absolutePath) != 0) {

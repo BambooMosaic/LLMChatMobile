@@ -3396,6 +3396,22 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    /**
+     * 64 轮补：保存高级 JSON 参数（UI 层 LocalAdvancedParams.validate 已过保存门禁，
+     * 此处原样写注册表；已加载模型的生效要重新加载，Toast 由 UI 层提示）。
+     */
+    fun updateAdvancedParams(id: String, json: String) {
+        viewModelScope.launch {
+            runCatching { localModelStore.updateAdvancedParams(id, json) }
+                .onFailure { e ->
+                    _error.value = ApiError(
+                        ApiError.Kind.UNKNOWN,
+                        e.message?.take(120) ?: e.javaClass.simpleName,
+                    )
+                }
+        }
+    }
+
     /** 加载当前选中的本地模型（幂等；失败透出三语横幅）。 */
     fun loadLocalModel() {
         viewModelScope.launch {
@@ -3403,8 +3419,13 @@ class ChatViewModel @Inject constructor(
                 it.id == settings.value.localLlmModelId
             } ?: localModels.value.firstOrNull() ?: return@launch
             runCatching {
-                // 64 轮：上下文/线程逐模型（null = llama.cpp 默认 / 自动 → 0 哨兵）
-                localLlmEngine.get().load(model, model.ctxOverride ?: 0, model.threads ?: 0)
+                // 64 轮：上下文/线程逐模型；64 轮补：高级 JSON n_ctx/n_threads 覆盖简单字段
+                //（LocalAdvancedParams 单一口径，与按需装载路由/内存预检一致）
+                localLlmEngine.get().load(
+                    model,
+                    com.bamboomosaic.llmchat.core.localllm.LocalAdvancedParams.contextSizeOverride(model),
+                    com.bamboomosaic.llmchat.core.localllm.LocalAdvancedParams.threadsOverride(model),
+                )
             }
                 .onFailure { e ->
                     _error.value = ApiError(
@@ -3461,9 +3482,9 @@ class ChatViewModel @Inject constructor(
     ): LocalDeviceStatus = runCatching {
         val store = localModelStore
         val selected = models.firstOrNull { it.id == selectedModelId }
+        // 64 轮补：有效上下文含高级 JSON n_ctx 覆盖（与加载预检同口径）
         val effectiveCtx = selected?.let {
-            com.bamboomosaic.llmchat.core.localllm.KvCacheEstimate
-                .effectiveContext(it.ctxOverride, it.contextLength)
+            com.bamboomosaic.llmchat.core.localllm.LocalAdvancedParams.effectiveContextOf(it)
         } ?: 0
         LocalDeviceStatus(
             totalRamBytes = store.totalRamBytes(),

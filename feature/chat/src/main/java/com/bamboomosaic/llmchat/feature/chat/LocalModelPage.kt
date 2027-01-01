@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.bamboomosaic.llmchat.core.domain.LocalEngineState
 import com.bamboomosaic.llmchat.core.domain.LocalModelInfo
 import com.bamboomosaic.llmchat.feature.chat.i18n.LocalAppStrings
@@ -66,6 +67,7 @@ fun LocalModelPage(
     onSetEnabled: (Boolean) -> Unit,
     onSelectModel: (String) -> Unit,
     onEditModel: (id: String, displayName: String, ctxOverride: Int?, threads: Int?) -> Unit,
+    onEditAdvancedModel: (id: String, json: String) -> Unit,
     onLoadModel: () -> Unit,
     onUnloadModel: () -> Unit,
     onDeleteModel: (String) -> Unit,
@@ -75,6 +77,8 @@ fun LocalModelPage(
     val context = LocalContext.current
     var deletingModel by remember { mutableStateOf<LocalModelInfo?>(null) }
     var editingModel by remember { mutableStateOf<LocalModelInfo?>(null) }
+    // 64 轮补：高级 JSON 参数编辑器（从「编辑」对话框进入；保存独立写注册表）
+    var advancedJsonModel by remember { mutableStateOf<LocalModelInfo?>(null) }
 
     // 导入成功提示：2.5s 后自动复位（VM 状态）
     val importDone = importState as? ChatViewModel.LocalImportState.Done
@@ -459,6 +463,26 @@ fun LocalModelPage(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    Spacer(Modifier.height(4.dp))
+                    // 64 轮补：高级 JSON 参数入口（llama.cpp 加载期/采样覆盖层，独立保存）；
+                    // 配置状态读注册表最新值（高级编辑器保存后标签即时刷新，避免捕获的旧快照）
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { advancedJsonModel = model }) {
+                            Text(s.localAdvancedJson)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        val advJson = models.firstOrNull { it.id == model.id }
+                            ?.advancedParamsJson ?: model.advancedParamsJson
+                        Text(
+                            text = if (advJson.isNotBlank()) {
+                                s.localAdvancedJsonConfigured
+                            } else {
+                                s.localAdvancedJsonNotConfigured
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             },
             confirmButton = {
@@ -490,6 +514,104 @@ fun LocalModelPage(
             },
         )
     }
+
+    // 64 轮补：高级 JSON 参数编辑器（大高度弹窗 + 等宽字体 + 白名单校验门禁）
+    advancedJsonModel?.let { model ->
+        AdvancedJsonEditorDialog(
+            model = model,
+            loadedModelId = loadedModelId,
+            onSave = onEditAdvancedModel,
+            onDismiss = { advancedJsonModel = null },
+        )
+    }
+}
+
+/**
+ * 64 轮补：高级 JSON 参数编辑器（llama.cpp 加载期/采样覆盖层）。
+ * 等宽字体多行编辑 + 顶部支持键说明 + 实时白名单校验（失败禁用保存并显示错误行）
+ * + 「恢复默认（清空）」。保存独立写注册表（与「编辑」对话框的简单字段互不覆盖）；
+ * 实际内容变化且该模型已加载时 Toast「重新加载生效」。
+ */
+@Composable
+private fun AdvancedJsonEditorDialog(
+    model: LocalModelInfo,
+    loadedModelId: String?,
+    onSave: (id: String, json: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val s = LocalAppStrings.current
+    val context = LocalContext.current
+    var text by remember(model.id) { mutableStateOf(model.advancedParamsJson) }
+    val result = remember(text) { com.bamboomosaic.llmchat.core.localllm.LocalAdvancedParams.validate(text) }
+    val errorDetail = (result as? com.bamboomosaic.llmchat.core.localllm.LocalAdvancedParams.ValidationResult.Error)?.detail
+
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        GlassDialogShell(
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .fillMaxHeight(0.8f),
+        ) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                Text(
+                    text = s.localAdvancedJson,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(4.dp))
+                // 支持键说明（顶部一行，自动换行）
+                Text(
+                    text = com.bamboomosaic.llmchat.core.localllm.LocalAdvancedParams.keysHint(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    isError = errorDetail != null,
+                    textStyle = androidx.compose.material3.LocalTextStyle.current.copy(
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        fontSize = 13.sp,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                )
+                if (errorDetail != null) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = s.localAdvancedJsonErrorPrefix + errorDetail,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { text = "" }) {
+                        Text(s.localAdvancedJsonRestore)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = onDismiss) { Text(s.cancel) }
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(
+                        enabled = result is com.bamboomosaic.llmchat.core.localllm.LocalAdvancedParams.ValidationResult.Ok,
+                        onClick = {
+                            onSave(model.id, text.trim())
+                            // 内容实际变化且该模型已加载时提示重新加载生效
+                            if (text.trim() != model.advancedParamsJson && model.id == loadedModelId) {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    s.localModelReloadNeeded,
+                                    android.widget.Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                            onDismiss()
+                        },
+                    ) { Text(s.save) }
+                }
+            }
+        }
+    }
 }
 
 /** 编辑框输入过滤：只留数字（空串放行，供「留空 = 默认」语义）。 */
@@ -515,6 +637,7 @@ fun LocalModelPageDialog(
     onSetEnabled: (Boolean) -> Unit,
     onSelectModel: (String) -> Unit,
     onEditModel: (id: String, displayName: String, ctxOverride: Int?, threads: Int?) -> Unit,
+    onEditAdvancedModel: (id: String, json: String) -> Unit,
     onLoadModel: () -> Unit,
     onUnloadModel: () -> Unit,
     onDeleteModel: (String) -> Unit,
@@ -565,6 +688,7 @@ fun LocalModelPageDialog(
                         onSetEnabled = onSetEnabled,
                         onSelectModel = onSelectModel,
                         onEditModel = onEditModel,
+                        onEditAdvancedModel = onEditAdvancedModel,
                         onLoadModel = onLoadModel,
                         onUnloadModel = onUnloadModel,
                         onDeleteModel = onDeleteModel,

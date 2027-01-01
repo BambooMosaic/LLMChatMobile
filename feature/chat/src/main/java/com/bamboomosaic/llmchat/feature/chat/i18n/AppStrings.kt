@@ -423,6 +423,16 @@ interface AppStrings {
     val localModelEditThreadsInvalid: (Int) -> String
     /** 已加载模型改参数后的 Toast（重新加载生效）。 */
     val localModelReloadNeeded: String
+    // ===== 64 轮补：高级 JSON 参数编辑器 =====
+    /** 编辑对话框「高级 JSON 参数」入口 + 编辑器标题。 */
+    val localAdvancedJson: String
+    /** JSON 配置状态标识（入口行）。 */
+    val localAdvancedJsonConfigured: String
+    val localAdvancedJsonNotConfigured: String
+    /** 校验失败前缀（后接校验器英文技术细节）。 */
+    val localAdvancedJsonErrorPrefix: String
+    /** 「恢复默认（清空）」按钮。 */
+    val localAdvancedJsonRestore: String
     /** 设备状态卡 SoC 取不到时的占位。 */
     val localSocUnknown: String
     /** Agent 降级固定说明（模型管理页底部）。 */
@@ -1053,6 +1063,12 @@ private val ZhCN = object : AppStrings {
     override val localModelEditThreadsInvalid: (Int) -> String = { cores -> "线程数需在 1~$cores" }
     override val localModelReloadNeeded = "参数已保存，重新加载模型后生效"
     override val localSocUnknown = "未知"
+    // 64 轮补：高级 JSON 参数编辑器
+    override val localAdvancedJson = "高级 JSON 参数"
+    override val localAdvancedJsonConfigured = "已配置"
+    override val localAdvancedJsonNotConfigured = "未配置"
+    override val localAdvancedJsonErrorPrefix = "校验未通过："
+    override val localAdvancedJsonRestore = "恢复默认"
     // ===== 41 轮：智能体步骤时间线 =====
     override fun agentStepsHeader(count: Int) = "已执行 $count 步"
     override fun agentStepsElapsed(seconds: Int): String {
@@ -1573,6 +1589,12 @@ private val ZhTW = object : AppStrings {
     override val localModelEditThreadsInvalid: (Int) -> String = { cores -> "執行緒數需在 1~$cores" }
     override val localModelReloadNeeded = "參數已儲存，重新載入模型後生效"
     override val localSocUnknown = "未知"
+    // 64 輪補：進階 JSON 參數編輯器
+    override val localAdvancedJson = "進階 JSON 參數"
+    override val localAdvancedJsonConfigured = "已配置"
+    override val localAdvancedJsonNotConfigured = "未配置"
+    override val localAdvancedJsonErrorPrefix = "校驗未通過："
+    override val localAdvancedJsonRestore = "恢復預設"
     // ===== 41 輪：智能體步驟時間線 =====
     override fun agentStepsHeader(count: Int) = "已執行 $count 步"
     override fun agentStepsElapsed(seconds: Int): String {
@@ -2093,6 +2115,12 @@ private val EnUS = object : AppStrings {
     override val localModelEditThreadsInvalid: (Int) -> String = { cores -> "Threads must be 1~$cores" }
     override val localModelReloadNeeded = "Saved — reload the model to apply"
     override val localSocUnknown = "Unknown"
+    // Round 64+: advanced JSON params editor
+    override val localAdvancedJson = "Advanced JSON params"
+    override val localAdvancedJsonConfigured = "configured"
+    override val localAdvancedJsonNotConfigured = "not set"
+    override val localAdvancedJsonErrorPrefix = "Validation failed: "
+    override val localAdvancedJsonRestore = "Restore defaults"
     // ===== Round 41: agent steps timeline =====
     override fun agentStepsHeader(count: Int) = "$count steps executed"
     override fun agentStepsElapsed(seconds: Int): String {

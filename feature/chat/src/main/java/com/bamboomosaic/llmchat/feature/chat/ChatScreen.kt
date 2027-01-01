@@ -1361,6 +1361,7 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             onSetEnabled = viewModel::setLocalLlmEnabled,
             onSelectModel = viewModel::selectLocalModel,
             onEditModel = viewModel::updateLocalModel,
+            onEditAdvancedModel = viewModel::updateAdvancedParams,
             onLoadModel = viewModel::loadLocalModel,
             onUnloadModel = viewModel::unloadLocalModel,
             onDeleteModel = viewModel::deleteLocalModel,

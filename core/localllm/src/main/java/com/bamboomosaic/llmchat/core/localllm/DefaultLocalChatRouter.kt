@@ -66,9 +66,13 @@ class DefaultLocalChatRouter @Inject constructor(
         }
         try {
             withTimeout(autoLoadTimeoutMs) {
-                // 64 轮：上下文/线程逐模型管理（LocalModelInfo.ctxOverride/threads，
-                // null = llama.cpp 默认 / 自动 → 引擎层 0 哨兵）
-                engine.load(model, model.ctxOverride ?: 0, model.threads ?: 0)
+                // 64 轮：上下文/线程逐模型管理；64 轮补：高级 JSON 的 n_ctx/n_threads
+                // 覆盖简单字段（LocalAdvancedParams 单一口径，与内存预检/设备卡一致）
+                engine.load(
+                    model,
+                    LocalAdvancedParams.contextSizeOverride(model),
+                    LocalAdvancedParams.threadsOverride(model),
+                )
             }
         } catch (e: LocalLlmException) {
             throw e
