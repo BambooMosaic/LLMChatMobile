@@ -3294,10 +3294,8 @@ class ChatViewModel @Inject constructor(
         .map { it.localLlmModelId }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
 
-    /** 请求上下文长度（0 = 自动）。 */
-    val localLlmContextSize: StateFlow<Int> = settings
-        .map { it.localLlmContextSize }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+    // 64 轮：62 轮的 localLlmContextSize 全局 StateFlow 移除——上下文/线程在 LocalModelInfo
+    // 逐模型管理（编辑对话框读写注册表；列表/菜单/按钮经注册表流自动刷新）
 
     /** 本地模型导入进行态（null = 空闲）。 */
     sealed interface LocalImportState {
@@ -3382,8 +3380,20 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    fun setLocalLlmContextSize(value: Int) {
-        viewModelScope.launch { settingsRepository.setLocalLlmContextSize(value) }
+    /**
+     * 64 轮：编辑模型（改名/上下文覆盖/线程数）——写注册表，模型列表/菜单/触发按钮
+     * 经注册表流自动刷新；上下文/线程改动后需重新加载生效（UI 提示）。
+     */
+    fun updateLocalModel(id: String, displayName: String, ctxOverride: Int?, threads: Int?) {
+        viewModelScope.launch {
+            runCatching { localModelStore.updateModelParams(id, displayName, ctxOverride, threads) }
+                .onFailure { e ->
+                    _error.value = ApiError(
+                        ApiError.Kind.UNKNOWN,
+                        e.message?.take(120) ?: e.javaClass.simpleName,
+                    )
+                }
+        }
     }
 
     /** 加载当前选中的本地模型（幂等；失败透出三语横幅）。 */
@@ -3392,7 +3402,10 @@ class ChatViewModel @Inject constructor(
             val model = localModels.value.firstOrNull {
                 it.id == settings.value.localLlmModelId
             } ?: localModels.value.firstOrNull() ?: return@launch
-            runCatching { localLlmEngine.get().load(model, localLlmContextSize.value) }
+            runCatching {
+                // 64 轮：上下文/线程逐模型（null = llama.cpp 默认 / 自动 → 0 哨兵）
+                localLlmEngine.get().load(model, model.ctxOverride ?: 0, model.threads ?: 0)
+            }
                 .onFailure { e ->
                     _error.value = ApiError(
                         ApiError.Kind.UNKNOWN,
@@ -3430,21 +3443,38 @@ class ChatViewModel @Inject constructor(
         val availableRamBytes: Long = 0,
         val freeStorageBytes: Long = 0,
         val cpuAbi: String = "",
+        /** 64 轮：SoC 型号（Build.SOC_MODEL → ro.soc.model → ro.board.platform；空 = 未知）。 */
+        val socModel: String = "",
+        /** 64 轮：当前选中模型的预估内存（体积×1.25 + KV@有效上下文；0 = 无选中/估算缺失）。 */
+        val estimatedRamBytes: Long = 0,
         /** 注册表里文件已丢失的模型 id（UI 红字提示）。 */
         val missingFileIds: List<String> = emptyList(),
     )
 
-    /** 构建设备状态快照（ChatScreen 对 localModels remember 调用，避免每帧读 StatFs）。 */
-    fun localDeviceStatusSnapshot(models: List<com.bamboomosaic.llmchat.core.domain.LocalModelInfo>): LocalDeviceStatus =
-        runCatching {
-            LocalDeviceStatus(
-                totalRamBytes = localModelStore.totalRamBytes(),
-                availableRamBytes = localModelStore.availableRamBytes(),
-                freeStorageBytes = localModelStore.freeStorageBytes(),
-                cpuAbi = localModelStore.cpuAbi(),
-                missingFileIds = models.filter { !localModelStore.fileExists(it) }.map { it.id },
-            )
-        }.getOrDefault(LocalDeviceStatus())
+    /**
+     * 构建设备状态快照（ChatScreen 对 localModels remember 调用，避免每帧读 StatFs/getprop）。
+     * selectedModelId 用于「当前选中模型」相关行（64 轮：预估内存按其有效上下文含 KV 分项）。
+     */
+    fun localDeviceStatusSnapshot(
+        models: List<com.bamboomosaic.llmchat.core.domain.LocalModelInfo>,
+        selectedModelId: String = "",
+    ): LocalDeviceStatus = runCatching {
+        val store = localModelStore
+        val selected = models.firstOrNull { it.id == selectedModelId }
+        val effectiveCtx = selected?.let {
+            com.bamboomosaic.llmchat.core.localllm.KvCacheEstimate
+                .effectiveContext(it.ctxOverride, it.contextLength)
+        } ?: 0
+        LocalDeviceStatus(
+            totalRamBytes = store.totalRamBytes(),
+            availableRamBytes = store.availableRamBytes(),
+            freeStorageBytes = store.freeStorageBytes(),
+            cpuAbi = store.cpuAbi(),
+            socModel = store.socModel(),
+            estimatedRamBytes = selected?.let { store.estimateRamBytes(it, effectiveCtx) } ?: 0L,
+            missingFileIds = models.filter { !store.fileExists(it) }.map { it.id },
+        )
+    }.getOrDefault(LocalDeviceStatus())
 
     /** 62 轮：本地引擎异常 → 三语分类文案（横幅/导入失败共用）。 */
     private fun localLlmErrorHint(

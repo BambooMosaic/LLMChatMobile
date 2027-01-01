@@ -455,7 +455,7 @@ fun ChatInputBar(
                                     },
                                 )
                             }
-                            // ===== 63 轮：本地模型分区——已导入模型列表（名称+体积+加载状态）=====
+                            // ===== 63 轮：本地模型分区——已导入模型列表（64 轮：名称+加载状态，体积只留管理页）=====
                             DropdownMenuItem(
                                 enabled = false,
                                 text = {
@@ -497,12 +497,6 @@ fun ChatInputBar(
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
                                                         style = MaterialTheme.typography.bodyMedium,
-                                                    )
-                                                    Spacer(Modifier.weight(1f))
-                                                    Text(
-                                                        text = formatBytes(local.sizeBytes),
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     )
                                                 }
                                                 Text(

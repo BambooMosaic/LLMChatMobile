@@ -405,11 +405,26 @@ interface AppStrings {
     val localMetaImportedAt: String
     /** 上下文长度设置。 */
     val localCtxSizeTitle: String
-    val localCtxAuto: String
     /** 设备状态卡。 */
     val localDeviceInfoTitle: String
     /** 预估内存占用（参数为格式化后的字节串）。 */
     val localEstRam: (String) -> String
+    // ===== 64 轮：模型编辑对话框（改名/上下文/线程）+ SoC 设备行 =====
+    /** 模型行「编辑」入口与对话框标题。 */
+    val localModelEdit: String
+    val localModelEditTitle: String
+    /** 编辑字段：显示名 / 上下文长度（复用 localCtxSizeTitle）/ 线程数。 */
+    val localModelEditName: String
+    val localModelEditThreads: String
+    /** 字段提示（留空语义）与校验错误。 */
+    val localModelEditCtxHint: String
+    val localModelEditThreadsHint: String
+    val localModelEditCtxInvalid: String
+    val localModelEditThreadsInvalid: (Int) -> String
+    /** 已加载模型改参数后的 Toast（重新加载生效）。 */
+    val localModelReloadNeeded: String
+    /** 设备状态卡 SoC 取不到时的占位。 */
+    val localSocUnknown: String
     /** Agent 降级固定说明（模型管理页底部）。 */
     val localAgentNote: String
     val localDeleteConfirm: (String) -> String
@@ -1008,7 +1023,7 @@ private val ZhCN = object : AppStrings {
     override val localMetaTemplate = "聊天模板"
     override val localMetaImportedAt = "导入时间"
     override val localCtxSizeTitle = "上下文长度"
-    override val localCtxAuto = "自动"
+    // 64 轮：localCtxAuto 随全局上下文卡移除（留空语义文案改用 localModelEditCtxHint）
     override val localDeviceInfoTitle = "设备状态"
     override val localEstRam: (String) -> String = { v -> "预估内存占用 ~$v" }
     override val localAgentNote = "注意：智能体模式本地运行（63 轮起支持工具调用，<tool_call> 约定）；联网搜索/网页工具需云端或网络环境。0.6B 小模型工具选择可能不稳定，失败时解析器按普通文本兜底。"
@@ -1027,6 +1042,17 @@ private val ZhCN = object : AppStrings {
     override val localErrFileMissing = "模型文件丢失：请重新导入"
     override val localErrCancelled = "已停止生成"
     override val localErrUnknown = "本地推理出错"
+    // 64 轮：模型编辑对话框（改名/上下文/线程）+ SoC 设备行
+    override val localModelEdit = "编辑"
+    override val localModelEditTitle = "编辑模型"
+    override val localModelEditName = "显示名"
+    override val localModelEditThreads = "线程数"
+    override val localModelEditCtxHint = "留空 = 模型训练上下文（默认）"
+    override val localModelEditThreadsHint = "留空 = 自动"
+    override val localModelEditCtxInvalid = "上下文至少 256"
+    override val localModelEditThreadsInvalid: (Int) -> String = { cores -> "线程数需在 1~$cores" }
+    override val localModelReloadNeeded = "参数已保存，重新加载模型后生效"
+    override val localSocUnknown = "未知"
     // ===== 41 轮：智能体步骤时间线 =====
     override fun agentStepsHeader(count: Int) = "已执行 $count 步"
     override fun agentStepsElapsed(seconds: Int): String {
@@ -1517,7 +1543,7 @@ private val ZhTW = object : AppStrings {
     override val localMetaTemplate = "聊天模板"
     override val localMetaImportedAt = "匯入時間"
     override val localCtxSizeTitle = "上下文長度"
-    override val localCtxAuto = "自動"
+    // 64 輪：localCtxAuto 隨全局上下文卡移除
     override val localDeviceInfoTitle = "裝置狀態"
     override val localEstRam: (String) -> String = { v -> "預估記憶體佔用 ~$v" }
     override val localAgentNote = "注意：智能體模式本地運行（63 輪起支援工具調用，<tool_call> 約定）；聯網搜尋/網頁工具需雲端或網路環境。0.6B 小模型工具選擇可能不穩定，失敗時解析器按普通文本兜底。"
@@ -1536,6 +1562,17 @@ private val ZhTW = object : AppStrings {
     override val localErrFileMissing = "模型檔案遺失：請重新匯入"
     override val localErrCancelled = "已停止生成"
     override val localErrUnknown = "本地推理出錯"
+    // 64 輪：模型編輯對話框（改名/上下文/執行緒）+ SoC 設備行
+    override val localModelEdit = "編輯"
+    override val localModelEditTitle = "編輯模型"
+    override val localModelEditName = "顯示名稱"
+    override val localModelEditThreads = "執行緒數"
+    override val localModelEditCtxHint = "留空 = 模型訓練上下文（預設）"
+    override val localModelEditThreadsHint = "留空 = 自動"
+    override val localModelEditCtxInvalid = "上下文至少 256"
+    override val localModelEditThreadsInvalid: (Int) -> String = { cores -> "執行緒數需在 1~$cores" }
+    override val localModelReloadNeeded = "參數已儲存，重新載入模型後生效"
+    override val localSocUnknown = "未知"
     // ===== 41 輪：智能體步驟時間線 =====
     override fun agentStepsHeader(count: Int) = "已執行 $count 步"
     override fun agentStepsElapsed(seconds: Int): String {
@@ -2026,7 +2063,7 @@ private val EnUS = object : AppStrings {
     override val localMetaTemplate = "Chat template"
     override val localMetaImportedAt = "Imported"
     override val localCtxSizeTitle = "Context length"
-    override val localCtxAuto = "Auto"
+    // Round 64: localCtxAuto removed with the global context-size card
     override val localDeviceInfoTitle = "Device"
     override val localEstRam: (String) -> String = { v -> "Estimated RAM ~$v" }
     override val localAgentNote = "Note: agent runs locally (tool calling via <tool_call> convention since round 63); web tools still need cloud/network. Small 0.6B models may pick tools unreliably — failed blocks degrade to plain text."
@@ -2045,6 +2082,17 @@ private val EnUS = object : AppStrings {
     override val localErrFileMissing = "Model file missing — please re-import"
     override val localErrCancelled = "Generation stopped"
     override val localErrUnknown = "Local inference error"
+    // Round 64: model edit dialog (rename / context / threads) + SoC device row
+    override val localModelEdit = "Edit"
+    override val localModelEditTitle = "Edit model"
+    override val localModelEditName = "Display name"
+    override val localModelEditThreads = "Threads"
+    override val localModelEditCtxHint = "Empty = model training context (default)"
+    override val localModelEditThreadsHint = "Empty = auto"
+    override val localModelEditCtxInvalid = "Context must be at least 256"
+    override val localModelEditThreadsInvalid: (Int) -> String = { cores -> "Threads must be 1~$cores" }
+    override val localModelReloadNeeded = "Saved — reload the model to apply"
+    override val localSocUnknown = "Unknown"
     // ===== Round 41: agent steps timeline =====
     override fun agentStepsHeader(count: Int) = "$count steps executed"
     override fun agentStepsElapsed(seconds: Int): String {

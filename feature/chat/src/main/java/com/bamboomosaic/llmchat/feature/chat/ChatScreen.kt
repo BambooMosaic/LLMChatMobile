@@ -603,8 +603,10 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     val localEngineState by viewModel.localEngineState.collectAsState()
     val localLoadedModelId by viewModel.localLoadedModelId.collectAsState()
     val localImportState by viewModel.localImportState.collectAsState()
-    // 设备状态快照随注册表变化重建（StatFs/ActivityManager 读数不能每帧跑）
-    val localDeviceStatus = remember(localModels) { viewModel.localDeviceStatusSnapshot(localModels) }
+    // 设备状态快照随注册表/选中模型变化重建（StatFs/ActivityManager/getprop 读数不能每帧跑）
+    val localDeviceStatus = remember(localModels, settings.localLlmModelId) {
+        viewModel.localDeviceStatusSnapshot(localModels, settings.localLlmModelId)
+    }
     // public 档授权状态：从系统授权页返回（ON_RESUME）时刷新，设置弹窗据此显隐「未授权」入口
     var publicStorageGranted by remember { mutableStateOf(viewModel.publicStorageGranted()) }
     val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
@@ -1350,7 +1352,6 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             models = localModels,
             enabled = settings.localLlmEnabled,
             selectedModelId = settings.localLlmModelId,
-            contextSize = settings.localLlmContextSize,
             engineState = localEngineState,
             loadedModelId = localLoadedModelId,
             importState = localImportState,
@@ -1359,7 +1360,7 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             onCancelImport = viewModel::cancelLocalImport,
             onSetEnabled = viewModel::setLocalLlmEnabled,
             onSelectModel = viewModel::selectLocalModel,
-            onSetContextSize = viewModel::setLocalLlmContextSize,
+            onEditModel = viewModel::updateLocalModel,
             onLoadModel = viewModel::loadLocalModel,
             onUnloadModel = viewModel::unloadLocalModel,
             onDeleteModel = viewModel::deleteLocalModel,

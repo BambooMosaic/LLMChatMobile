@@ -13,13 +13,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -31,8 +31,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bamboomosaic.llmchat.core.domain.LocalEngineState
@@ -43,10 +44,11 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 62 轮：本地模型管理页（设置 → 本地模型，嵌入设置弹窗的 verticalScroll Column 内渲染）。
+ * 62 轮：本地模型管理页（抽屉「本地模型」入口 → 全屏弹窗承载，宿主提供 verticalScroll）。
  * 上：当前状态卡（引擎状态圆点 + 已加载模型 + 加载/卸载）+ 分流开关；
- * 中：导入区（SAF 由 ChatScreen 持有 launcher）+ 导入进度 + 模型列表（选中/加载/删除）；
- * 下：上下文长度 + 设备状态卡 + Agent 降级说明。
+ * 中：导入区（SAF 由 ChatScreen 持有 launcher）+ 导入进度 + 模型列表（选中/加载/编辑/删除）；
+ * 下：设备状态卡（64 轮起含 SoC 行与含 KV 的内存预估）+ Agent 说明。
+ * 64 轮：62 轮的「上下文长度」全局卡移除——上下文/线程逐模型在「编辑」对话框管理。
  * 注意：宿主已有 verticalScroll，内部一律 Column + forEach（滚动容器内禁用 LazyColumn）。
  */
 @Composable
@@ -55,7 +57,6 @@ fun LocalModelPage(
     models: List<LocalModelInfo>,
     enabled: Boolean,
     selectedModelId: String,
-    contextSize: Int,
     engineState: LocalEngineState?,
     loadedModelId: String?,
     importState: ChatViewModel.LocalImportState?,
@@ -64,14 +65,16 @@ fun LocalModelPage(
     onCancelImport: () -> Unit,
     onSetEnabled: (Boolean) -> Unit,
     onSelectModel: (String) -> Unit,
-    onSetContextSize: (Int) -> Unit,
+    onEditModel: (id: String, displayName: String, ctxOverride: Int?, threads: Int?) -> Unit,
     onLoadModel: () -> Unit,
     onUnloadModel: () -> Unit,
     onDeleteModel: (String) -> Unit,
     onClearImportDone: () -> Unit,
 ) {
     val s = LocalAppStrings.current
+    val context = LocalContext.current
     var deletingModel by remember { mutableStateOf<LocalModelInfo?>(null) }
+    var editingModel by remember { mutableStateOf<LocalModelInfo?>(null) }
 
     // 导入成功提示：2.5s 后自动复位（VM 状态）
     val importDone = importState as? ChatViewModel.LocalImportState.Done
@@ -316,11 +319,17 @@ fun LocalModelPage(
                                 }
                             }
                         }
-                        TextButton(onClick = { deletingModel = model }) {
-                            Text(
-                                text = s.localModelDelete,
-                                color = MaterialTheme.colorScheme.error,
-                            )
+                        Column {
+                            // 64 轮：编辑入口（改名/上下文/线程合并对话框）
+                            TextButton(onClick = { editingModel = model }) {
+                                Text(text = s.localModelEdit)
+                            }
+                            TextButton(onClick = { deletingModel = model }) {
+                                Text(
+                                    text = s.localModelDelete,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
                         }
                     }
                 }
@@ -330,40 +339,7 @@ fun LocalModelPage(
 
     Spacer(Modifier.height(10.dp))
 
-    // ===== 上下文长度 =====
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(14.dp)) {
-            Text(
-                text = s.localCtxSizeTitle,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val options = listOf(0, 2048, 4096, 8192)
-                options.forEach { opt ->
-                    val label = if (opt == 0) s.localCtxAuto else opt.toString()
-                    val selected = contextSize == opt
-                    OutlinedButton(
-                        onClick = { onSetContextSize(opt) },
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = if (selected) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
-                            } else Color.Transparent,
-                        ),
-                    ) { Text(label) }
-                }
-            }
-        }
-    }
-
-    Spacer(Modifier.height(10.dp))
-
-    // ===== 设备状态 =====
+    // ===== 设备状态（64 轮：SoC 行 + 预估内存含 KV 分项）=====
     if (deviceStatus != null) {
         Surface(
             shape = RoundedCornerShape(12.dp),
@@ -380,6 +356,8 @@ fun LocalModelPage(
                 Text(
                     text = listOf(
                         "CPU " + deviceStatus.cpuAbi.ifBlank { "?" },
+                        "SoC " + (deviceStatus.socModel.takeIf { it.isNotBlank() }
+                            ?: s.localSocUnknown),
                         "RAM " + formatBytes(deviceStatus.availableRamBytes) + " / " +
                             formatBytes(deviceStatus.totalRamBytes),
                         "SD " + formatBytes(deviceStatus.freeStorageBytes),
@@ -387,9 +365,9 @@ fun LocalModelPage(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                models.firstOrNull { it.id == selectedModelId }?.let { selected ->
+                if (deviceStatus.estimatedRamBytes > 0) {
                     Text(
-                        text = s.localEstRam(formatBytes(selected.sizeBytes * 5 / 4)),
+                        text = s.localEstRam(formatBytes(deviceStatus.estimatedRamBytes)),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -424,7 +402,98 @@ fun LocalModelPage(
             },
         )
     }
+
+    // 64 轮：编辑模型（显示名 / 上下文长度 / 线程数）——字段校验通过才允许保存；
+    // 已加载的模型改上下文/线程后 Toast 提示重新加载生效
+    editingModel?.let { model ->
+        var nameText by remember(model.id) { mutableStateOf(model.displayName) }
+        var ctxText by remember(model.id) {
+            mutableStateOf(model.ctxOverride?.toString() ?: "")
+        }
+        var threadsText by remember(model.id) {
+            mutableStateOf(model.threads?.toString() ?: "")
+        }
+        val cores = remember { Runtime.getRuntime().availableProcessors().coerceAtLeast(1) }
+        val ctxValue = ctxText.trim().toIntOrNull()
+        val threadsValue = threadsText.trim().toIntOrNull()
+        val ctxValid = ctxText.isBlank() || (ctxValue != null && ctxValue >= 256)
+        val threadsValid =
+            threadsText.isBlank() || (threadsValue != null && threadsValue in 1..cores)
+        GlassAlertDialog(
+            onDismissRequest = { editingModel = null },
+            title = { Text(s.localModelEditTitle) },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = nameText,
+                        onValueChange = { nameText = it },
+                        label = { Text(s.localModelEditName) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = ctxText,
+                        onValueChange = { ctxText = it.filterNumeric() },
+                        label = { Text(s.localCtxSizeTitle) },
+                        supportingText = {
+                            if (!ctxValid) Text(s.localModelEditCtxInvalid)
+                            else Text(s.localModelEditCtxHint)
+                        },
+                        isError = !ctxValid,
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = threadsText,
+                        onValueChange = { threadsText = it.filterNumeric() },
+                        label = { Text(s.localModelEditThreads) },
+                        supportingText = {
+                            if (!threadsValid) Text(s.localModelEditThreadsInvalid(cores))
+                            else Text(s.localModelEditThreadsHint)
+                        },
+                        isError = !threadsValid,
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = nameText.isNotBlank() && ctxValid && threadsValid,
+                    onClick = {
+                        onEditModel(
+                            model.id,
+                            nameText.trim(),
+                            ctxText.trim().takeIf { it.isNotBlank() }?.toIntOrNull(),
+                            threadsText.trim().takeIf { it.isNotBlank() }?.toIntOrNull(),
+                        )
+                        // 仅上下文/线程实际变化且该模型已加载时提示重新加载（纯改名无需）
+                        val paramsChanged = ctxText.trim() != (model.ctxOverride?.toString() ?: "") ||
+                            threadsText.trim() != (model.threads?.toString() ?: "")
+                        if (paramsChanged && model.id == loadedModelId) {
+                            android.widget.Toast.makeText(
+                                context,
+                                s.localModelReloadNeeded,
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                        editingModel = null
+                    },
+                ) { Text(s.save) }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingModel = null }) { Text(s.cancel) }
+            },
+        )
+    }
 }
+
+/** 编辑框输入过滤：只留数字（空串放行，供「留空 = 默认」语义）。 */
+private fun String.filterNumeric(): String = filter { it.isDigit() }.take(9)
 
 /**
  * 63 轮：本地模型管理页弹窗壳——62 轮挂在设置弹窗 LOCAL_MODEL 二级页，本轮迁出到
@@ -437,7 +506,6 @@ fun LocalModelPageDialog(
     models: List<LocalModelInfo>,
     enabled: Boolean,
     selectedModelId: String,
-    contextSize: Int,
     engineState: LocalEngineState?,
     loadedModelId: String?,
     importState: ChatViewModel.LocalImportState?,
@@ -446,7 +514,7 @@ fun LocalModelPageDialog(
     onCancelImport: () -> Unit,
     onSetEnabled: (Boolean) -> Unit,
     onSelectModel: (String) -> Unit,
-    onSetContextSize: (Int) -> Unit,
+    onEditModel: (id: String, displayName: String, ctxOverride: Int?, threads: Int?) -> Unit,
     onLoadModel: () -> Unit,
     onUnloadModel: () -> Unit,
     onDeleteModel: (String) -> Unit,
@@ -488,7 +556,6 @@ fun LocalModelPageDialog(
                         models = models,
                         enabled = enabled,
                         selectedModelId = selectedModelId,
-                        contextSize = contextSize,
                         engineState = engineState,
                         loadedModelId = loadedModelId,
                         importState = importState,
@@ -497,7 +564,7 @@ fun LocalModelPageDialog(
                         onCancelImport = onCancelImport,
                         onSetEnabled = onSetEnabled,
                         onSelectModel = onSelectModel,
-                        onSetContextSize = onSetContextSize,
+                        onEditModel = onEditModel,
                         onLoadModel = onLoadModel,
                         onUnloadModel = onUnloadModel,
                         onDeleteModel = onDeleteModel,
