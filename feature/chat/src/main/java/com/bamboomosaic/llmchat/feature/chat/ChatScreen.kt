@@ -1161,10 +1161,9 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                 isAgentMode = effectiveModeId == com.bamboomosaic.llmchat.core.domain.ModeConfig.AGENT,
                 workspaceName = agentWorkspace,
                 onOpenWorkspacePicker = { showWorkspacePicker = true },
-                // 63 轮：本地模型选中时触发按钮显示「本地 · 模型名」前缀区分
+                // 64 轮：本地模型选中时触发按钮直接显示模型名（63 轮曾加「本地 · 」前缀，用户要求去掉）
                 currentModel = if (settings.localLlmEnabled && settings.localLlmModelId.isNotBlank()) {
-                    "本地 · " + (localModels.firstOrNull { it.id == settings.localLlmModelId }
-                        ?.displayName ?: "模型")
+                    localModels.firstOrNull { it.id == settings.localLlmModelId }?.displayName ?: "模型"
                 } else {
                     currentConfig?.model?.ifBlank { currentConfig?.name } ?: "—"
                 },
