@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -12,8 +13,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -420,6 +423,89 @@ fun LocalModelPage(
                 TextButton(onClick = { deletingModel = null }) { Text(s.cancel) }
             },
         )
+    }
+}
+
+/**
+ * 63 轮：本地模型管理页弹窗壳——62 轮挂在设置弹窗 LOCAL_MODEL 二级页，本轮迁出到
+ * 抽屉「本地模型」入口，用全屏 Dialog 承载（照 SettingsDialog 的 GlassDialogShell 模式）。
+ * [LocalModelPage] 页面本体零改动（宿主提供 verticalScroll，与其 KDoc 约定一致）。
+ */
+@Composable
+fun LocalModelPageDialog(
+    supported: Boolean,
+    models: List<LocalModelInfo>,
+    enabled: Boolean,
+    selectedModelId: String,
+    contextSize: Int,
+    engineState: LocalEngineState?,
+    loadedModelId: String?,
+    importState: ChatViewModel.LocalImportState?,
+    deviceStatus: ChatViewModel.LocalDeviceStatus?,
+    onImportModel: () -> Unit,
+    onCancelImport: () -> Unit,
+    onSetEnabled: (Boolean) -> Unit,
+    onSelectModel: (String) -> Unit,
+    onSetContextSize: (Int) -> Unit,
+    onLoadModel: () -> Unit,
+    onUnloadModel: () -> Unit,
+    onDeleteModel: (String) -> Unit,
+    onClearImportDone: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val s = LocalAppStrings.current
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        GlassDialogShell(
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .fillMaxHeight(0.75f),
+        ) {
+            Column {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = s.localModelTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 8.dp),
+                    )
+                    TextButton(onClick = onDismiss) { Text(s.cancel) }
+                    Spacer(Modifier.width(8.dp))
+                }
+                HorizontalDivider()
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                        .padding(16.dp),
+                ) {
+                    LocalModelPage(
+                        supported = supported,
+                        models = models,
+                        enabled = enabled,
+                        selectedModelId = selectedModelId,
+                        contextSize = contextSize,
+                        engineState = engineState,
+                        loadedModelId = loadedModelId,
+                        importState = importState,
+                        deviceStatus = deviceStatus,
+                        onImportModel = onImportModel,
+                        onCancelImport = onCancelImport,
+                        onSetEnabled = onSetEnabled,
+                        onSelectModel = onSelectModel,
+                        onSetContextSize = onSetContextSize,
+                        onLoadModel = onLoadModel,
+                        onUnloadModel = onUnloadModel,
+                        onDeleteModel = onDeleteModel,
+                        onClearImportDone = onClearImportDone,
+                    )
+                }
+            }
+        }
     }
 }
 

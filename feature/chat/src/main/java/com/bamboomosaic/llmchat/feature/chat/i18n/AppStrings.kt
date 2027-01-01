@@ -415,6 +415,13 @@ interface AppStrings {
     val localDeleteConfirm: (String) -> String
     val localChatTemplateBuiltin: String
     val localChatTemplateNone: String
+    // ===== 63 轮：模型菜单本地分区 + 抽屉入口 + 按需装载提示 =====
+    /** 模型菜单「本地」分区标题。 */
+    val localMenuSection: String
+    /** 本地分区空时的导入提示（入口 = 抽屉「本地模型」页）。 */
+    val localMenuEmptyHint: String
+    /** 发送时按需自动加载本地模型的提示（Toast）。 */
+    val localAutoLoadToast: String
     /** 本地引擎错误文案（后端原始错误拼在冒号后）。 */
     val localErrLoadFailed: String
     val localErrUnsupportedArch: String
@@ -975,7 +982,7 @@ private val ZhCN = object : AppStrings {
     override val agentLocalModelHint = "智能体模式需要工具调用能力，本地模型暂不支持：请切换云端模型，或到模式弹窗切回对话模式"
     override val localModelTitle = "本地模型"
     override val localLlmEnableSwitch = "启用本地模型"
-    override val localLlmEnableHint = "开启后普通对话使用本地模型（需先导入并加载）；智能体模式不可用"
+    override val localLlmEnableHint = "开启后普通对话与智能体均使用本地模型（发送时自动加载，也可先手动加载）"
     override val localImportButton = "导入 GGUF 模型"
     override val localImportHint = "从设备选择 .gguf 模型文件（Qwen3 / Gemma / LLaMA 等 llama.cpp 支持的架构）。模型仅存于应用私有目录，不会上传；0.6B~4B 参数的小模型在手机 CPU 上速度可接受，建议 Q4/Q8 量化。"
     override val localImporting = "导入中…"
@@ -1004,10 +1011,15 @@ private val ZhCN = object : AppStrings {
     override val localCtxAuto = "自动"
     override val localDeviceInfoTitle = "设备状态"
     override val localEstRam: (String) -> String = { v -> "预估内存占用 ~$v" }
-    override val localAgentNote = "注意：本地模型不支持工具调用，智能体模式下不可用；联网搜索仍走云端配置。"
+    override val localAgentNote = "注意：智能体模式本地运行（63 轮起支持工具调用，<tool_call> 约定）；联网搜索/网页工具需云端或网络环境。0.6B 小模型工具选择可能不稳定，失败时解析器按普通文本兜底。"
     override val localDeleteConfirm: (String) -> String = { n -> "删除模型「$n」？文件将从设备移除，不可恢复。" }
     override val localChatTemplateBuiltin = "内置"
     override val localChatTemplateNone = "无"
+    // 63 轮：模型菜单本地分区 + 抽屉入口 + 按需装载提示
+    override val localMenuSection = "本地"
+    override val localMenuEmptyHint = "在侧边栏 → 本地模型 导入"
+    override val localAutoLoadToast = "本地模型加载中，首次需几十秒…"
+
     override val localErrLoadFailed = "本地模型加载失败"
     override val localErrUnsupportedArch = "模型文件无法识别（损坏或架构不支持）"
     override val localErrContextOverflow = "内容超出本地模型上下文窗口：请缩短对话或调低上下文长度"
@@ -1479,7 +1491,7 @@ private val ZhTW = object : AppStrings {
     override val agentLocalModelHint = "智能體模式需要工具調用能力，本地模型暫不支援：請切換雲端模型，或到模式彈窗切回對話模式"
     override val localModelTitle = "本地模型"
     override val localLlmEnableSwitch = "啟用本地模型"
-    override val localLlmEnableHint = "開啟後普通對話使用本地模型（需先匯入並載入）；智能體模式不可用"
+    override val localLlmEnableHint = "開啟後普通對話與智能體均使用本地模型（發送時自動載入，也可先手動載入）"
     override val localImportButton = "匯入 GGUF 模型"
     override val localImportHint = "從裝置選擇 .gguf 模型檔案（Qwen3 / Gemma / LLaMA 等 llama.cpp 支援的架構）。模型僅存於應用私有目錄，不會上傳；0.6B~4B 參數的小模型在手機 CPU 上速度可接受，建議 Q4/Q8 量化。"
     override val localImporting = "匯入中…"
@@ -1508,10 +1520,15 @@ private val ZhTW = object : AppStrings {
     override val localCtxAuto = "自動"
     override val localDeviceInfoTitle = "裝置狀態"
     override val localEstRam: (String) -> String = { v -> "預估記憶體佔用 ~$v" }
-    override val localAgentNote = "注意：本地模型不支援工具調用，智能體模式下不可用；聯網搜尋仍走雲端配置。"
+    override val localAgentNote = "注意：智能體模式本地運行（63 輪起支援工具調用，<tool_call> 約定）；聯網搜尋/網頁工具需雲端或網路環境。0.6B 小模型工具選擇可能不穩定，失敗時解析器按普通文本兜底。"
     override val localDeleteConfirm: (String) -> String = { n -> "刪除模型「$n」？檔案將從裝置移除，不可復原。" }
     override val localChatTemplateBuiltin = "內建"
     override val localChatTemplateNone = "無"
+    // 63 輪：模型選單本地分區 + 側邊欄入口 + 按需載入提示
+    override val localMenuSection = "本地"
+    override val localMenuEmptyHint = "在側邊欄 → 本地模型 匯入"
+    override val localAutoLoadToast = "本地模型載入中，首次需幾十秒…"
+
     override val localErrLoadFailed = "本地模型載入失敗"
     override val localErrUnsupportedArch = "模型檔案無法識別（損壞或架構不支援）"
     override val localErrContextOverflow = "內容超出本地模型上下文視窗：請縮短對話或調低上下文長度"
@@ -1983,7 +2000,7 @@ private val EnUS = object : AppStrings {
     override val agentLocalModelHint = "Agent mode requires tool calling, which local models don't support yet — switch to a cloud model, or switch back to Chat mode in the mode dialog"
     override val localModelTitle = "Local models"
     override val localLlmEnableSwitch = "Use local model"
-    override val localLlmEnableHint = "Routes regular chats to the local model once imported and loaded; unavailable in Agent mode"
+    override val localLlmEnableHint = "Routes regular chats and agent runs to the local model (auto-loads on send; manual load also available)"
     override val localImportButton = "Import GGUF model"
     override val localImportHint = "Pick a .gguf model file on the device (Qwen3 / Gemma / LLaMA and other llama.cpp-supported architectures). Models stay in the app's private storage and are never uploaded. 0.6B–4B models run acceptably on phone CPUs; Q4/Q8 quants recommended."
     override val localImporting = "Importing…"
@@ -2012,10 +2029,15 @@ private val EnUS = object : AppStrings {
     override val localCtxAuto = "Auto"
     override val localDeviceInfoTitle = "Device"
     override val localEstRam: (String) -> String = { v -> "Estimated RAM ~$v" }
-    override val localAgentNote = "Note: local models don't support tool calling and are unavailable in Agent mode; web search still uses your cloud config."
+    override val localAgentNote = "Note: agent runs locally (tool calling via <tool_call> convention since round 63); web tools still need cloud/network. Small 0.6B models may pick tools unreliably — failed blocks degrade to plain text."
     override val localDeleteConfirm: (String) -> String = { n -> "Delete model \"$n\"? The file will be removed from the device and cannot be recovered." }
     override val localChatTemplateBuiltin = "Built-in"
     override val localChatTemplateNone = "None"
+    // 63: model menu local section + drawer entry + auto-load hint
+    override val localMenuSection = "Local"
+    override val localMenuEmptyHint = "Import in sidebar → Local models"
+    override val localAutoLoadToast = "Loading local model, first load may take a while…"
+
     override val localErrLoadFailed = "Failed to load local model"
     override val localErrUnsupportedArch = "Unrecognized model file (corrupt or unsupported architecture)"
     override val localErrContextOverflow = "Content exceeds the local model's context window — shorten the conversation or lower the context size"

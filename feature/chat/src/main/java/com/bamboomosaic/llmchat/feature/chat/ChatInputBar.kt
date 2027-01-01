@@ -90,6 +90,15 @@ fun ChatInputBar(
     modelConfigs: List<ApiConfig>,
     onSelectModel: (Long) -> Unit,
     onOpenApiSettings: () -> Unit = {},
+    // ===== 63 轮：模型菜单「本地」分区（llama.cpp 已导入模型；R4 入口在抽屉）=====
+    /** 本地模型注册表（LocalModelStore 导入记录）。 */
+    localModels: List<com.bamboomosaic.llmchat.core.domain.LocalModelInfo> = emptyList(),
+    /** 本地启用且选中的模型 id（settings.localLlmEnabled ? localLlmModelId : ""）。 */
+    localActiveModelId: String = "",
+    /** 引擎当前已加载的模型 id（null = 未加载；菜单行显示 未加载/已加载 状态）。 */
+    localLoadedModelId: String? = null,
+    /** 选中本地模型（写 id + localLlmEnabled=true；实际加载在发送时按需装载）。 */
+    onSelectLocalModel: (String) -> Unit = {},
     // ===== 56 轮：思考强度（API 级设置，任何模式可见）=====
     /** 当前选中 ApiConfig 的思考强度（null = 跟随默认；"off"/"low"/"medium"/"high"）。 */
     thinkingEffort: String? = null,
@@ -445,6 +454,79 @@ fun ChatInputBar(
                                         modelMenuExpanded = false
                                     },
                                 )
+                            }
+                            // ===== 63 轮：本地模型分区——已导入模型列表（名称+体积+加载状态）=====
+                            DropdownMenuItem(
+                                enabled = false,
+                                text = {
+                                    Text(
+                                        text = s.localMenuSection,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                },
+                                onClick = {},
+                            )
+                            if (localModels.isEmpty()) {
+                                // 空分区：提示导入入口（R4 的抽屉「本地模型」页）
+                                DropdownMenuItem(
+                                    enabled = false,
+                                    text = {
+                                        Text(
+                                            text = s.localMenuEmptyHint,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    },
+                                    onClick = {},
+                                )
+                            } else {
+                                localModels.forEach { local ->
+                                    val localSelected = local.id == localActiveModelId
+                                    DropdownMenuItem(
+                                        text = {
+                                            Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Text(
+                                                        text = if (localSelected) "✓ " else "",
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                    )
+                                                    Text(
+                                                        text = local.displayName,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                    )
+                                                    Spacer(Modifier.weight(1f))
+                                                    Text(
+                                                        text = formatBytes(local.sizeBytes),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                                Text(
+                                                    text = if (local.id == localLoadedModelId) {
+                                                        s.localEngineStateReady
+                                                    } else {
+                                                        s.localEngineStateIdle
+                                                    },
+                                                    maxLines = 1,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (local.id == localLoadedModelId) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    },
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            onSelectLocalModel(local.id)
+                                            modelMenuExpanded = false
+                                        },
+                                    )
+                                }
                             }
                             // ===== 56 轮：思考强度（API 级设置，任何模式可见）=====
                             // 56/57 轮修复：点击收起模型菜单、在模型按钮右侧展开本档位菜单——

@@ -359,6 +359,8 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
     // 28 轮：网络重试状态横幅
     val retryState by viewModel.retryState.collectAsState()
     var showSettings by remember { mutableStateOf(false) }
+    // 63 轮：本地模型管理页（抽屉入口；62 轮曾挂在设置弹窗 LOCAL_MODEL 二级页）
+    var showLocalModelPage by remember { mutableStateOf(false) }
     var showTokenStats by remember { mutableStateOf(false) }
     var exportTarget by remember { mutableStateOf<String?>(null) }
     // 智能体「重新生成」防误触：点击后先弹确认，确认才真正执行
@@ -704,6 +706,9 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                 closeDrawer()
                 showSettings = true
             },
+            // 63 轮：本地模型管理页（Dialog 在抽屉上层；返回先关 Dialog 再见抽屉）
+            localModelEntryVisible = viewModel.localEngineSupported,
+            onOpenLocalModel = { showLocalModelPage = true },
         )
     }
     val chatBody: @Composable (Boolean) -> Unit = { permanentDrawer ->
@@ -1156,10 +1161,21 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
                 isAgentMode = effectiveModeId == com.bamboomosaic.llmchat.core.domain.ModeConfig.AGENT,
                 workspaceName = agentWorkspace,
                 onOpenWorkspacePicker = { showWorkspacePicker = true },
-                currentModel = currentConfig?.model?.ifBlank { currentConfig?.name } ?: "—",
+                // 63 轮：本地模型选中时触发按钮显示「本地 · 模型名」前缀区分
+                currentModel = if (settings.localLlmEnabled && settings.localLlmModelId.isNotBlank()) {
+                    "本地 · " + (localModels.firstOrNull { it.id == settings.localLlmModelId }
+                        ?.displayName ?: "模型")
+                } else {
+                    currentConfig?.model?.ifBlank { currentConfig?.name } ?: "—"
+                },
                 currentConfigId = currentConfig?.id ?: 0,
                 modelConfigs = apiConfigs,
                 onSelectModel = viewModel::selectConfig,
+                // 63 轮：模型菜单本地分区
+                localModels = localModels,
+                localActiveModelId = if (settings.localLlmEnabled) settings.localLlmModelId else "",
+                localLoadedModelId = localLoadedModelId,
+                onSelectLocalModel = viewModel::selectLocalModelFromMenu,
                 onOpenApiSettings = { showSettings = true },
                 // 56 轮：思考强度（API 级设置）——模型菜单子菜单选择并写回当前配置
                 thinkingEffort = currentConfig?.thinkingEffort,
@@ -1301,24 +1317,7 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             onTestSshHost = viewModel::testSshHost,
             onOpenTermux = viewModel::openTermux,
             onTestTermux = viewModel::testTermux,
-            // 62 轮：本地模型管理页
-            localEngineSupported = viewModel.localEngineSupported,
-            localModels = localModels,
-            localEngineState = localEngineState,
-            localLoadedModelId = localLoadedModelId,
-            localImportState = localImportState,
-            localDeviceStatus = localDeviceStatus,
-            onImportLocalModel = {
-                importLocalModelLauncher.launch(arrayOf("*/*"))
-            },
-            onCancelLocalImport = viewModel::cancelLocalImport,
-            onSetLocalLlmEnabled = viewModel::setLocalLlmEnabled,
-            onSelectLocalModel = viewModel::selectLocalModel,
-            onSetLocalLlmContextSize = viewModel::setLocalLlmContextSize,
-            onLoadLocalModel = viewModel::loadLocalModel,
-            onUnloadLocalModel = viewModel::unloadLocalModel,
-            onDeleteLocalModel = viewModel::deleteLocalModel,
-            onClearLocalImportDone = viewModel::clearLocalImportDone,
+            // 63 轮：本地模型管理页参数已移出（LocalModelPageDialog，抽屉入口）
             onDownloadLatest = viewModel::downloadLatestApk,
             onSetColorPreset = viewModel::setColorPreset,
             onSetFollowSystemTheme = viewModel::setFollowSystemTheme,
@@ -1343,6 +1342,53 @@ fun ChatScreen(viewModel: ChatViewModel = hiltViewModel()) {
             onDeleteConversation = viewModel::deleteConversationPermanently,
             onDismiss = { showSettings = false },
         )
+    }
+
+    // 63 轮：本地模型管理页弹窗（抽屉入口；62 轮设置弹窗 LOCAL_MODEL 二级页迁出，页面本体不变）
+    if (showLocalModelPage) {
+        LocalModelPageDialog(
+            supported = viewModel.localEngineSupported,
+            models = localModels,
+            enabled = settings.localLlmEnabled,
+            selectedModelId = settings.localLlmModelId,
+            contextSize = settings.localLlmContextSize,
+            engineState = localEngineState,
+            loadedModelId = localLoadedModelId,
+            importState = localImportState,
+            deviceStatus = localDeviceStatus,
+            onImportModel = { importLocalModelLauncher.launch(arrayOf("*/*")) },
+            onCancelImport = viewModel::cancelLocalImport,
+            onSetEnabled = viewModel::setLocalLlmEnabled,
+            onSelectModel = viewModel::selectLocalModel,
+            onSetContextSize = viewModel::setLocalLlmContextSize,
+            onLoadModel = viewModel::loadLocalModel,
+            onUnloadModel = viewModel::unloadLocalModel,
+            onDeleteModel = viewModel::deleteLocalModel,
+            onClearImportDone = viewModel::clearLocalImportDone,
+            onDismiss = { showLocalModelPage = false },
+        )
+    }
+
+    // 63 轮：按需装载提示——发送触发 router 自动加载（引擎状态转 Loading）时 Toast 一次；
+    // 设置弹窗/管理页内的手动加载不弹（弹窗开着时跳过）
+    val localLoadingToastShown = remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    LaunchedEffect(localEngineState) {
+        if (localEngineState is com.bamboomosaic.llmchat.core.domain.LocalEngineState.Loading &&
+            !showSettings && !showLocalModelPage &&
+            localLoadingToastShown.value != 1
+        ) {
+            localLoadingToastShown.value = 1
+            android.widget.Toast.makeText(
+                screenContext,
+                s.localAutoLoadToast,
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+        }
+        if (localEngineState is com.bamboomosaic.llmchat.core.domain.LocalEngineState.Ready ||
+            localEngineState is com.bamboomosaic.llmchat.core.domain.LocalEngineState.Idle
+        ) {
+            localLoadingToastShown.value = 0
+        }
     }
 
     // 29 轮：导入成功——重启应用使全量替换后的状态生效（VM/数据库连接全部重建）

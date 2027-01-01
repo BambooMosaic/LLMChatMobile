@@ -76,6 +76,9 @@ fun ConversationDrawer(
     runningAgentIds: Set<String> = emptySet(),
     onOpenTokenStats: () -> Unit,
     onOpenSettings: () -> Unit,
+    // ===== 63 轮：本地模型入口（62 轮设置弹窗页迁出；ABI 不支持时隐藏）=====
+    localModelEntryVisible: Boolean = false,
+    onOpenLocalModel: () -> Unit = {},
     /** 20 轮：平板/横屏常驻模式，宽度固定且不随屏幕比例变化。 */
     permanent: Boolean = false,
 ) {
@@ -341,6 +344,26 @@ fun ConversationDrawer(
                 }
             }
 
+            // 63 轮：本地模型入口——设置弹窗的 LOCAL_MODEL 页迁出后落在抽屉。
+            // 布局说明：底部 Token 统计/⚙设置 一排改三键在手机档（抽屉 2/3 屏宽 ≈ 240dp）
+            // 放不下三个 TextButton（实测标签总宽 ≈ 280dp 溢出），故取列表下方整行
+            // MenuRow 式入口（宽屏/窄屏都稳定，视觉与底部行同权重）。
+            if (localModelEntryVisible) {
+                TextButton(
+                    onClick = {
+                        menuHaptic()
+                        onOpenLocalModel()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        LocalModelIcon(Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(s.localModelTitle)
+                    }
+                }
+            }
+
             HorizontalDivider()
 
             // 底部固定操作栏：左 Token 统计，右设置
@@ -436,6 +459,28 @@ private fun TokenStatsIcon(modifier: Modifier = Modifier) {
                 topLeft = Offset(gap / 2 + i * (barW + gap), size.height - barH),
                 size = Size(barW, barH),
                 cornerRadius = CornerRadius(barW / 3f),
+            )
+        }
+    }
+}
+
+/** 63 轮：本地模型入口小图标——层叠方块（GGUF 模型卡隐喻），跟随配色预设主色。 */
+@Composable
+private fun LocalModelIcon(modifier: Modifier = Modifier) {
+    val color = MaterialTheme.colorScheme.primary
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        // 三层等高圆角条，中下层缩短居中（层叠卡片隐喻）
+        val layers = listOf(1.0f, 0.7f, 0.4f)
+        val layerH = h / 4f
+        layers.forEachIndexed { i, frac ->
+            val lw = w * frac
+            drawRoundRect(
+                color = color,
+                topLeft = Offset((w - lw) / 2f, h - layerH * (i + 1) - layerH * 0.4f * i),
+                size = Size(lw, layerH),
+                cornerRadius = CornerRadius(layerH / 3f),
             )
         }
     }
