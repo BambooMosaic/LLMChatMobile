@@ -25,9 +25,9 @@ android {
         applicationId = "com.bamboomosaic.llmchat"
         minSdk = 24
         targetSdk = 35
-        // 1.1.2 正式版（= prerelease.2 + 61 轮全部：自动弹出设置/触感扩面/页签修复/统计环/教程更新）
-        versionCode = 63
-        versionName = "1.1.2"
+        // 1.2.0-snapshot1（本地 LLM 部署 v1：llama.cpp + GGUF 导入/离线对话/本地智能体）
+        versionCode = 64
+        versionName = "1.2.0-snapshot1"
     }
 
     compileOptions {
