@@ -1578,12 +1578,8 @@ class ChatViewModel @Inject constructor(
                 _error.value = ApiError(ApiError.Kind.UNKNOWN, agentTierDisabledHint(currentSettings))
                 return false
             }
-            // 62 轮：本地模型不支持工具调用/Agent 多步循环——开始任务前明确拒绝（规格 §五.5），
-            // 绝不静默把本地普通回答误判为 Agent 执行结果
-            if (isLocalEngineActive()) {
-                _error.value = ApiError(ApiError.Kind.UNKNOWN, agentLocalModelHint(currentSettings))
-                return false
-            }
+            // 63 轮：本地模型 Agent 开放——62 轮的本地降级拒绝门禁删除
+            // （工具调用经 AgentEngine 本地路由 + <tool_call> 块解析落地，见 core/agent LocalAgentTurn）
             if (conversationId in launchingAgentIds || agentCoordinator.isRunning(conversationId)) {
                 return false
             }
@@ -1696,11 +1692,7 @@ class ChatViewModel @Inject constructor(
                 _error.value = ApiError(ApiError.Kind.UNKNOWN, agentTierDisabledHint(currentSettings))
                 return
             }
-            // 62 轮：重生成同发送口径——本地模型下 Agent 分支拒绝
-            if (isLocalEngineActive()) {
-                _error.value = ApiError(ApiError.Kind.UNKNOWN, agentLocalModelHint(currentSettings))
-                return
-            }
+            // 63 轮：重生成同发送口径——本地模型 Agent 开放，62 轮降级门禁删除
             if (conversationId in launchingAgentIds || agentCoordinator.isRunning(conversationId)) {
                 return
             }
@@ -2178,10 +2170,6 @@ class ChatViewModel @Inject constructor(
 
     private fun agentTierDisabledHint(settings: AppSettings): String =
         com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.language).agentTierDisabledHint
-
-    /** 62 轮：Agent 模式 + 本地模型生效时的降级拒绝提示（本地不支持工具调用）。 */
-    private fun agentLocalModelHint(settings: AppSettings): String =
-        com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.language).agentLocalModelHint
 
     private fun agentUnsupportedHint(settings: AppSettings): String =
         com.bamboomosaic.llmchat.feature.chat.i18n.stringsFor(settings.language).agentUnsupportedHint
@@ -3171,7 +3159,18 @@ class ChatViewModel @Inject constructor(
 
     /** 聊天页切换当前配置（仅影响后续请求）。 */
     fun selectConfig(id: Long) {
-        viewModelScope.launch { configRepository.select(id) }
+        viewModelScope.launch {
+            configRepository.select(id)
+            // 63 轮：选中云端模型 = 回云端——关本地分流开关并卸载已加载引擎（2~4GB 常驻不可取）
+            if (settings.value.localLlmEnabled) {
+                settingsRepository.setLocalLlmEnabled(false)
+            }
+            runCatching {
+                if (localLlmEngine.get().loadedModelId.value != null) {
+                    localLlmEngine.get().unload()
+                }
+            }
+        }
     }
 
     fun saveConfig(config: ApiConfig) {
@@ -3354,11 +3353,33 @@ class ChatViewModel @Inject constructor(
     }
 
     fun setLocalLlmEnabled(enabled: Boolean) {
-        viewModelScope.launch { settingsRepository.setLocalLlmEnabled(enabled) }
+        viewModelScope.launch {
+            settingsRepository.setLocalLlmEnabled(enabled)
+            // 63 轮：关开关 = 回云端——卸载已加载引擎释放内存（管理页手动卸载仍可用）
+            if (!enabled) {
+                runCatching {
+                    if (localLlmEngine.get().loadedModelId.value != null) {
+                        localLlmEngine.get().unload()
+                    }
+                }
+            }
+        }
     }
 
+    /** 62 轮：管理页选择模型（只写 id，不改开关——开关由页面独立控制）。 */
     fun selectLocalModel(id: String) {
         viewModelScope.launch { settingsRepository.setLocalLlmModelId(id) }
+    }
+
+    /**
+     * 63 轮：模型菜单选中本地模型 = 明确意图——写 id 并置 localLlmEnabled=true；
+     * 实际加载在发送时由 DefaultLocalChatRouter 按需装载（管理页手动加载保留作预热）。
+     */
+    fun selectLocalModelFromMenu(id: String) {
+        viewModelScope.launch {
+            settingsRepository.setLocalLlmModelId(id)
+            settingsRepository.setLocalLlmEnabled(true)
+        }
     }
 
     fun setLocalLlmContextSize(value: Int) {
